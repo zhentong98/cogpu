@@ -89,7 +89,18 @@ cogpu --wait -- -p '你好' --no-session-persistence
 
 ## 对话长度
 
-每个新窗口都向 Claude Code 声明 65,536 token 的上下文，单次输出限制为 8,192 token。开启自动压缩时，新窗口默认设置 CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=75，保留用户已有设置。大块输入仍可能超限。具体触发点不固定。长任务可输入 `/context` 检查占用，提前用 `/compact` 压缩。见 [超限恢复步骤](troubleshooting.md)。
+首次安装默认使用 vLLM。安装后运行以下命令，可让这台 Mac 默认使用 AtomicChat。把 `atomic` 换成 `normal` 可恢复 vLLM。显式指定的 `--normal`、`--atomic` 或 `--model` 优先。
+
+```sh
+printf '%s\n' atomic > "$HOME/.local/share/cogpu/default-model"
+cogpu --help
+```
+
+新 A100 上的 AtomicChat 默认每个聊天 256K，其他配置为 64K。重连时按服务实际容量设置。可选 `--context auto`、`64k`、`128k`、`192k` 和 `256k`。超过 64K 会指定 A100，仅限 AtomicChat。若已有其他型号，会另行申请并分别计费。
+
+用 `cogpu --atomic --gpu A100 --context 128k --resume` 可以限制新窗口的容量。若要超过现有服务的容量，请在这张卡的所有窗口正常 `/exit` 后，在保留期内用较大容量重连。请勿使用 `--stop`，它会释放机器。启动器仅在确认模型进程且队列空闲时扩容，启动失败会尝试恢复原容量。
+
+单次输出限制为 8,192 token。开启自动压缩时，新窗口默认设置 CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=75，保留用户已有设置。大块输入仍可能超限。具体触发点不固定。长任务可输入 `/context` 检查占用，提前用 `/compact` 压缩。见 [超限恢复步骤](troubleshooting.md)。
 
 ## 哪张卡会被选中？
 

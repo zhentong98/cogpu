@@ -26,7 +26,7 @@ Open `cogpu --monitor --gpu A100` in another terminal. Reading a long prompt can
 
 Use `cogpu --atomic` on a fresh runtime. The launcher verifies and loads the matching F16 vision projector (899 MB). A legacy Drive cache can reuse both model shards and download just the missing projector. Restarting a client alone will not upgrade a running text-only service. Check other chats and uploads before shutting down a GPU.
 
-## Context exceeds 65,536 tokens
+## Input exceeds the context window
 
 A summary request includes conversation history and additional instructions. Retrying the same oversized request can fail again.
 
@@ -34,7 +34,7 @@ A summary request includes conversation history and additional instructions. Ret
 2. Use `/rewind` to choose a point before the large input. Restore conversation only to keep current file edits.
 3. Run `/compact` on the shorter history. Split large files and tool results into smaller pieces.
 
-New clients request a 65,536-token window and an 8,192-token output limit. The launcher defaults the automatic compaction threshold to 75% of the client's compaction window when enabled. User overrides and sudden large inputs can still cause overflow. See [Claude Code checkpoints](https://code.claude.com/docs/en/checkpointing).
+New clients use a 64K to 256K window and an 8,192-token output limit. The launcher defaults the automatic compaction threshold to 75% of the client's compaction window when enabled. User overrides and sudden large inputs can still cause overflow. See [Claude Code checkpoints](https://code.claude.com/docs/en/checkpointing).
 
 ## Unsupported tools
 

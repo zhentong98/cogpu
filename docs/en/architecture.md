@@ -30,6 +30,10 @@ flowchart LR
 
 File sizes and hashes are checked during download and cache copies. The completion marker is written last. Model files are not distributed with this repository.
 
+## Context negotiation
+
+On A100 the AtomicChat server starts with two 262,144-token slots. If the load process exits early, it retries at 128K then 64K. The client reads the runtime's per-slot capacity and limits each session to the smaller of that value and the requested size. Unknown capacities fall back to 64K. vLLM stays at 64K.
+
 ## Client boundaries
 
 The gateway allows model discovery, messages, token counting and read-only status routes. It requires a random session header. Claude configuration only applies to child processes. Interrupted requests are not automatically replayed. Keep the checkout, runtime and local plugins trusted.
