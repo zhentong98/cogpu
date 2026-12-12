@@ -18,13 +18,13 @@ def extract():
     namespace = dict(atomic=False, pathlib=pathlib, re=re, json=json,
                      record=lambda _: None, report=lambda _: None)
     for node in ast.walk(ast.parse(WORKER)):
-        if isinstance(node, ast.FunctionDef) and node.name in {"low_budget", "file_hash", "mirror", "execution_args"}:
+        if isinstance(node, ast.FunctionDef) and node.name in {"low_budget", "file_hash", "mirror", "cache_plan", "execution_args"}:
             exec(textwrap.dedent(ast.get_source_segment(WORKER, node)), namespace)
         if isinstance(node, ast.Assign) and any(
             isinstance(target, ast.Name) and target.id == "files" for target in node.targets
         ):
             files = ast.literal_eval(node.value)
-            namespace["gguf" if len(files)==3 else "files"] = files
+            namespace["gguf" if any(f.endswith(".gguf") for f in files) else "files"] = files
     return namespace
 
 
@@ -68,11 +68,40 @@ class WorkerTests(unittest.TestCase):
 
     def test_atomic_snapshot_and_request(self):
         ns = extract()
-        self.assertEqual(sum(size for size, _ in ns["gguf"].values()), 35434226464)
+        self.assertEqual(sum(size for size, _ in ns["gguf"].values()), 36333509568)
         ns["atomic"] = True
         payload = ns["low_budget"](dict(thinking={}, chat_template_kwargs={}, tools=[1],
                                         output_config={"effort":"high"}))
         self.assertEqual(payload, {"tools":[1]})
+        image = dict(type="image",source=dict(type="base64",media_type="image/png",data="fixture"))
+        messages = [dict(role="user",content=[image,dict(type="text",text="Color?")])]
+        for extra in ({}, {"stream":True,"max_tokens":1100}):
+            body = ns["low_budget"](dict(messages=messages,**extra))
+            self.assertEqual(body, dict(messages=messages,**extra))
+
+    def test_restore_legacy_drive_adds_only_projector(self):
+        ns = extract()
+        vision = next(n for n in ns["gguf"] if n.startswith("mmproj-"))
+        self.assertEqual(ns["gguf"][vision][0],899283104)
+        ns.update(vision=vision, atomic=True, manifest=Path("complete.txt"), revision="rev",
+                  files={n:[len(n),hashlib.sha256(n.encode()).hexdigest()] for n in ns["gguf"]})
+        with tempfile.TemporaryDirectory() as tmp:
+            drive, vm = Path(tmp)/"drive", Path(tmp)/"vm"
+            drive.mkdir()
+            (drive/ns["manifest"]).write_text("rev")
+            cached, missing = ns["cache_plan"](drive)
+            self.assertEqual(set(missing), {vision})
+            self.assertEqual(len(cached), 3)
+            for name in cached:
+                (drive/name).write_text(name)
+            ns["mirror"](drive,vm,"恢复",cached)
+            (vm/vision).write_text(vision)
+            ns["mirror"](vm,drive,"保存",missing)
+            self.assertEqual((drive/vision).read_text(),vision)
+            self.assertIsNone(ns["cache_plan"](drive)[1])
+            (drive/vision).write_text("damaged")
+            with self.assertRaises(RuntimeError):
+                ns["mirror"](drive,Path(tmp)/"new","恢复")
 
     def test_pinned_snapshot(self):
         files = extract()["files"]
@@ -128,6 +157,9 @@ class WorkerTests(unittest.TestCase):
             (models/"complete.txt").touch()
             (models/"test-00001-of-00002.gguf").touch()
             (models/"test-Repair-LoRA.gguf").touch()
+            projector = models/"mmproj-Qwen4-35B-A3B-F16.gguf"
+            with projector.open("wb") as stream:
+                stream.truncate(899283104)
             (root/"llama-server").touch()
             source = WORKER.split("\ntry:\n    prepare()")[0]
             source = source.replace("/tmp/cogpu-atomic",tmp).replace("root = pathlib.Path.cwd()",f"root = pathlib.Path({tmp!r})")
@@ -149,6 +181,7 @@ class WorkerTests(unittest.TestCase):
                     ns["prepare"]()
                 cmd = launch.call_args.args[0]
                 self.assertEqual(cmd[cmd.index("--alias")+1], "qwen4-atomic")
+                self.assertEqual(cmd[cmd.index("--mmproj")+1], str(projector))
                 self.assertEqual(cmd[cmd.index("-c")+1], "131072")
                 self.assertEqual(cmd[cmd.index("-np")+1], "2")
                 ns["serve_gateway"].assert_called_once()
