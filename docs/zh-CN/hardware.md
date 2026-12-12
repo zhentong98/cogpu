@@ -1,6 +1,6 @@
-# Colab 硬件怎么选
+[首页](../../README.zh-CN.md) &nbsp; / &nbsp; 03 &nbsp; 硬件选择 &nbsp; · &nbsp; [English](../../docs/en/hardware.md)
 
-[首页](../README.md) · [选卡命令](usage.md) · [实测记录](benchmarks.md) · [故障排查](troubleshooting.md)
+# Colab 硬件怎么选
 
 ## 三个容易混淆的选项
 
@@ -48,3 +48,7 @@ Google 官方 [Colab CLI](https://github.com/googlecolab/google-colab-cli) 提�
 ```
 
 切换显卡前，确认原会话有无未完成的对话或云盘保存。网页测试和终端任务可能同时计费，分别检查并释放自己打开的机器。
+
+---
+
+[← 命令与费用](../../docs/zh-CN/usage.md) &nbsp; · &nbsp; [实测数据 →](../../docs/zh-CN/benchmarks.md)

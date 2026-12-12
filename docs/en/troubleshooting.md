@@ -1,0 +1,41 @@
+[Home](../../README.md) &nbsp; / &nbsp; 05 &nbsp; Troubleshooting &nbsp; · &nbsp; [简体中文](../../docs/zh-CN/troubleshooting.md)
+
+# Troubleshooting
+
+> [!IMPORTANT]
+> First run `cogpu --status` and `colab sessions`. A disconnected window can leave a billable runtime behind. Check the GPU type before stopping it.
+
+## Setup and allocation
+
+| Symptom | First check | Next step |
+| --- | --- | --- |
+| Command missing | `type -a cogpu` | Open a new zsh terminal or check the PATH entry |
+| Checkout missing | Verify the original directory is mounted | Rerun `./install.sh` from its new location |
+| Login failed | `colab usage` | Follow Google's sign-in flow |
+| Allocation returned 503 | Check existing assignments and account setup | Wait or request a different GPU. A 503 does not prove a specific cause |
+| Model mismatch | Check which model the original window runs | Use `--normal` or `--atomic` with the matching GPU |
+| SSH connection lost | `colab ssh --help` and `cogpu --status` | Check the CLI version and runtime identity. Keep host verification enabled |
+
+## Slow startup
+
+The clock includes allocation, download, integrity checks and runtime initialization. Drive restoration also transfers the entire model. For a fresh runtime, omit `--drive` to skip authorization and use a direct download. Changing flags does not cancel an upload already in progress.
+
+Open `cogpu --monitor --gpu A100` in another terminal. Reading a long prompt can produce zero output tokens per second. A model loaded in GPU memory may also be idle.
+
+## Context exceeds 65,536 tokens
+
+A summary request includes conversation history and additional instructions. Retrying the same oversized request can fail again.
+
+1. Preserve your existing conversation. Use `cogpu --resume --fork-session` in the original project, adding the matching GPU and model flags.
+2. Use `/rewind` to choose a point before the large input. Restore conversation only to keep current file edits.
+3. Run `/compact` on the shorter history. Split large files and tool results into smaller pieces.
+
+New clients request a 65,536-token window and an 8,192-token output limit. The launcher defaults the automatic compaction threshold to 75% of the client's compaction window when enabled. User overrides and sudden large inputs can still cause overflow. See [Claude Code checkpoints](https://code.claude.com/docs/en/checkpointing).
+
+## Unsupported tools
+
+Third-party model endpoints may reject hosted tools such as web search. Verify basic chat before testing integrations. Do not paste private logs, request headers or prompts into an issue.
+
+---
+
+[← Measurements](../../docs/en/benchmarks.md) &nbsp; · &nbsp; [Architecture →](../../docs/en/architecture.md)

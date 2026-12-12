@@ -21,3 +21,7 @@
 !/.github/
 !/.github/workflows/
 !/.github/workflows/test.yml
+!/docs/en/
+!/docs/en/*.md
+!/docs/zh-CN/
+!/docs/zh-CN/*.md

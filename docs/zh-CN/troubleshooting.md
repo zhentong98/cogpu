@@ -1,6 +1,6 @@
-# 出了问题，先看停在哪一步
+[首页](../../README.zh-CN.md) &nbsp; / &nbsp; 05 &nbsp; 故障排查 &nbsp; · &nbsp; [English](../../docs/en/troubleshooting.md)
 
-[首页](../README.md) · [参数与费用](usage.md) · [安全说明](../SECURITY.md)
+# 出了问题，先看停在哪一步
 
 ## 先看有没有在计费
 
@@ -13,7 +13,7 @@ colab usage
 ```
 
 - 没有同名会话，且 `Active assignments: 0`，表示查询当时账号没有活动分配。
-- 若显示别的会话或 `[?]`，先在 Colab 核对归属。`cogpu --stop` 只操作同名会话。不要批量停止其他项目。
+- 若显示别的会话或 `[?]`，先在 Colab 核对归属。`cogpu --stop` 在仅有一台受管机器时关闭它。不要批量停止其他项目。
 - 确定不再使用时执行 `cogpu --stop`。外接盘不在时，先用 `colab sessions` 确认名称，再执行 `colab stop -s 会话名`。停止前先确认没有需要保留的上传。
 
 ## 命令、安装和登录
@@ -54,7 +54,7 @@ Claude Code 会附带工具定义、系统指令和其他上下文。短问候�
 
 看到「SSH 多次连接失败」时，先运行 `cogpu --status` 确认原机器还在。若不再使用，先关机再重新启动。不要为了重连禁用主机密钥检查、开启公网访问或把私钥贴进聊天。
 
-若出现连接器或 Advisor 被禁用的提示，先看普通对话能否返回。不要为了排查而把 API 变量写入 `~/.zshrc`。遇到持续超时，先记录时间、显卡、最后一步和错误码，按 [安全说明](../SECURITY.md) 去掉敏感信息。
+若出现连接器或 Advisor 被禁用的提示，先看普通对话能否返回。不要为了排查而把 API 变量写入 `~/.zshrc`。遇到持续超时，先记录时间、显卡、最后一步和错误码，按 [安全说明](security.md) 去掉敏感信息。
 
 ## 自动压缩没有发生，手动 /compact 也报 400
 
@@ -65,3 +65,7 @@ Claude Code 会附带工具定义、系统指令和其他上下文。短问候�
 3. 升级前打开的 Claude 进程不会自动接收新配置。保持最早的旧连接窗口开启，在另一个终端新开 `cogpu`，用 `/context` 查看用量。别立刻恢复原来已经超长的整段记录。
 
 启动器仅为 Claude 子进程声明 65,536 token 上下文、8,192 token 单次输出上限。自动压缩还取决于用户设置、模型用量回报和单次新增输入量；一次读入过大的文件仍可能超限。把大文件分段处理。参考 [Claude Code 自定义模型窗口](https://code.claude.com/docs/en/model-config) 和 [对话回退](https://code.claude.com/docs/en/checkpointing)。
+
+---
+
+[← 实测数据](../../docs/zh-CN/benchmarks.md) &nbsp; · &nbsp; [工作原理 →](../../docs/zh-CN/architecture.md)
