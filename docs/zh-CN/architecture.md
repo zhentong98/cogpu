@@ -36,7 +36,7 @@ flowchart LR
 
 ## 可选 AtomicChat（--atomic）
 
-[AtomicChat 固定快照](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF/tree/dbc6fe05b1d4f517c2a7f166f092b7ff91c844fd) 使用 AD-IQ4_XS 两个 GGUF 分片和 Repair-LoRA，共 35,434,226,464 字节。三个文件和 [llama.cpp b13171](https://github.com/ggml-org/llama.cpp/releases/tag/b13171) 两个安装包都校验 SHA-256。服务别名为 `qwen4-atomic`。L4 使用自动分配，其他卡配置两个 65,536 token 的位置。思考预算由 llama-server 控制。
+[AtomicChat 固定快照](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF/tree/dbc6fe05b1d4f517c2a7f166f092b7ff91c844fd) 使用 AD-IQ4_XS 两个 GGUF 分片、Repair-LoRA 和 F16 视觉组件，共 36,333,509,568 字节。四个文件和 [llama.cpp b13171](https://github.com/ggml-org/llama.cpp/releases/tag/b13171) 两个安装包都校验 SHA-256。服务别名为 `qwen4-atomic`。L4 使用自动分配，其他卡配置两个 65,536 token 的位置。思考预算由 llama-server 控制。
 
 ## 默认 vLLM（--normal）
 

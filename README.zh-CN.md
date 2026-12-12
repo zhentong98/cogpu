@@ -49,7 +49,9 @@ cogpu --status
 | 命令 | 模型和推理服务 | 新机器下载量 |
 | --- | --- | ---: |
 | `cogpu` 或 `cogpu --normal` | Qwen4 社区 AWQ 量化版，vLLM | 45.5 GB |
-| `cogpu --atomic` | AtomicChat 社区 GGUF 修改版，llama.cpp | 35.4 GB |
+| `cogpu --atomic` | AtomicChat 社区 GGUF 修改版，llama.cpp | 36.3 GB |
+
+**图片识别** · 用 `cogpu --atomic` 发送截图，默认 vLLM 仅启用文字。图片会随请求传至云端。
 
 两版上下文均为 65,536 token。回到原项目目录，给对应命令加 `--resume` 可选择旧聊天。历史太长时先用 `/rewind` 回退对话，再试 `/compact`。
 
