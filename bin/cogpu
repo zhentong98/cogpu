@@ -7,6 +7,8 @@ drive_cache=
 model=
 normal=no
 atomic_mode=no
+context=auto
+preference="$HOME/.local/share/cogpu/default-model"
 action=run
 all_cards=no
 monitor=no
@@ -17,7 +19,9 @@ usage() {
   cat <<'HELP'
 cogpu 0.1.0-beta.1   Run Qwen4 on Colab from Claude Code on macOS
 
-  cogpu                     Use Qwen4 AWQ with vLLM (default, --normal)
+  cogpu                     Use your preferred model (initially Qwen4 AWQ)
+  cogpu --normal            Use Qwen4 AWQ with vLLM
+  cogpu --context SIZE      auto, 64k, 128k, 192k or 256k. Above 64k selects A100 and requires AtomicChat
   cogpu --atomic            Use AtomicChat GGUF with image support
   cogpu --gpu A100 --wait   Wait for A100 only
   cogpu --wait              Try G4 and A100 for up to 30 minutes
@@ -37,6 +41,13 @@ cogpu 0.1.0-beta.1   Run Qwen4 on Colab from Claude Code on macOS
 Each GPU bills separately. The last chat leaves its GPU running for 15 minutes
 (up to 40 during an upload). Verify shutdown with cogpu --status.
 HELP
+  if [[ -f $preference ]]; then
+    case "$(cat "$preference")" in
+      atomic) echo "Local default: AtomicChat (256K per chat on a new A100)" ;;
+      normal) echo "Local default: Qwen4 AWQ (vLLM)" ;;
+      *) echo "Invalid local default-model setting" ;;
+    esac
+  fi
 }
 gpu_help() {
   cat <<'HELP'
@@ -59,6 +70,9 @@ while (($#)); do
     --help|-h) usage; exit 0 ;;
     --normal) normal=yes ;;
     --atomic) atomic_mode=yes ;;
+    --context) [[ -n ${2:-} && $2 != -* ]] || fail "--context 缺少大小，例如 --context 256k"
+      context=$2; shift ;;
+    --context=*) context=${1#*=} ;;
     --version) echo "cogpu 0.1.0-beta.1"; exit 0 ;;
     --backend|--backend=*) fail "默认使用 vLLM，AtomicChat 请用 --atomic" ;;
     --gpu)
@@ -98,12 +112,34 @@ if [[ $atomic_mode == yes ]]; then
   [[ -z $model || $model == qwen4-atomic ]] || fail "--atomic 不能和其他模型一起使用"
   model=qwen4-atomic
 fi
+if [[ -z $model && $action == run && $monitor == no && -f $preference ]]; then
+  case "$(cat "$preference")" in
+    atomic) model=qwen4-atomic ;;
+    normal) model=qwen4:35b-a3b ;;
+    *) fail "Invalid default-model. Choose atomic or normal, or pass --atomic or --normal." ;;
+  esac
+fi
 model=${model:-qwen4:35b-a3b}
 case $model in
   qwen4-atomic) engine='AtomicChat · llama.cpp'; resume_cmd='cogpu --atomic' ;;
   qwen4:35b-a3b) engine='原版 Qwen4 · vLLM'; resume_cmd='cogpu --normal' ;;
   *) fail "未知模型。默认使用 vLLM，AtomicChat 请用 --atomic" ;;
 esac
+case "$context" in
+  auto) ;;
+  64[kK]|65536) context=65536 ;;
+  128[kK]|131072) context=131072 ;;
+  192[kK]|196608) context=196608 ;;
+  256[kK]|262144) context=262144 ;;
+  *) fail "--context 支持 auto、64k、128k、192k、256k" ;;
+esac
+if [[ $context != auto ]]; then
+  [[ $action == run && $monitor == no ]] || fail "--context 只用于启动聊天"
+  if [[ $context != 65536 ]]; then
+    [[ $model == qwen4-atomic && ( $gpu == auto || $gpu == A100 ) ]] || fail "超过 64K 只支持 A100 的 AtomicChat"
+    gpu=A100
+  fi
+fi
 [[ $all_cards == no || ( $action == --stop && $gpu == auto ) ]] || fail "--all 只能用于 cogpu --stop --all"
 if [[ $action == --stop ]]; then
   [[ ${#args[@]} == 0 && $wait_mode == no && $normal == no && $atomic_mode == no ]] || fail "关机请用 --stop --gpu 型号 或 --stop --all"
@@ -198,7 +234,7 @@ for tool in python3 curl claude ssh ssh-keygen; do command -v "$tool" >/dev/null
 chats="$(dirname "$bridge")/chats.py"
 [[ -r $chats ]] || fail "找不到多窗口模块，请检查 lib/chats.py"
 if [[ -z ${COGPU_SERVICE:-} ]]; then
-  exec python3 "$chats" "$gpu" "$wait_mode" "$drive_cache" "$model" "${args[@]}"
+  exec python3 "$chats" "$gpu" "$wait_mode" "$drive_cache" "$model" "$context" "${args[@]}"
 fi
 service=$COGPU_SERVICE
 unset COGPU_SERVICE
@@ -484,7 +520,7 @@ if [[ $current =~ Hardware:[[:space:]]*(A100|H100|G4|L4|T4)[[:space:]] ]]; then
 fi
 check_wait_gpu "$current"
 case ${actual_gpu:-} in
-  A100|G4|H100|L4) echo "使用 $engine · 最多 1024 个思考 token · 上下文 65536" >&2 ;;
+  A100|G4|H100|L4) echo "使用 $engine · 最多 1024 个思考 token" >&2 ;;
   *) managed=no; fail "当前会话的显卡不受支持，已保留原会话。请先用 cogpu --stop 释放，再用 --wait。" ;;
 esac
 printf '%s\n' "$actual_gpu" > "$service/hardware.new"
@@ -523,7 +559,7 @@ sys.exit(result.returncode)
 }
 # The unique job directory makes a lost launch acknowledgement safe to retry.
 launch_job() {
-  remote_exec --timeout 30 --env "CC_SAMPLE_SRC=$(cat "$sampler")" --env "CC_DRIVE=$drive_cache" --env "CC_MODEL=$model" --env "CC_REUSE=$reuse" --env "CC_STATS=${COGPU_STATS:-0}" --env "CC_JOB=$job" <<'PY'
+  remote_exec --timeout 30 --env "CC_SAMPLE_SRC=$(cat "$sampler")" --env "CC_DRIVE=$drive_cache" --env "CC_MODEL=$model" --env "CC_CONTEXT=$context" --env "CC_REUSE=$reuse" --env "CC_STATS=${COGPU_STATS:-0}" --env "CC_JOB=$job" <<'PY'
 import os, pathlib, subprocess, sys, fcntl
 idle = pathlib.Path("/tmp/cogpu.idle")
 with open("/tmp/cogpu.lock", "a") as lock:
@@ -542,6 +578,7 @@ import os, re, subprocess as sp, time, json, urllib.request, pathlib, shutil
 def prepare():
     model = os.environ["CC_MODEL"]
     atomic = model == "qwen4-atomic"
+    requested = os.environ.get("CC_CONTEXT","auto")
     engine_dir = pathlib.Path("/tmp/cogpu-atomic" if atomic else "/tmp/cogpu-vllm")
     root = pathlib.Path.cwd()
     root.mkdir(mode=0o700, exist_ok=True)
@@ -586,6 +623,15 @@ def prepare():
             run("tar","-xzf",str(dest),"-C",str(engine_dir))
             dest.unlink()
 
+    def atomic_command(binary, weights, adapter, projector, slots, per_chat):
+        cmd = [str(binary),"-m",str(weights),"--lora",str(adapter),"--mmproj",str(projector),"--host","127.0.0.1",
+               "--port","18992","--alias",tag,"--jinja","--reasoning-budget","1024",
+               "-np",str(slots),"-c",str(per_chat*slots),"-ot","per_layer_token_embd=CPU",
+               "-fa","on","--metrics"]
+        cmd += (["-ngl","auto","--fit","on","--fit-target","1536"] if slots==1
+                else ["-ngl","99","--fit","off"])
+        return cmd
+
     def load_atomic():
         started = time.monotonic()
         binary = next(engine_dir.rglob("llama-server"))
@@ -596,21 +642,96 @@ def prepare():
         if not projector.is_file() or projector.stat().st_size != files[vision][0]:
             raise RuntimeError("缺少完整的 AtomicChat 视觉组件")
         slots = 1 if "L4" in gpu_info else 2
-        cmd = [str(binary),"-m",str(weights),"--lora",str(adapter),"--mmproj",str(projector),"--host","127.0.0.1",
-               "--port","18992","--alias",tag,"--jinja","--reasoning-budget","1024",
-               "-np",str(slots),"-c",str(65536*slots),"-ot","per_layer_token_embd=CPU",
-               "-fa","on","--metrics"]
-        cmd += (["-ngl","auto","--fit","on","--fit-target","1536"] if slots==1
-                else ["-ngl","99","--fit","off"])
-        server = start("llama.log",cmd,LD_LIBRARY_PATH=":".join(libs+[os.environ.get("LD_LIBRARY_PATH","")]))
+        default_size = 262144 if "A100" in gpu_info else 65536
+        per_chat = default_size if requested=="auto" else int(requested)
+        report(f"加载 AtomicChat，{slots} 路，每个聊天 {per_chat//1024}K")
+        cmd = atomic_command(binary, weights, adapter, projector, slots, per_chat)
+        lib_path = ":".join(libs+[os.environ.get("LD_LIBRARY_PATH","")])
+        server = start("llama.log",cmd,LD_LIBRARY_PATH=lib_path)
         for _ in range(300):
             if server.poll() is not None:
+                if per_chat > 65536:
+                    fallback = 131072 if per_chat > 131072 else 65536
+                    report(f"{per_chat//1024}K 启动失败，正在用 {fallback//1024}K 重试")
+                    per_chat = fallback
+                    cmd = atomic_command(binary, weights, adapter, projector, slots, per_chat)
+                    server = start(f"llama-{per_chat}.log",cmd,LD_LIBRARY_PATH=lib_path)
+                    continue
                 raise RuntimeError("AtomicChat 启动失败，llama.cpp 已退出")
             if model_ready():
+                (engine_dir/"server.pid").write_text(str(server.pid))
                 (root/"warm").write_text(str(round(time.monotonic()-started)))
                 return
             time.sleep(3)
         raise RuntimeError("等待 AtomicChat 加载超时")
+
+    def grow_parked_atomic(target):
+        # Only change a parked service on this VM, never an active chat.
+        import fcntl, signal
+        def read(route):
+            with urllib.request.urlopen("http://127.0.0.1:18992/"+route,timeout=6) as response:
+                return response.read()
+        items = json.loads(read("v1/models"))["data"]
+        if len(items)!=1 or items[0]["id"]!=model:
+            raise RuntimeError("模型已变化，保留原服务")
+        old = items[0].get("meta",{}).get("n_ctx")
+        if old not in (65536,131072,196608,262144) or old >= target:
+            return
+        idle = pathlib.Path("/tmp/cogpu.idle")
+        if not idle.is_file():
+            raise RuntimeError("服务还没有进入保留期，已保留原会话")
+        marker = idle.read_text()
+        binary = next(engine_dir.rglob("llama-server"))
+        libs = sorted({str(f.parent) for f in engine_dir.rglob("*.so*")})
+        library_path = ":".join(libs+[os.environ.get("LD_LIBRARY_PATH","")])
+        # The launcher owns only the process whose PID it recorded.
+        pid_file = engine_dir/"server.pid"
+        if not pid_file.is_file():
+            raise RuntimeError("旧服务未登记进程，未重启。去掉 --context 可按原容量连接")
+        pid = int(pid_file.read_text())
+        task = pathlib.Path("/proc")/str(pid)
+        cmdline = task/"cmdline"
+        raw = cmdline.read_bytes()
+        argv = os.fsdecode(raw).rstrip(chr(0)).split(chr(0))
+        path = pathlib.Path(argv[argv.index("-m")+1]).parent
+        weights = path/"Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00001-of-00002.gguf"
+        adapter = path/"Qwen4-35B-A3B-Uncensored-Repair-LoRA.gguf"
+        projector = path/"mmproj-Qwen4-35B-A3B-F16.gguf"
+        if (path not in (engine_dir/"model",engine_dir) or (task/"exe").resolve()!=binary.resolve()
+                or not all(f.is_file() for f in (weights,adapter,projector))
+                or argv[argv.index("--alias")+1]!=tag or argv[argv.index("--port")+1]!="18992"
+                or argv[argv.index("-np")+1]!="2" or argv[argv.index("-c")+1]!=str(2*old)):
+            raise RuntimeError("无法确认原服务进程，未重启。去掉 --context 可按原容量连接")
+        with open("/tmp/cogpu.lock","a") as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX)
+            counters = {x.split()[0]:float(x.split()[1]) for x in read("metrics").decode().splitlines()
+                        if x.startswith(("llamacpp:requests_processing ","llamacpp:requests_deferred "))}
+            if (not idle.is_file() or idle.read_text()!=marker or not marker or
+                len(counters)!=2 or any(counters.values()) or cmdline.read_bytes()!=raw or os.getpgid(pid)!=pid):
+                raise RuntimeError("原机器仍在工作或状态已变化，未重启")
+            report(f"复用原显卡和模型文件，正在从 {old//1024}K 扩到 {target//1024}K")
+            os.kill(pid,signal.SIGTERM)
+            for _ in range(60):
+                if not cmdline.exists() or not cmdline.read_bytes():
+                    break
+                time.sleep(1)
+            else:
+                raise RuntimeError("原模型服务还未退出，请稍后重试")
+            for capacity in (target,old):
+                cmd = atomic_command(binary, weights, adapter, projector, 2, capacity)
+                proc = start(f"resize-{capacity}.log",cmd,LD_LIBRARY_PATH=library_path)
+                for _ in range(180):
+                    if proc.poll() is not None:
+                        break
+                    if model_ready():
+                        pid_file.write_text(str(proc.pid))
+                        return
+                    time.sleep(2)
+                if proc.poll() is None:
+                    proc.terminate()
+                    proc.wait(timeout=45)
+                report(f"扩容未成功，正在恢复原来的 {old//1024}K")
+            raise RuntimeError("模型未恢复，已保留原关机倒计时，请检查 cogpu --status")
 
     def fetch_model(selection):
         import sys
@@ -734,6 +855,9 @@ def prepare():
     gpu_info = sp.check_output(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"], text=True).strip()
     ram = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
     (root/"hardware").write_text(f"{gpu_info} / RAM {ram:.1f} GiB")
+    if requested not in ("auto","65536") and (
+            requested not in ("131072","196608","262144") or not atomic or "A100" not in gpu_info):
+        raise RuntimeError("当前运行时不支持指定的上下文")
     tag = model
     sync = pathlib.Path("/tmp/cogpu.save")
     if os.environ["CC_REUSE"] == "yes":
@@ -741,6 +865,8 @@ def prepare():
         if not model_ready():
             hint = "cogpu --normal" if atomic else "cogpu --atomic"
             raise RuntimeError(f"没有找到 {model}，服务可能未就绪。另一版本请用 {hint}。未关闭显卡，原倒计时不变")
+        if atomic and requested not in ("auto","65536"):
+            grow_parked_atomic(int(requested))
         return serve_gateway(tag, sync, root, low_budget)
     if "T4" in gpu_info or ram < 24:
         raise RuntimeError("这台机器不支持当前模型配置，请重新申请 L4、A100 或 G4")

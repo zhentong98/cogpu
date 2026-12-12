@@ -124,19 +124,38 @@ def ready_info(folder):
     header = (root/"header").read_text().strip()
     if not 1 <= port <= 65535 or not re.fullmatch(r"X-CC-Session: [0-9a-f]{64}",header):
         raise RuntimeError("无法验证旧连接。")
+    info = model_info(port, header)
+    if info.get("id") in ("qwen4:35b-a3b","qwen4-atomic"):
+        return tmp, gpu, [info["id"]]
+    raise RuntimeError("旧连接没有返回唯一的已知模型，已保留原窗口。")
+
+
+def model_info(port, header):
     conn = http.client.HTTPConnection("127.0.0.1",port,timeout=5)
     try:
         conn.request("GET","/v1/models",headers={"X-CC-Session":header.split()[-1]})
         response = conn.getresponse()
         if response.status == 200:
-            ids = {item["id"] for item in json.loads(response.read(65536))["data"]}
-            if len(ids)==1 and ids <= {"qwen4:35b-a3b","qwen4-atomic"}:
-                return tmp, gpu, list(ids)
+            items = json.loads(response.read(65536))["data"]
+            if isinstance(items,list) and len(items)==1 and isinstance(items[0],dict):
+                return items[0]
     except (OSError, http.client.HTTPException, ValueError, TypeError, KeyError):
         pass
     finally:
         conn.close()
-    raise RuntimeError("旧连接没有返回唯一的已知模型，已保留原窗口。")
+    return {}
+
+
+def context_limit(model, port, header):
+    # n_ctx is per slot. n_ctx_train is the architecture limit, not runtime capacity.
+    if model == "qwen4-atomic":
+        info = model_info(port, header)
+        meta = info.get("meta")
+        if info.get("id")==model and isinstance(meta,dict):
+            actual = meta.get("n_ctx")
+            if type(actual) is int and actual in (65536,131072,196608,262144):
+                return actual
+    return 65536
 
 
 def check_join(folder, gpu, wait, model):
@@ -175,7 +194,7 @@ def check_join(folder, gpu, wait, model):
         raise RuntimeError(f"其他窗口正在使用 {selected[0]}。请用 {hint} 加入，原窗口不受影响。")
 
 
-def register(gpu, wait, drive, model):
+def register(gpu, wait, drive, model, context="auto"):
     with gate():
         folder = active()
         if folder is not None and (folder/"closing").exists():
@@ -188,7 +207,7 @@ def register(gpu, wait, drive, model):
                 return legacy, "legacy"
             folder = Path(tempfile.mkdtemp(prefix="hub-", dir=HOME))
             (folder/"request").write_text(f"{gpu} {wait} {model}")
-            args = [str(LAUNCHER), "--gpu", gpu, "--model", model]
+            args = [str(LAUNCHER), "--gpu", gpu, "--model", model, "--context", context]
             if wait == "yes":
                 args.append("--wait")
             if drive == "yes":
@@ -251,15 +270,19 @@ def leave(folder, proc):
         raise RuntimeError("连接服务没有正常结束，请用 cogpu --status 检查。")
 
 
-def run_client(tmp, model, args):
+def run_client(tmp, model, args, context="auto"):
     port = int((Path(tmp)/"port").read_text())
     header = (Path(tmp)/"header").read_text().strip()
     if not 1 <= port <= 65535 or not re.fullmatch(r"X-CC-Session: [0-9a-f]{64}",header):
         raise RuntimeError("无法验证共享连接。")
-    # Unrecognized model IDs default to a 200k window in Claude Code. The
-    # server accepts 64 Ki tokens per sequence, including generated output.
+    capacity = context_limit(model, port, header)
+    limit = capacity if context=="auto" else min(capacity, int(context))
+    if context!="auto" and int(context)>capacity:
+        print(f"请求 {int(context)//1024}K，当前服务可用 {capacity//1024}K。本窗口按实际容量运行。"
+              "如需扩容，请先正常退出这张卡的所有聊天，再在保留期内用相同命令重连。",file=sys.stderr)
+    print(f"当前聊天上下文 {limit:,} token，单次输出上限 8,192。",file=sys.stderr)
     env = dict(os.environ, ANTHROPIC_BASE_URL=f"http://127.0.0.1:{port}",
-               CLAUDE_CODE_MAX_CONTEXT_TOKENS="65536",
+               CLAUDE_CODE_MAX_CONTEXT_TOKENS=str(limit),
                CLAUDE_CODE_MAX_OUTPUT_TOKENS="8192",
                ANTHROPIC_AUTH_TOKEN="vllm", ANTHROPIC_API_KEY="", ANTHROPIC_CUSTOM_HEADERS=header)
     env.setdefault("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE","75")
@@ -303,7 +326,7 @@ def select_session(cards, gpu, wait, model):
     return waiting or fallback
 
 
-def chat(gpu, wait, drive, model, *args):
+def chat(gpu, wait, drive, model, context, *args):
     global SESSION, HOME, ACTIVE
     print("正在核对现有显卡…",file=sys.stderr)
     with runtimes.routing():
@@ -315,7 +338,7 @@ def chat(gpu, wait, drive, model, *args):
             gpu = cards[SESSION]
         if SESSION not in cards and cards:
             print(f"保留已有显卡，单独申请 {gpu}。多台机器会分别计费。",file=sys.stderr)
-        folder, proc = register(gpu, wait, drive, model)
+        folder, proc = register(gpu, wait, drive, model, context)
     if proc == "legacy":
         raise RuntimeError("旧连接无法确认模型，请先退出旧窗口。")
     try:
@@ -329,7 +352,7 @@ def chat(gpu, wait, drive, model, *args):
         if selected != [model]:
             raise RuntimeError("无法核对当前模型，请检查原窗口。")
         print(f"已连接 {actual}，正在打开 Claude Code。",file=sys.stderr)
-        return run_client(tmp, model, args)
+        return run_client(tmp, model, args, context)
     finally:
         leave(folder, proc)
 

@@ -147,6 +147,55 @@ class WorkerTests(unittest.TestCase):
             self.assertFalse((bad/marker).exists())
 
 
+    def test_parked_resize_guards_and_recovery(self):
+        import os
+        from unittest.mock import Mock, patch
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            engine = base/"cogpu-atomic"
+            engine.mkdir()
+            for name in ("llama-server","Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00001-of-00002.gguf",
+                         "Qwen4-35B-A3B-Uncensored-Repair-LoRA.gguf","mmproj-Qwen4-35B-A3B-F16.gguf"):
+                (engine/name).touch()
+            (engine/"server.pid").write_text("4321")
+            task = base/"proc/4321"
+            task.mkdir(parents=True)
+            (task/"exe").symlink_to(engine/"llama-server")
+            (task/"cmdline").write_bytes(b"\0".join(os.fsencode(a) for a in [
+                "llama-server","-m",str(engine/"model.gguf"),"--alias","qwen4-atomic",
+                "--port","18992","-np","2","-c","262144"])+b"\0")
+            source = WORKER.split("\ntry:\n    prepare()")[0].replace("/tmp/cogpu",tmp+"/cogpu")
+            source = source.replace('pathlib.Path("/proc")','pathlib.Path('+repr(str(base/"proc"))+')')
+            ns = {}
+            exec(source,ns)
+            ns.update(report=Mock(),serve_gateway=Mock())
+            listing = json.dumps({"data":[{"id":"qwen4-atomic","meta":{"n_ctx":131072}}]}).encode()
+            busy = b"llamacpp:requests_processing 1\nllamacpp:requests_deferred 0"
+            with patch.dict(os.environ, CC_MODEL="qwen4-atomic", CC_REUSE="yes",CC_CONTEXT="262144"), \
+                    patch("pathlib.Path.cwd",return_value=base), patch("os.getpgid",return_value=4321), \
+                    patch("os.kill") as kill, patch("subprocess.Popen") as start, \
+                    patch("subprocess.check_output",return_value="NVIDIA A100"), \
+                    patch("urllib.request.urlopen") as req:
+                read = req.return_value.__enter__.return_value.read
+                read.return_value = listing
+                with self.assertRaisesRegex(RuntimeError,"保留期"):
+                    ns["prepare"]()
+                (base/"cogpu.idle").write_text("owner")
+                read.side_effect = [listing,listing,busy]
+                with self.assertRaisesRegex(RuntimeError,"仍在工作"):
+                    ns["prepare"]()
+                kill.assert_not_called()
+                kill.side_effect = lambda *_: (task/"cmdline").unlink()
+                read.side_effect = [listing,listing,busy.replace(b" 1",b" 0"),listing]
+                start.return_value.poll.side_effect = [1,1,None]
+                start.return_value.pid = 1234
+                ns["prepare"]()
+                kill.assert_called_once()
+                commands = [c.args[0] for c in start.call_args_list]
+                self.assertEqual([c[c.index("-c")+1] for c in commands],["524288","262144"])
+                self.assertEqual((engine/"server.pid").read_text(),"1234")
+                self.assertEqual((base/"cogpu.idle").read_text(),"owner")
+
     def test_atomic_launch_and_wrong_model_reconnect(self):
         import os
         from unittest.mock import patch, Mock
@@ -166,7 +215,7 @@ class WorkerTests(unittest.TestCase):
             ns = {}
             exec(source, ns)
             ns.update(report=Mock(),serve_gateway=Mock())
-            with patch.dict(os.environ,CC_MODEL="qwen4-atomic",CC_REUSE="no",CC_DRIVE="no",CC_STATS="0"), \
+            with patch.dict(os.environ,CC_MODEL="qwen4-atomic",CC_CONTEXT="auto",CC_REUSE="no",CC_DRIVE="no",CC_STATS="0"), \
                     patch("subprocess.check_output",return_value="NVIDIA A100, 40960 MiB"), \
                     patch("os.sysconf",return_value=2**20), patch("subprocess.run") as install, \
                     patch("subprocess.Popen") as launch, patch("urllib.request.urlopen") as request:
@@ -182,7 +231,7 @@ class WorkerTests(unittest.TestCase):
                 cmd = launch.call_args.args[0]
                 self.assertEqual(cmd[cmd.index("--alias")+1], "qwen4-atomic")
                 self.assertEqual(cmd[cmd.index("--mmproj")+1], str(projector))
-                self.assertEqual(cmd[cmd.index("-c")+1], "131072")
+                self.assertEqual(cmd[cmd.index("-c")+1], "524288")
                 self.assertEqual(cmd[cmd.index("-np")+1], "2")
                 ns["serve_gateway"].assert_called_once()
                 os.environ["CC_REUSE"] = "yes"
@@ -192,6 +241,36 @@ class WorkerTests(unittest.TestCase):
                     ns["prepare"]()
                 install.assert_not_called()
                 launch.assert_called_once()
+                os.environ["CC_REUSE"] = "no"
+                response.read.return_value = b'{"data":[{"id":"qwen4-atomic"}]}'
+                for device, choice, total, slots in [
+                    ("A100","131072","262144","2"),
+                    ("A100","196608","393216","2"),
+                    ("A100","65536","131072","2"),
+                    ("G4","auto","131072","2"),
+                    ("L4","auto","65536","1"),
+                ]:
+                    with self.subTest(device=device, choice=choice), patch("hashlib.file_digest") as digest, \
+                            patch("subprocess.check_output", return_value="NVIDIA "+device):
+                        os.environ["CC_CONTEXT"] = choice
+                        digest.return_value.hexdigest.side_effect = re.findall(r'tar.gz": "([a-f0-9]{64})"', WORKER)
+                        for name in re.findall(r'"([^"]+tar.gz)":',WORKER):
+                            (root/name).touch()
+                        ns["prepare"]()
+                        cmd = launch.call_args.args[0]
+                        self.assertEqual(cmd[cmd.index("-c")+1], total)
+                        self.assertEqual(cmd[cmd.index("-np")+1], slots)
+                os.environ["CC_CONTEXT"] = "auto"
+                launch.reset_mock()
+                launch.return_value.poll.side_effect = [1,1,None]
+                with patch("hashlib.file_digest") as digest:
+                    digest.return_value.hexdigest.side_effect = re.findall(r'tar.gz": "([a-f0-9]{64})"', WORKER)
+                    for name in re.findall(r'"([^"]+tar.gz)":',WORKER):
+                        (root/name).touch()
+                    ns["prepare"]()
+                commands = [call.args[0] for call in launch.call_args_list]
+                self.assertEqual([cmd[cmd.index("-c")+1] for cmd in commands],
+                                 ["524288","262144","131072"])
 
 
 if __name__ == "__main__":
