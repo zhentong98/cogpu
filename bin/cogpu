@@ -18,12 +18,12 @@ usage() {
 cogpu 0.1.0-beta.1   Run Qwen4 on Colab from Claude Code on macOS
 
   cogpu                     Use Qwen4 AWQ with vLLM (default, --normal)
-  cogpu --atomic            Use AtomicChat GGUF with llama.cpp
+  cogpu --atomic            Use AtomicChat GGUF with image support
   cogpu --gpu A100 --wait   Wait for A100 only
   cogpu --wait              Try G4 and A100 for up to 30 minutes
   cogpu --gpu               List GPU choices without allocating
   cogpu --drive             Opt into Google Drive caching on a new runtime
-  cogpu --no-drive          Download directly (default, 45.5 GB or 35.4 GB)
+  cogpu --no-drive          Download directly (default, 45.5 GB or 36.3 GB)
   cogpu --resume            Select a local conversation in this project
   cogpu --monitor [--once]  Show load without starting a runtime
   cogpu --status            Show managed runtimes and account usage
@@ -592,8 +592,11 @@ def prepare():
         libs = sorted({str(f.parent) for f in engine_dir.rglob("*.so*")})
         weights = next(models.glob("*-00001-of-00002.gguf"))
         adapter = next(models.glob("*-Repair-LoRA.gguf"))
+        projector = models/vision
+        if not projector.is_file() or projector.stat().st_size != files[vision][0]:
+            raise RuntimeError("缺少完整的 AtomicChat 视觉组件")
         slots = 1 if "L4" in gpu_info else 2
-        cmd = [str(binary),"-m",str(weights),"--lora",str(adapter),"--host","127.0.0.1",
+        cmd = [str(binary),"-m",str(weights),"--lora",str(adapter),"--mmproj",str(projector),"--host","127.0.0.1",
                "--port","18992","--alias",tag,"--jinja","--reasoning-budget","1024",
                "-np",str(slots),"-c",str(65536*slots),"-ot","per_layer_token_embd=CPU",
                "-fa","on","--metrics"]
@@ -609,24 +612,24 @@ def prepare():
             time.sleep(3)
         raise RuntimeError("等待 AtomicChat 加载超时")
 
-    def fetch_model():
+    def fetch_model(selection):
         import sys
-        total = sum(size for size, _ in files.values())
-        report("正在下载 "+model)
+        total = sum(size for size, _ in selection.values())
+        report("正在补下载视觉组件" if len(selection)==1 else "正在下载 "+model)
         code = ("from huggingface_hub import snapshot_download; "
                 f"snapshot_download(repo_id={repo_id!r},"
-                f"revision={revision!r},local_dir={str(models)!r},allow_patterns={list(files)!r},"
+                f"revision={revision!r},local_dir={str(models)!r},allow_patterns={list(selection)!r},"
                 "token=False,max_workers=3)")
         download = start("download.log",[sys.executable,"-c",code],
                          HF_HUB_DISABLE_IMPLICIT_TOKEN="1",HF_HUB_DISABLE_TELEMETRY="1")
         while download.poll() is None:
-            completed = sum((models/f).stat().st_size for f in files if (models/f).is_file())
+            completed = sum((models/f).stat().st_size for f in selection if (models/f).is_file())
             report(f"正在下载模型|{completed*100//total}% {completed/1e9:.1f}/{total/1e9:.1f} GB")
             time.sleep(3)
         if download.returncode:
             raise RuntimeError("Hugging Face 下载失败，请稍后重试")
         checked = 0
-        for name, (size,digest) in files.items():
+        for name, (size,digest) in selection.items():
             with (models/name).open("rb") as src:
                 h = file_hash(size,digest)
                 while chunk := src.read(8*1024*1024):
@@ -786,10 +789,12 @@ def prepare():
         repo_id = "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF"
         revision = "dbc6fe05b1d4f517c2a7f166f092b7ff91c844fd"
         files = {
+            "mmproj-Qwen4-35B-A3B-F16.gguf": [899283104,"2cbab98319622627295d8bc182e79e504e5417c868633119fe1c0037561f1855"],
             "Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00001-of-00002.gguf": [22629933344,"75b95aff33b71cbe5d90eb971aa3e98864f77eb46bb27321ff096f10f5f51135"],
             "Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00002-of-00002.gguf": [12800286912,"e9fc67c0527a3c4f3e38f58da39378a276bd32f9b4583968964c75e45ac0b1f4"],
             "Qwen4-35B-A3B-Uncensored-Repair-LoRA.gguf": [4006208,"3b7dcd443e382f838a2e39a8a20d499bee2adf2f1095d1e99e263975618fb1ae"],
         }
+        vision = next(name for name in files if name.startswith("mmproj-"))
     cache = drive_root/"MyDrive"/"cogpu"/("atomic" if atomic else "vllm")/revision
     def saving():
         return sync.exists() and sync.read_text().startswith("BUSY ")
@@ -798,13 +803,14 @@ def prepare():
         value = message if message=="DONE" or message.startswith("ERROR ") else "BUSY "+message
         pending.write_text(value)
         pending.replace(sync)
-    def mirror(src, dst, label):
+    def mirror(src, dst, label, selection=None):
         import secrets
         suffix = "."+secrets.token_hex(12)+".partial"
         raw = (src/manifest).read_bytes()
         if raw.decode()!=revision:
             raise RuntimeError("云盘模型版本不匹配")
-        entries = [(pathlib.Path(name),size,digest) for name,(size,digest) in files.items()]
+        selected = files if selection is None else selection
+        entries = [(pathlib.Path(name),size,digest) for name,(size,digest) in selected.items()]
         total = sum(size for _,size,_ in entries)
         import threading, time
         from concurrent.futures import ThreadPoolExecutor
@@ -848,6 +854,13 @@ def prepare():
         pending = dest.with_name(dest.name+suffix)
         pending.write_bytes(raw)
         pending.replace(dest)
+    def cache_plan(directory):
+        # Existing text-only snapshots use the same revision and completion marker.
+        if atomic and (directory/manifest).is_file() and not (directory/vision).is_file():
+            return {name:spec for name,spec in files.items() if name != vision}, {vision:files[vision]}
+        return files, None
+
+    supplement = None
     use_drive = os.environ.get("CC_DRIVE")=="yes" and not (models/manifest).is_file()
     if use_drive:
         while saving():
@@ -862,11 +875,16 @@ def prepare():
             raise RuntimeError("Google Drive 挂载超时")
         if (cache/manifest).is_file():
             report("在云盘找到了模型，准备读取")
-            mirror(cache,models,"恢复")
+            cached, supplement = cache_plan(cache)
+            mirror(cache,models,"恢复",cached)
         else:
             report("云盘还没有这个模型，准备下载")
     if not (models/manifest).exists():
-        fetch_model()
+        fetch_model(files)
+    else:
+        _, missing = cache_plan(models)
+        if missing:
+            fetch_model(missing)
     def detach():
         from google.colab import drive
         drive.flush_and_unmount(timeout_ms=900000)
@@ -879,12 +897,12 @@ def prepare():
     from concurrent.futures import ThreadPoolExecutor
     loader = ThreadPoolExecutor(max_workers=1)
     warmed = loader.submit(load_atomic if atomic else load_vllm)
-    if use_drive and not (cache/manifest).is_file():
+    if use_drive and (supplement or not (cache/manifest).is_file()):
         import threading
         def save():
             problem = None
             try:
-                mirror(models,cache,"保存")
+                mirror(models,cache,"保存",supplement)
                 record("正在等 Google 云盘确认保存")
             except Exception as exc:
                 problem = "复制失败："+type(exc).__name__
