@@ -57,7 +57,8 @@ class LauncherTests(unittest.TestCase):
             result = self.invoke(*args)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("--gpu L4", result.stdout)
-        for args in [("--atomic","--normal"), ("--drive","--no-drive"), ("--no-drive","--drive"), ("--gpu", "T4"), ("--model", "other"), ("--backend", "other"), ("--normal","--model","qwen4-atomic")]:
+        for args in [("--context",), ("--context=512k",), ("--context","192k","--normal"),
+                     ("--atomic","--gpu","L4","--context","256K"), ("--atomic","--normal"), ("--drive","--no-drive"), ("--no-drive","--drive"), ("--gpu", "T4"), ("--model", "other"), ("--backend", "other"), ("--normal","--model","qwen4-atomic")]:
             self.assertNotEqual(self.invoke(*args).returncode, 0)
         self.assertFalse(self.log.exists())
 
@@ -160,6 +161,36 @@ echo OK
         self.assertIn("CC_MODEL=qwen4-atomic", self.log.read_text())
         self.assertIn("CC_DRIVE=no", self.log.read_text())
         self.assertNotIn("drivemount", self.log.read_text())
+
+    def test_local_preference_and_override(self):
+        self.fake_runtime()
+        self.stub("claude", 'echo "$@"')
+        pref = self.home/".local/share/cogpu/default-model"
+        pref.write_text("invalid")
+        self.assertNotEqual(self.invoke().returncode, 0)
+        self.assertFalse(self.log.exists())
+        pref.write_text("atomic\n")
+        self.install()
+        self.assertIn("Local default: AtomicChat", self.invoke("--help").stdout)
+        result = self.invoke("--resume","old-id")
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(result.stdout.strip(),"--model qwen4-atomic --resume old-id")
+        self.assertEqual(self.invoke("--stop").returncode,0)
+        self.log.unlink()
+        result = self.invoke("--normal","--resume","old-id")
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(result.stdout.strip(),"--model qwen4:35b-a3b --resume old-id")
+        self.assertEqual(pref.read_text(),"atomic\n")
+
+    def test_context_reaches_new_service(self):
+        self.fake_runtime()
+        self.stub("claude", 'echo "$@"')
+        result = self.invoke("--atomic","--context=256K","--resume","old-id")
+        self.assertEqual(result.returncode,0,result.stderr)
+        events = self.log.read_text()
+        self.assertIn("CC_CONTEXT=262144",events)
+        self.assertIn("new -s cogpu-a100 --gpu A100",events)
+        self.assertEqual(result.stdout.strip(),"--model qwen4-atomic --resume old-id")
 
     def test_drive_requires_opt_in(self):
         self.fake_runtime()
