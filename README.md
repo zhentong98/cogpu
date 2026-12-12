@@ -1,10 +1,16 @@
+<div align="center">
+
 # cogpu
 
-Run Qwen4 on a Google Colab GPU from Claude Code on your Mac. Your editor and files stay on the Mac. Claude Code sends prompts, tool definitions and any project context it reads to the remote model over SSH.
+**Run Qwen4 on a Colab GPU from Claude Code on your Mac.**
 
-[简体中文](README.zh-CN.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)
+[![CI](https://github.com/zhentong98/cogpu/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/zhentong98/cogpu/actions/workflows/test.yml) &nbsp; [![MIT](https://img.shields.io/badge/license-MIT-2563eb)](LICENSE) &nbsp; ![macOS](https://img.shields.io/badge/macOS-beta-555)
 
-**Beta for macOS.** The command help is in English. Most progress messages and detailed guides are in Chinese. This independent project uses third-party model builds.
+[Quick start](#quick-start) · [GPU choices](docs/en/hardware.md) · [Documentation](#documentation) · [简体中文](README.zh-CN.md)
+
+</div>
+
+**Beta for macOS.** The command help is in English. Most runtime messages are in Chinese. Both English and Chinese guides are available. This independent project uses third-party model builds.
 
 ## Before you start
 
@@ -13,7 +19,7 @@ Run Qwen4 on a Google Colab GPU from Claude Code on your Mac. Your editor and fi
 - **Billing starts when a GPU is allocated.** Downloads, startup and idle time count. After the last chat exits, the GPU stays allocated for 15 minutes, or up to 40 minutes during a Drive upload. Check shutdown even after an error.
 - Start in an empty folder. Your code, credentials and other context may be exposed to the runtime if Claude reads them. Do not use a project whose contents must stay local.
 
-## Install
+## Quick start
 
 Review the scripts before running them. Keep the checkout in place. The launcher in `~/bin` points to it.
 
@@ -29,7 +35,7 @@ cogpu --status
 
 Sign in to Google when the Colab CLI prompts you. The checks above do not request a GPU.
 
-## First chat
+### First chat
 
 The next command can spend compute units. It waits for an A100, downloads about 45.5 GB into the runtime and opens Claude Code. Try a short greeting.
 
@@ -71,8 +77,12 @@ Multiple chats can share one model. A different GPU can run a different model. R
 
 A100 has been used for Claude Code conversations. L4 has been tested with direct vLLM requests. G4, H100, simultaneous live GPUs and cross-runtime Drive restores still need validation. CI uses local fixtures and does not allocate GPUs.
 
-## More information
+## Documentation
 
-[Installation and removal](docs/getting-started.md) · [Usage](docs/usage.md) · [Hardware](docs/hardware.md) · [Measurements](docs/benchmarks.md) · [Troubleshooting](docs/troubleshooting.md) · [Pinned model sources](docs/architecture.md)
+| Getting started | Operations | Project |
+| --- | --- | --- |
+| [Installation](docs/en/getting-started.md) | [Hardware](docs/en/hardware.md) | [Architecture](docs/en/architecture.md) |
+| [Commands](docs/en/usage.md) | [Measurements](docs/en/benchmarks.md) | [Security](SECURITY.md) |
+| [License](LICENSE) | [Troubleshooting](docs/en/troubleshooting.md) | [Contributing](CONTRIBUTING.md) |
 
-MIT covers the launcher. Model weights, runtimes and hosted services have their own licenses and terms. No weights are bundled.
+MIT covers the launcher. Models and hosted services have separate terms. No weights are bundled.

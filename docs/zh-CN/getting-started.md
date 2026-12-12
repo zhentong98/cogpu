@@ -1,6 +1,6 @@
-# 从安装到第一次回答
+[首页](../../README.zh-CN.md) &nbsp; / &nbsp; 01 &nbsp; 安装与卸载 &nbsp; · &nbsp; [English](../../docs/en/getting-started.md)
 
-[返回首页](../README.md) · [使用手册](usage.md) · [排查问题](troubleshooting.md)
+# 从安装到第一次回答
 
 ## 1. 确认本机环境
 
@@ -82,3 +82,7 @@ cogpu --wait -p '你好' --no-session-persistence
 - 更换硬盘或目录后，在新位置执行 `./install.sh`。即使目录含空格，也要给完整路径加上引号。
 - 卸载前先运行 `cogpu --stop` 并检查 `colab sessions`。核对软链接指向上表的启动器后，删除该软链接和本工具的本机目录。若其他工具也依赖 `~/bin`，保留 PATH 设置。否则可从 zsh 启动文件删除带 `# cogpu` 的那一行。
 - 卸载本机启动器不会删除 Google Drive 的模型副本，也不会注销 Google 或 Claude 账号。
+
+---
+
+[命令与费用 →](../../docs/zh-CN/usage.md)

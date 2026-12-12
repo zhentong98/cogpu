@@ -1,6 +1,6 @@
-# 命令、显卡、云盘和费用
+[首页](../../README.zh-CN.md) &nbsp; / &nbsp; 02 &nbsp; 命令与费用 &nbsp; · &nbsp; [English](../../docs/en/usage.md)
 
-[首页](../README.md) · [GPU 和 TPU 规格](hardware.md) · [首次使用](getting-started.md) · [故障排查](troubleshooting.md)
+# 命令、显卡、云盘和费用
 
 ## 先决定要不要用云盘
 
@@ -114,3 +114,7 @@ cogpu --wait -- -p '你好' --no-session-persistence
 | 在终端运行 `cogpu --stop` | 立即尝试关机，不等上传结束 |
 
 自动关机由远端任务发起，无法保证网络或服务异常时按时成功。计划不用时，建议直接关机再确认。若看到 `off` 但账号仍有实例，先对照 `colab sessions` 检查，避免误关其他任务。
+
+---
+
+[← 安装与卸载](../../docs/zh-CN/getting-started.md) &nbsp; · &nbsp; [硬件选择 →](../../docs/zh-CN/hardware.md)
