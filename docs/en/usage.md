@@ -17,6 +17,27 @@
 
 The default new allocation tries G4, A100, H100 and L4, prioritizing the last successful type. Waiting ignores this preference. A pending API call may run past the 30-minute retry window. Unknown options can reach Claude after allocation. Use `claude --help` for Claude's flags.
 
+## Model and context
+
+A fresh installation uses vLLM. To prefer AtomicChat on this Mac, run the following after installation. Set the value to `normal` to return to vLLM. Explicit `--normal`, `--atomic` or `--model` flags override this plain-text setting.
+
+```sh
+printf '%s\n' atomic > "$HOME/.local/share/cogpu/default-model"
+cogpu --help
+```
+
+| Option | Tokens per chat |
+| --- | ---: |
+| `--context auto` | 256K on a new A100 running AtomicChat, otherwise 64K. Reconnects use the live capacity |
+| `--context 64k` | 65,536 |
+| `--context 128k` | 131,072 |
+| `--context 192k` | 196,608 |
+| `--context 256k` | 262,144 |
+
+Sizes above 64K require AtomicChat and select A100. If you have another GPU, requesting an A100 can start a second billable runtime. For example, use `cogpu --atomic --gpu A100 --context 128k --resume` to limit a chat.
+
+A smaller request caps only the new client. To grow a smaller running server, exit all chats on that GPU normally and reconnect with the larger size during the grace period. Avoid `--stop` if you want to reuse the current VM. Growth requires an idle, recognized model process. If loading fails, the launcher attempts to restore the previous size.
+
 ## One card or two?
 
 Open another terminal in the same or a different project and repeat the same model and GPU selection. Each Claude process has separate history. The last chat to leave starts the idle timer. On A100 up to two requests can generate together. Further requests queue.

@@ -61,7 +61,7 @@ Check `colab sessions` if the account still shows active assignments. The launch
 
 **Images** · Use `cogpu --atomic` for screenshots. The default vLLM configuration is text-only. Images sent in a conversation reach the remote GPU.
 
-Both configurations use a 65,536-token context. To resume a conversation, return to its project directory and add `--resume` to the command for the model you want. Use `/rewind` to shorten an oversized conversation before retrying `/compact`. A single long tool result can still overflow the window.
+A new A100 running AtomicChat defaults to **256K per chat** with two slots. Other configurations use 64K. See [context sizes and local defaults](docs/en/usage.md#model-and-context). To resume a conversation, return to its project directory and add `--resume` to the command for the model you want. Use `/rewind` to shorten an oversized conversation before retrying `/compact`. A single long tool result can still overflow the window.
 
 ## Common commands
 

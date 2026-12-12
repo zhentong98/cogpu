@@ -68,7 +68,7 @@ Claude Code 会附带工具定义、系统指令和其他上下文。短问候�
 2. 在较短的对话上用 `/compact`；若可以放弃当前上下文，用 `/clear` 开新对话。旧对话可通过 `/resume` 找回，重新加载过长历史也可能再次超限。
 3. 升级前打开的 Claude 进程不会自动接收新配置。保持最早的旧连接窗口开启，在另一个终端新开 `cogpu`，用 `/context` 查看用量。别立刻恢复原来已经超长的整段记录。
 
-启动器仅为 Claude 子进程声明 65,536 token 上下文、8,192 token 单次输出上限。自动压缩还取决于用户设置、模型用量回报和单次新增输入量；一次读入过大的文件仍可能超限。把大文件分段处理。参考 [Claude Code 自定义模型窗口](https://code.claude.com/docs/en/model-config) 和 [对话回退](https://code.claude.com/docs/en/checkpointing)。
+启动器仅为 Claude 子进程声明 64K 至 256K 的上下文、8,192 token 单次输出上限。自动压缩还取决于用户设置、模型用量回报和单次新增输入量；一次读入过大的文件仍可能超限。把大文件分段处理。参考 [Claude Code 自定义模型窗口](https://code.claude.com/docs/en/model-config) 和 [对话回退](https://code.claude.com/docs/en/checkpointing)。
 
 ---
 
