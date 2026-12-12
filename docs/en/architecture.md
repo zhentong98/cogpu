@@ -26,7 +26,7 @@ flowchart LR
 | Build | Model snapshot | Runtime | Files |
 | --- | --- | --- | --- |
 | Default | [Qwen4 AWQ INT4](https://huggingface.co/Ar4ikov/Qwen4-35B-A3B-AWQ-INT4-W4A16/tree/aa7f894d9af58db35e1a9ca69ffc715ebbce4ac2) | [vLLM build](https://github.com/vllm-project/vllm/tree/1b13e120aeebc21026c222cd832dc688e8282e9b) | 28 files, 45.5 GB |
-| Optional | [AtomicChat GGUF](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF/tree/dbc6fe05b1d4f517c2a7f166f092b7ff91c844fd) | [llama.cpp b13171](https://github.com/ggml-org/llama.cpp/releases/tag/b13171) | Two AD-IQ4_XS shards and Repair-LoRA, 35.4 GB |
+| Optional | [AtomicChat GGUF](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF/tree/dbc6fe05b1d4f517c2a7f166f092b7ff91c844fd) | [llama.cpp b13171](https://github.com/ggml-org/llama.cpp/releases/tag/b13171) | Two AD-IQ4_XS shards, Repair-LoRA and an F16 vision projector, 36.3 GB |
 
 File sizes and hashes are checked during download and cache copies. The completion marker is written last. Model files are not distributed with this repository.
 

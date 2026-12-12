@@ -22,6 +22,10 @@ The clock includes allocation, download, integrity checks and runtime initializa
 
 Open `cogpu --monitor --gpu A100` in another terminal. Reading a long prompt can produce zero output tokens per second. A model loaded in GPU memory may also be idle.
 
+## Image input is not supported
+
+Use `cogpu --atomic` on a fresh runtime. The launcher verifies and loads the matching F16 vision projector (899 MB). A legacy Drive cache can reuse both model shards and download just the missing projector. Restarting a client alone will not upgrade a running text-only service. Check other chats and uploads before shutting down a GPU.
+
 ## Context exceeds 65,536 tokens
 
 A summary request includes conversation history and additional instructions. Retrying the same oversized request can fail again.

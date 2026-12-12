@@ -30,7 +30,7 @@ To keep an A100 and request another GPU, open a second terminal and run `cogpu -
 | Default or `--no-drive` | Download from Hugging Face to temporary storage |
 | `--drive` | Authorize Drive, restore a verified cache or download and save in the background |
 
-Drive caches live under `My Drive/cogpu/vllm/<revision>/` or `My Drive/cogpu/atomic/<revision>/`. Keeping both takes about 81 GB. Restores copy up to two files at once with checksums. Uploads are sequential. Joining an existing runtime does not change its cache policy or trigger an upload.
+Drive caches live under `My Drive/cogpu/vllm/<revision>/` or `My Drive/cogpu/atomic/<revision>/`. Keeping both takes about 82 GB. Restores copy up to two files at once with checksums. Uploads are sequential. Joining an existing runtime does not change its cache policy or trigger an upload.
 
 ## Monitor and stop
 

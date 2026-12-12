@@ -57,7 +57,9 @@ Check `colab sessions` if the account still shows active assignments. The launch
 | Command | Runtime | Download |
 | --- | --- | --- |
 | `cogpu` or `cogpu --normal` | Qwen4 35B-A3B community AWQ build with vLLM | 45.5 GB |
-| `cogpu --atomic` | AtomicChat community GGUF with llama.cpp and Repair-LoRA | 35.4 GB |
+| `cogpu --atomic` | AtomicChat community GGUF with llama.cpp and Repair-LoRA | 36.3 GB |
+
+**Images** · Use `cogpu --atomic` for screenshots. The default vLLM configuration is text-only. Images sent in a conversation reach the remote GPU.
 
 Both configurations use a 65,536-token context. To resume a conversation, return to its project directory and add `--resume` to the command for the model you want. Use `/rewind` to shorten an oversized conversation before retrying `/compact`. A single long tool result can still overflow the window.
 
