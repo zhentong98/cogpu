@@ -1,0 +1,19 @@
+name: macOS tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Check launchers
+        run: |
+          /bin/bash -n bin/cogpu
+          /bin/bash -n install.sh
+          bin/cogpu --help
+      - name: Run offline tests
+        run: python3 -B -m unittest discover -s tests -v

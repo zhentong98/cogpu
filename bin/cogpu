@@ -1,0 +1,1349 @@
+#!/bin/bash
+set -eo pipefail
+umask 077
+gpu=auto
+wait_mode=no
+drive_cache=
+model=
+normal=no
+atomic_mode=no
+action=run
+all_cards=no
+monitor=no
+once=no
+args=()
+fail() { explained=yes; if [[ -n ${phase:-} ]]; then end_progress; fi; echo "cogpu: $*" >&2; exit 1; }
+usage() {
+  cat <<'HELP'
+cogpu 0.1.0-beta.1   Run Qwen4 on Colab from Claude Code on macOS
+
+  cogpu                     Use Qwen4 AWQ with vLLM (default, --normal)
+  cogpu --atomic            Use AtomicChat GGUF with llama.cpp
+  cogpu --gpu A100 --wait   Wait for A100 only
+  cogpu --wait              Try G4 and A100 for up to 30 minutes
+  cogpu --gpu               List GPU choices without allocating
+  cogpu --drive             Opt into Google Drive caching on a new runtime
+  cogpu --no-drive          Download directly (default, 45.5 GB or 35.4 GB)
+  cogpu --resume            Select a local conversation in this project
+  cogpu --monitor [--once]  Show load without starting a runtime
+  cogpu --status            Show managed runtimes and account usage
+  cogpu --stop --gpu G4     Stop only G4, including unfinished uploads
+  cogpu --stop              Stop the sole managed runtime
+  cogpu --stop --all        Stop every managed runtime
+  cogpu --version           Print version
+  cogpu --help              Print this help
+  cogpu -- ARGS             Pass remaining arguments to Claude Code
+
+Each GPU bills separately. The last chat leaves its GPU running for 15 minutes
+(up to 40 during an upload). Verify shutdown with cogpu --status.
+HELP
+}
+gpu_help() {
+  cat <<'HELP'
+Supported GPU choices (availability depends on your account and capacity)
+  auto   Reuse an existing runtime or request G4, A100, H100 or L4
+  A100   Tested with Claude Code
+  L4     Tested with vLLM and CPU offload
+  G4     Inference not yet verified
+  H100   Inference not yet verified
+
+  cogpu --gpu L4
+  cogpu --gpu A100 --wait
+  cogpu --gpu G4 --wait --drive
+
+Requesting a different GPU can incur additional charges. T4 is unsupported.
+HELP
+}
+while (($#)); do
+  case "$1" in
+    --help|-h) usage; exit 0 ;;
+    --normal) normal=yes ;;
+    --atomic) atomic_mode=yes ;;
+    --version) echo "cogpu 0.1.0-beta.1"; exit 0 ;;
+    --backend|--backend=*) fail "默认使用 vLLM，AtomicChat 请用 --atomic" ;;
+    --gpu)
+      if [[ -z ${2:-} || $2 == -* ]]; then gpu_help; exit 0; fi
+      gpu=$2; shift ;;
+    --gpu=) gpu_help; exit 0 ;;
+    --model) [[ -n ${2:-} ]] || fail "请指定模型名"; model=$2; shift ;;
+    --gpu=*) gpu=${1#*=} ;;
+    --model=) fail "请指定模型名" ;;
+    --model=*) model=${1#*=} ;;
+    --wait) wait_mode=yes ;;
+    --drive|--no-drive)
+      choice=no
+      if [[ $1 == --drive ]]; then choice=yes; fi
+      [[ -z $drive_cache || $drive_cache == "$choice" ]] || fail "--drive 和 --no-drive 不能同时使用"
+      drive_cache=$choice ;;
+    --monitor) monitor=yes ;;
+    --all) all_cards=yes ;;
+    --once) once=yes ;;
+    --stop|--status) action=$1 ;;
+    --) shift; args+=("$@"); break ;;
+    *) args+=("$1") ;;
+  esac
+  shift
+done
+drive_cache=${drive_cache:-no}
+case "$gpu" in
+  auto|H100|A100|L4|G4) ;;
+  T4) fail "暂未开放 T4。请改用 --gpu L4 或 --wait。" ;;
+  *) fail "不支持的 GPU $gpu" ;;
+esac
+if [[ $normal == yes ]]; then
+  [[ -z $model || $model == qwen4:35b-a3b ]] || fail "--normal 不能和其他模型一起使用"
+  model=qwen4:35b-a3b
+fi
+if [[ $atomic_mode == yes ]]; then
+  [[ -z $model || $model == qwen4-atomic ]] || fail "--atomic 不能和其他模型一起使用"
+  model=qwen4-atomic
+fi
+model=${model:-qwen4:35b-a3b}
+case $model in
+  qwen4-atomic) engine='AtomicChat · llama.cpp'; resume_cmd='cogpu --atomic' ;;
+  qwen4:35b-a3b) engine='原版 Qwen4 · vLLM'; resume_cmd='cogpu --normal' ;;
+  *) fail "未知模型。默认使用 vLLM，AtomicChat 请用 --atomic" ;;
+esac
+[[ $all_cards == no || ( $action == --stop && $gpu == auto ) ]] || fail "--all 只能用于 cogpu --stop --all"
+if [[ $action == --stop ]]; then
+  [[ ${#args[@]} == 0 && $wait_mode == no && $normal == no && $atomic_mode == no ]] || fail "关机请用 --stop --gpu 型号 或 --stop --all"
+fi
+lib="$(cd "$(dirname "$0")/../lib" && pwd -P)"
+runtime=${COGPU_RUNTIME:-cogpu}
+case $runtime in cogpu|cogpu-g4|cogpu-a100|cogpu-h100|cogpu-l4) ;; *) fail "运行时名称不正确" ;; esac
+command -v colab >/dev/null || fail "未安装 colab"
+if [[ $monitor == yes ]]; then
+  [[ $action == run && ${#args[@]} == 0 && $wait_mode == no && $drive_cache == no ]] || fail "请单独使用 cogpu --monitor 或 cogpu --monitor --once"
+  monitor_args=()
+  if [[ $once == yes ]]; then monitor_args+=(--once); fi
+  command -v python3 >/dev/null || fail "监控需要 Python 3"
+  runtime=$(python3 "$lib/runtimes.py" monitor "$gpu" no) || exit 1
+  if [[ -z $runtime ]]; then echo "当前没有 cogpu 会话。监控不会申请显卡。"; exit 0; fi
+  export COGPU_RUNTIME="$runtime"
+  exec python3 "$lib/monitor.py" "${monitor_args[@]}"
+fi
+[[ $once == no ]] || fail "请使用 cogpu --monitor --once"
+login_hint="请检查网络和登录，运行 colab usage 自行授权"
+# 0.8.1 stores credentials in the OS keyring and reports missing sessions on stderr.
+state() {
+  local result rc=0
+  result=$(colab status -s "$runtime" </dev/null 2>&1) || rc=$?
+  case "$result" in
+    *"[${runtime}] "*) ((rc == 0)) || return 1; printf '%s\n' "$result" | grep -F "[${runtime}] " ;;
+    *"Session '${runtime}' not found."*) echo off ;;
+    *) return 1 ;;
+  esac
+}
+endpoint=
+cache_root="$HOME/.local/share/cogpu"
+cache_dir=$cache_root
+if [[ $runtime != cogpu ]]; then cache_dir="$cache_root/$runtime"; fi
+last_gpu="$cache_dir/last-gpu"
+stop_vm() {
+  local n check
+  for n in 1 2 3; do
+    echo "[关机 $n/3] 正在释放显卡，请稍等…" >&2
+    if [[ -n $endpoint ]]; then
+      check=$(state) || { sleep 2; continue; }
+      if [[ $check == off ]]; then echo '显卡已释放，不再计费。' >&2; return 0; fi
+      if [[ $check != "[${runtime}] $endpoint "* ]]; then
+        echo '同名会话已更换，保留新会话，请检查 colab sessions' >&2
+        return 1
+      fi
+    fi
+    colab stop -s "$runtime" </dev/null >/dev/null 2>&1 || true
+    if [[ $(state) == off ]]; then echo '显卡已释放，不再计费。' >&2; return 0; fi
+    sleep 2
+  done
+  echo '无法确认运行时已删除！请立即检查 colab sessions 并执行 cogpu --stop' >&2
+  return 1
+}
+if [[ $action == --stop || $action == --status ]]; then
+  targets=$(python3 "$lib/runtimes.py" "${action#--}" "$gpu" "$all_cards") || exit 1
+  if [[ -z $targets ]]; then echo "off"; fi
+  rc=0
+  for runtime in $targets; do
+    cache_dir=$cache_root
+    if [[ $runtime != cogpu ]]; then cache_dir="$cache_root/$runtime"; fi
+    current=$(state) || { echo "无法核对 $runtime，已跳过" >&2; rc=1; continue; }
+    if [[ $gpu != auto && $current != off && $current != *"Hardware: $gpu "* ]]; then
+      echo "显卡型号已变化，跳过 $runtime" >&2
+      rc=1
+      continue
+    fi
+    if [[ $action == --stop ]]; then
+      echo "正在停止 $runtime" >&2
+      endpoint=
+      if [[ $current != off ]]; then endpoint=${current#*] }; endpoint=${endpoint%% *}; fi
+      COGPU_RUNTIME="$runtime" python3 "$lib/chats.py" stop || { rc=1; continue; }
+      if [[ $current != off ]]; then stop_vm || rc=1; fi
+    else
+      if [[ $current == off ]]; then echo "[$runtime] 等待分配或正在退出"; else echo "$current"; fi
+      if [[ $current != off && -r $cache_dir/save-status ]]; then
+        read -r saved_endpoint stamp saved < "$cache_dir/save-status" || true
+        if [[ $current == "[${runtime}] $saved_endpoint "* ]]; then
+          echo "云盘上次更新（${stamp}）：${saved//|/ }"
+        fi
+      fi
+    fi
+  done
+  if [[ $action == --status ]]; then colab usage </dev/null || fail "查询计算单位失败。$login_hint"; fi
+  exit "$rc"
+fi
+bridge="$(cd "$(dirname "$0")/.." && pwd -P)/lib/ssh_bridge.py"
+sampler="$(dirname "$bridge")/metrics.py"
+[[ -r $sampler ]] || fail "找不到监控模块，请检查 lib/metrics.py"
+[[ -r $bridge ]] || fail "找不到 SSH 连接脚本，请重新安装完整仓库"
+for tool in python3 curl claude ssh ssh-keygen; do command -v "$tool" >/dev/null || fail "找不到 $tool"; done
+chats="$(dirname "$bridge")/chats.py"
+[[ -r $chats ]] || fail "找不到多窗口模块，请检查 lib/chats.py"
+if [[ -z ${COGPU_SERVICE:-} ]]; then
+  exec python3 "$chats" "$gpu" "$wait_mode" "$drive_cache" "$model" "${args[@]}"
+fi
+service=$COGPU_SERVICE
+unset COGPU_SERVICE
+tmp=$(mktemp -d /tmp/cogpu.XXXXXXXX) || fail '无法创建临时目录'
+# Redraw the transfer in place. The cursor returns to the first row after
+# every frame, so a prompt, signal or phase change can clear the panel safely.
+ticker=
+origin=$SECONDS
+phase=
+detail=
+phase_start=$origin
+percent=
+last_change=0
+baseline=0
+baseline_time=0
+eta=-1
+clock_text() {
+  printf '%02d:%02d' "$(($1/60))" "$(($1%60))"
+}
+sample_transfer() {
+  local value=${detail%%\%*} now=$SECONDS size=${detail#*/}
+  size=${size%% *}
+  if [[ ! $detail =~ ^[0-9]+%[[:space:]] || $value -gt 100 ]]; then
+    percent=
+    return
+  fi
+  if [[ -z $percent || $value -lt $percent || $total_size != "$size" ]]; then
+    baseline=$value
+    baseline_time=$now
+    eta=-1
+  fi
+  total_size=$size
+  if [[ $percent != "$value" ]]; then last_change=$now; fi
+  percent=$value
+  local elapsed=$((now-baseline_time)) delta=$((percent-baseline))
+  if ((elapsed >= 5 && delta >= 2)); then
+    eta=$(((100-percent)*elapsed/delta))
+  fi
+}
+render() {
+  local now=$SECONDS
+  if [[ -n ${retry_at:-} ]]; then
+    local left=$((retry_at-now))
+    if ((left<0)); then left=0; fi
+    detail="${left} 秒后再试 · Ctrl+C 取消"
+  fi
+  if [[ -n $percent ]]; then
+    local filled=$((percent/5)) bar='' i remain='估算中' caption='本步还需' age=$((now-last_change))
+    local quantity=${detail#*% } prefix='已下载'
+    if [[ $phase == *云盘* || $phase == *"Google Drive"* ]]; then prefix='已读取'; fi
+    for ((i=0;i<20;i++)); do
+      if ((i<filled)); then bar+="█"; else bar+="░"; fi
+    done
+    if ((percent==100)); then
+      remain='正在收尾'
+    elif ((age>=15)); then
+      caption="正在更新"
+      remain="上次进度是 ${age} 秒前"
+    elif ((eta>=0)); then
+      local seconds=$((eta-age))
+      if ((seconds<10)); then remain='约 10 秒内'
+      elif ((seconds<60)); then remain="约 ${seconds} 秒"
+      else remain="约 $(((seconds+30)/60)) 分钟"; fi
+    fi
+    if [[ -t 2 ]]; then
+      printf '\r\033[J%s\n%s  %s%%\n%s  %s\n总用时 %s  ·  这一步 %s\n%s  %s\033[4A\r' \
+        "$phase" "$bar" "$percent" "$prefix" "${quantity%%/*} / ${quantity#*/}" \
+        "$(clock_text "$((now-origin))")" "$(clock_text "$((now-phase_start))")" "$caption" "$remain" >&2
+    else
+      printf '%s  %s  %s  %s %s' "$(clock_text "$((now-origin))")" "$phase" "$detail" "$caption" "$remain" >&2
+    fi
+    return
+  fi
+  printf '共 %s  ·  这一步 %s  ·  %s%s' "$(clock_text "$((now-origin))")" "$(clock_text "$((now-phase_start))")" "$phase" "${detail:+  $detail}" >&2
+}
+pause_line() {
+  if [[ -n $ticker ]]; then
+    kill "$ticker" 2>/dev/null || true
+    wait "$ticker" 2>/dev/null || true
+    ticker=
+  fi
+  if [[ -t 2 && -n $phase ]]; then printf '\r\033[J' >&2; fi
+}
+note() {
+  pause_line
+  printf '%s\n' "$*" >&2
+}
+end_progress() {
+  pause_line
+  if [[ -n $phase && -t 2 ]]; then
+    if [[ -n $percent ]]; then
+      printf '%s · 用时 %s\n' "$phase" "$(clock_text "$((SECONDS-phase_start))")" >&2
+    else
+      render; printf '\n' >&2
+    fi
+  fi
+  phase=
+  detail=
+  percent=
+}
+progress() {
+  if [[ $phase != "$1" ]]; then
+    end_progress
+    phase=$1
+    phase_start=$SECONDS
+  else
+    pause_line
+  fi
+  detail=${2:-}
+  sample_transfer
+  render
+  if [[ ! -t 2 ]]; then printf '\n' >&2; fi
+  (
+    trap - EXIT INT TERM HUP
+    local tick=0
+    while sleep 1 >/dev/null 2>&1; do
+      tick=$((tick+1))
+      if [[ -t 2 ]]; then
+        if [[ -z $percent ]]; then printf '\r\033[K' >&2; fi
+        render
+      elif ((tick%30==0)); then
+        render; printf '\n' >&2
+      fi
+    done
+  ) &
+  ticker=$!
+}
+managed=no
+step=查找显卡
+bridge_pid=
+stop_bridge() {
+  if [[ -n $bridge_pid ]]; then
+    kill "$bridge_pid" 2>/dev/null || true
+    wait "$bridge_pid" 2>/dev/null || true
+    bridge_pid=
+  fi
+}
+observer=
+stop_observer() {
+  if [[ -n $observer ]]; then
+    kill "$observer" 2>/dev/null || true
+    wait "$observer" 2>/dev/null || true
+    observer=
+  fi
+}
+cleanup() {
+  local rc=$?
+  trap - EXIT
+  trap '' INT TERM HUP
+  set +e
+  end_progress
+  if ((rc==130)); then
+    if [[ $managed == yes ]]; then
+      echo '已取消。正在释放显卡，请勿重复按 Ctrl+C。' >&2
+    else
+      echo '已取消等待。' >&2
+    fi
+  elif ((rc)) && [[ ${explained:-no} != yes ]]; then echo "没有完成：$step" >&2; fi
+  stop_observer
+  stop_bridge
+  if [[ -r $cache_dir/monitor ]] && [[ $(cat "$cache_dir/monitor") == "$endpoint $tmp" ]]; then
+    rm -f "$cache_dir/monitor"
+  fi
+  rm -f "$tmp/bridge.log" "$tmp/port" "$tmp/tags" "$tmp/header" "$tmp/notified" \
+        "$tmp/identity" "$tmp/identity.pub" "$tmp/hosts" "$tmp/hosts.old" "$tmp/ssh.log"
+  rmdir "$tmp"
+  if [[ $managed == yes ]]; then stop_vm || rc=1; fi
+  printf '%s\n' "$rc" > "$service/status"
+  mv "$service/status" "$service/done"
+  exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+if [[ $wait_mode == yes ]]; then
+  if [[ $gpu == auto ]]; then cards=(G4 A100); else cards=("$gpu"); fi
+  echo "只等 ${cards[*]}。每轮间隔 60 秒，最多等 30 分钟。按 Ctrl+C 取消。" >&2
+fi
+progress "查看有没有能继续用的显卡"
+current=$(state) || { end_progress; fail "$login_hint"; }
+end_progress
+allocate() {
+  local card result sessions reason attempt=0 retries=${COLAB_CLI_ASSIGN_RETRIES:-3}
+  if [[ $wait_mode == yes ]]; then
+    retries=0
+  elif [[ $gpu == auto ]]; then
+    retries=0
+    cards=(G4 A100 H100 L4)
+    if [[ -s $last_gpu ]]; then
+      local saved
+      local rest=()
+      saved=$(cat "$last_gpu")
+      for card in "${cards[@]}"; do
+        if [[ $card != "$saved" ]]; then rest+=("$card"); fi
+      done
+      if ((${#rest[@]} < ${#cards[@]})); then
+        cards=("$saved" "${rest[@]}")
+        echo "上次用的是 $saved" >&2
+      fi
+    fi
+    echo "按顺序找可用的显卡：${cards[*]}" >&2
+  else
+    cards=("$gpu")
+  fi
+  local deadline=$((origin+1800)) round=0 denied retry_at
+  while :; do
+    round=$((round+1))
+    attempt=0
+    denied=0
+    if [[ $wait_mode == yes ]]; then echo "第 ${round} 轮，按顺序尝试：${cards[*]}" >&2; fi
+    for card in "${cards[@]}"; do
+      if [[ $wait_mode == yes ]] && ((SECONDS >= deadline)); then break; fi
+      attempt=$((attempt+1))
+      step="正在申请 ${card}（第 ${attempt}/${#cards[@]} 张）"
+      if [[ $card == L4 ]]; then
+        echo "这张卡可能需要借用云端机器的内存，第一次回答会慢一些。" >&2
+      fi
+      progress "$step"
+      managed=yes
+      if result=$(COLAB_CLI_ASSIGN_RETRIES="$retries" colab new -s "$runtime" --gpu "$card" </dev/null 2>&1); then
+        end_progress
+        echo "[显卡] $card 申请成功" >&2
+        return 0
+      fi
+      end_progress
+      case $result in
+        *"HTTP 503"*|*"Service Unavailable"*) reason="Google 暂时分配不了这张卡（503）" ;;
+        *"HTTP 502"*|*"HTTP 504"*) reason="暂时连不上 Google" ;;
+        *"Backend rejected accelerator"*) denied=$((denied+1)); reason="账号暂时不能用这张卡，可能是权限或额度限制" ;;
+        *"Allocation refused"*) reason="Google 未分配显卡，可能已达到使用上限" ;;
+        *) printf '%s\n' "$result" | tail -n 8 >&2; exit 1 ;;
+      esac
+      echo "[$card] ${reason}，正在确认显卡…" >&2
+      sessions=$(colab sessions </dev/null) || fail "无法核对分配结果，停止换卡"
+      if [[ $sessions == *"[${runtime}] "* ]]; then
+        echo "找到可用的显卡了，继续。" >&2
+        return 0
+      fi
+      [[ $sessions != *"[?] "* ]] || fail "存在未命名的运行时，请先检查 colab sessions"
+      [[ $sessions == *"No active sessions found on server."* || $sessions == *" | Hardware: "* ]] ||
+        fail "无法识别 Colab 的运行时列表，停止换卡"
+      managed=no
+    done
+    [[ $wait_mode == yes ]] || fail "这次没拿到显卡（${cards[*]}），请稍后再试。"
+    ((denied < ${#cards[@]})) || fail "账号暂时不能使用所选显卡，请检查权限或额度。"
+    ((SECONDS < deadline)) || break
+    retry_at=$((SECONDS+60))
+    if ((retry_at >= deadline)); then
+      fail "剩余时间不足一轮 60 秒等待，已停止申请。"
+    fi
+    progress "这轮没有空卡"
+    sleep 60
+    end_progress
+    retry_at=
+    ((SECONDS < deadline)) || break
+    current=$(state) || fail "无法确认显卡状态，已停止申请。$login_hint"
+    if [[ $current != off ]]; then return 0; fi
+  done
+  fail "已到 30 分钟等待上限，停止申请。"
+}
+check_wait_gpu() {
+  [[ $wait_mode == yes ]] || return 0
+  local candidate actual=未知型号
+  if [[ $1 =~ Hardware:[[:space:]]*([^[:space:]]+) ]]; then actual=${BASH_REMATCH[1]}; fi
+  for candidate in "${cards[@]}"; do
+    if [[ $actual == "$candidate" ]]; then return 0; fi
+  done
+  managed=no
+  fail "当前有 ${actual} 在运行，仍会计费。未使用或关闭它。要换卡请先执行 cogpu --stop，再重试。"
+}
+if [[ $current == off ]]; then
+  allocate
+else
+  check_wait_gpu "$current"
+  echo "找到上次的显卡，正在核对模型。" >&2
+fi
+step="确认显卡"
+current=$(state) || fail "无法核对新会话"
+[[ $current == "[${runtime}] "* ]] || fail "运行时已不可用"
+if [[ $current =~ Hardware:[[:space:]]*(A100|H100|G4|L4|T4)[[:space:]] ]]; then
+  actual_gpu=${BASH_REMATCH[1]}
+fi
+check_wait_gpu "$current"
+case ${actual_gpu:-} in
+  A100|G4|H100|L4) echo "使用 $engine · 最多 1024 个思考 token · 上下文 65536" >&2 ;;
+  *) managed=no; fail "当前会话的显卡不受支持，已保留原会话。请先用 cogpu --stop 释放，再用 --wait。" ;;
+esac
+printf '%s\n' "$actual_gpu" > "$service/hardware.new"
+mv "$service/hardware.new" "$service/hardware"
+reuse=no
+if [[ $managed == no ]]; then
+  reuse=yes
+  [[ $gpu == auto || $gpu == "$actual_gpu" ]] || fail "正在使用 $actual_gpu，已保留原会话。"
+fi
+if [[ $wait_mode == yes && $reuse == no ]]; then
+  echo "已拿到 ${actual_gpu}，开始准备模型。" >&2
+  if [[ -t 2 && -x /usr/bin/osascript ]]; then
+    /usr/bin/osascript -e "display notification \"已拿到 ${actual_gpu}，正在准备模型。请留意终端提示。\" with title \"cogpu\"" >/dev/null 2>&1 || true
+  fi
+fi
+if [[ $reuse == no ]]; then
+  if [[ $drive_cache == yes ]]; then
+    echo "已选择 Google 云盘缓存，请留意授权提示。" >&2
+  else
+    echo "直接下载到 Colab 临时磁盘，不连接 Google 云盘。" >&2
+  fi
+fi
+endpoint=${current#*] }
+endpoint=${endpoint%% *}
+job=${tmp##*/}
+# CLI --timeout covers idle kernel messages only. Bound the entire local RPC.
+remote_exec() {
+  python3 -c '
+import subprocess, sys
+try:
+    result = subprocess.run(["colab","exec","-s",*sys.argv[1:]], timeout=45)
+except subprocess.TimeoutExpired:
+    sys.exit(124)
+sys.exit(result.returncode)
+' "$runtime" "$@"
+}
+# The unique job directory makes a lost launch acknowledgement safe to retry.
+launch_job() {
+  remote_exec --timeout 30 --env "CC_SAMPLE_SRC=$(cat "$sampler")" --env "CC_DRIVE=$drive_cache" --env "CC_MODEL=$model" --env "CC_REUSE=$reuse" --env "CC_STATS=${COGPU_STATS:-0}" --env "CC_JOB=$job" <<'PY'
+import os, pathlib, subprocess, sys, fcntl
+idle = pathlib.Path("/tmp/cogpu.idle")
+with open("/tmp/cogpu.lock", "a") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    if os.environ["CC_REUSE"] == "no":
+        idle.unlink(missing_ok=True)
+job_dir = pathlib.Path("/tmp") / os.environ["CC_JOB"]
+worker = r"""
+import pathlib
+def report(message):
+    pending = pathlib.Path("status.new")
+    pending.write_text(str(message))
+    pending.replace("status")
+
+import os, re, subprocess as sp, time, json, urllib.request, pathlib, shutil
+def prepare():
+    model = os.environ["CC_MODEL"]
+    atomic = model == "qwen4-atomic"
+    engine_dir = pathlib.Path("/tmp/cogpu-atomic" if atomic else "/tmp/cogpu-vllm")
+    root = pathlib.Path.cwd()
+    root.mkdir(mode=0o700, exist_ok=True)
+    def run(*args):
+        sp.run(args, check=True, timeout=480)
+    def start(name, command, **env):
+        with (root/name).open("w") as log:
+            return sp.Popen(command, start_new_session=True, stdin=sp.DEVNULL,
+                            stdout=log, stderr=log, env=dict(os.environ, **env))
+    def configure_vllm():
+        import sys
+        venv = engine_dir/"venv"
+        engine_dir.mkdir(exist_ok=True,mode=0o700)
+        if (engine_dir/"installed").exists() and (venv/"bin/vllm").exists():
+            return
+        report("正在安装 vLLM，第一次需要几分钟")
+        uv = shutil.which("uv")
+        if not uv:
+            run(sys.executable,"-m","pip","install","-q","--target",str(engine_dir/"uvbin"),"uv")
+            uv = str(engine_dir/"uvbin/bin/uv")
+        run(uv,"venv","--python",sys.executable,str(venv))
+        wheel = ("https://wheels.vllm.ai/1b13e120aeebc21026c222cd832dc688e8282e9b/"
+                 "vllm-0.35.0rc1.dev869%2Bg1b13e120a-cp38-abi3-manylinux_2_28_x86_64.whl")
+        run(uv,"pip","install","--python",str(venv/"bin/python"),wheel)
+        (engine_dir/"installed").touch()
+
+    def configure_atomic():
+        import hashlib
+        engine_dir.mkdir(exist_ok=True,mode=0o700)
+        base = "https://github.com/ggml-org/llama.cpp/releases/download/b13171/"
+        archives = {
+            "llama-b13171-bin-ubuntu-cuda-12.8-x64.tar.gz": "cf3216ad10c759152cefae78fd99ed06c3463a0fbe0ca90d03acf237cf666742",
+            "cudart-llama-b13171-bin-ubuntu-cuda-12.8-x64.tar.gz": "ae71fc04fd352174d58f64280ffec8fef0b082e78abab54cf32b711581878699",
+        }
+        for name, digest in archives.items():
+            report("正在安装 llama.cpp 和 CUDA 运行库")
+            dest = engine_dir/name
+            run("curl","-fsSL","--retry","3","--max-time","420",base+name,"-o",str(dest))
+            with dest.open("rb") as stream:
+                if hashlib.file_digest(stream,"sha256").hexdigest()!=digest:
+                    raise RuntimeError("llama.cpp 安装包摘要不匹配")
+            run("tar","-xzf",str(dest),"-C",str(engine_dir))
+            dest.unlink()
+
+    def load_atomic():
+        started = time.monotonic()
+        binary = next(engine_dir.rglob("llama-server"))
+        libs = sorted({str(f.parent) for f in engine_dir.rglob("*.so*")})
+        weights = next(models.glob("*-00001-of-00002.gguf"))
+        adapter = next(models.glob("*-Repair-LoRA.gguf"))
+        slots = 1 if "L4" in gpu_info else 2
+        cmd = [str(binary),"-m",str(weights),"--lora",str(adapter),"--host","127.0.0.1",
+               "--port","18992","--alias",tag,"--jinja","--reasoning-budget","1024",
+               "-np",str(slots),"-c",str(65536*slots),"-ot","per_layer_token_embd=CPU",
+               "-fa","on","--metrics"]
+        cmd += (["-ngl","auto","--fit","on","--fit-target","1536"] if slots==1
+                else ["-ngl","99","--fit","off"])
+        server = start("llama.log",cmd,LD_LIBRARY_PATH=":".join(libs+[os.environ.get("LD_LIBRARY_PATH","")]))
+        for _ in range(300):
+            if server.poll() is not None:
+                raise RuntimeError("AtomicChat 启动失败，llama.cpp 已退出")
+            if model_ready():
+                (root/"warm").write_text(str(round(time.monotonic()-started)))
+                return
+            time.sleep(3)
+        raise RuntimeError("等待 AtomicChat 加载超时")
+
+    def fetch_model():
+        import sys
+        total = sum(size for size, _ in files.values())
+        report("正在下载 "+model)
+        code = ("from huggingface_hub import snapshot_download; "
+                f"snapshot_download(repo_id={repo_id!r},"
+                f"revision={revision!r},local_dir={str(models)!r},allow_patterns={list(files)!r},"
+                "token=False,max_workers=3)")
+        download = start("download.log",[sys.executable,"-c",code],
+                         HF_HUB_DISABLE_IMPLICIT_TOKEN="1",HF_HUB_DISABLE_TELEMETRY="1")
+        while download.poll() is None:
+            completed = sum((models/f).stat().st_size for f in files if (models/f).is_file())
+            report(f"正在下载模型|{completed*100//total}% {completed/1e9:.1f}/{total/1e9:.1f} GB")
+            time.sleep(3)
+        if download.returncode:
+            raise RuntimeError("Hugging Face 下载失败，请稍后重试")
+        checked = 0
+        for name, (size,digest) in files.items():
+            with (models/name).open("rb") as src:
+                h = file_hash(size,digest)
+                while chunk := src.read(8*1024*1024):
+                    h.update(chunk)
+                    old = checked*100//total
+                    checked += len(chunk)
+                    if checked*100//total != old:
+                        report(f"正在检查模型文件|{checked*100//total}% {checked/1e9:.1f}/{total/1e9:.1f} GB")
+                if src.tell()!=size or h.hexdigest()!=digest:
+                    raise RuntimeError("模型文件校验失败")
+        (models/manifest).write_text(revision)
+
+    def file_hash(size,digest):
+        import hashlib
+        if len(digest)==64:
+            return hashlib.sha256()
+        return hashlib.sha1(f"blob {size}\0".encode())
+
+    def model_ready():
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:18992/v1/models",timeout=4) as r:
+                return any(m["id"]==tag for m in json.load(r)["data"])
+        except (OSError,ValueError,KeyError):
+            return False
+
+    def execution_args(hardware):
+        # Only the A100 has been validated for single-request graph replay.
+        if "A100" in hardware:
+            return ["--compilation-config", json.dumps({
+                "mode": 0,
+                "cudagraph_mode": "FULL_DECODE_ONLY",
+                "cudagraph_capture_sizes": [1, 2],
+            })]
+        if "L4" in hardware:
+            return ["--enforce-eager", "--cpu-offload-gb", "5"]
+        return ["--enforce-eager"]
+
+    def load_vllm():
+        started = time.monotonic()
+        if not model_ready():
+            binary = engine_dir/"venv/bin/vllm"
+            tokenizer = models/"tokenizer-compat"
+            cmd = [str(binary),"serve",str(models),"--host","127.0.0.1","--port","18992",
+                   "--served-model-name",tag,"--tokenizer",str(tokenizer),"--tokenizer-mode","hf",
+                   "--chat-template",str(tokenizer/"chat_template.jinja"),"--language-model-only",
+                   "--max-model-len","65536","--max-num-seqs","2" if "A100" in gpu_info else "1","--max-num-batched-tokens","4096",
+                   "--gpu-memory-utilization","0.94","--enable-prefix-caching","--enable-auto-tool-choice",
+                   "--tool-call-parser","qwen4","--reasoning-parser","qwen4"]
+            cmd += execution_args(gpu_info)
+            server = start("vllm.log",cmd,HF_HUB_OFFLINE="1",VLLM_NO_USAGE_STATS="1",DO_NOT_TRACK="1",
+                           VLLM_WORKER_MULTIPROC_METHOD="spawn",PATH=str(binary.parent)+":"+os.environ["PATH"])
+            for _ in range(300):
+                if server.poll() is not None:
+                    tail=(root/"vllm.log").read_text(errors="ignore")[-16000:]
+                    if "out of memory" in tail.lower():
+                        raise RuntimeError("显存不足，请用 --wait 等待 G4 或 A100")
+                    raise RuntimeError("vLLM 启动失败，请确认显卡、驱动和内存是否符合要求")
+                if model_ready():
+                    if "A100" in gpu_info:
+                        log = (root/"vllm.log").read_text(errors="ignore")
+                        captured = ("Graph capturing finished" in log or
+                                    "Capturing CUDA graphs (FULL): 100%" in log)
+                        (root/"graph").write_text("yes" if captured else "unknown")
+                    break
+                log=(root/"vllm.log").read_text(errors="ignore")
+                loads=re.findall(r"Completed\s*\|\s*(\d+/\d+)",log)
+                if "Loading weights took" in log:
+                    report("正在为显卡编译运行组件|首次可能要几分钟")
+                elif loads:
+                    report("正在加载模型文件|"+loads[-1])
+                time.sleep(3)
+            else:
+                raise RuntimeError("vLLM 启动超时")
+        (root/"warm").write_text(str(round(time.monotonic()-started)))
+
+    def low_budget(j):
+        # Match the tested Anthropic endpoint. Small requests must reserve
+        # room for the answer; token counting has no generation budget.
+        j.pop("reasoning_effort",None)
+        if isinstance(j.get("output_config"),dict):
+            j["output_config"].pop("effort",None)
+            if not j["output_config"]:
+                j.pop("output_config")
+        if atomic:
+            j.pop("thinking",None)
+            j.pop("chat_template_kwargs",None)
+            return j
+        kwargs = dict(j.get("chat_template_kwargs") or {})
+        if j.get("max_tokens",32000) > 1024:
+            if "max_tokens" in j:
+                j["thinking"]={"type":"enabled","budget_tokens":1024}
+            else:
+                j.pop("thinking",None)
+            kwargs.update(enable_thinking=True,reasoning_effort="low")
+        else:
+            j.pop("thinking",None)
+            kwargs.update(enable_thinking=False,reasoning_effort="off")
+        j["chat_template_kwargs"]=kwargs
+        return j
+
+    report("正在检查显卡")
+    gpu_info = sp.check_output(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"], text=True).strip()
+    ram = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
+    (root/"hardware").write_text(f"{gpu_info} / RAM {ram:.1f} GiB")
+    tag = model
+    sync = pathlib.Path("/tmp/cogpu.save")
+    if os.environ["CC_REUSE"] == "yes":
+        report("正在检查原来运行的模型")
+        if not model_ready():
+            hint = "cogpu --normal" if atomic else "cogpu --atomic"
+            raise RuntimeError(f"没有找到 {model}，服务可能未就绪。另一版本请用 {hint}。未关闭显卡，原倒计时不变")
+        return serve_gateway(tag, sync, root, low_budget)
+    if "T4" in gpu_info or ram < 24:
+        raise RuntimeError("这台机器不支持当前模型配置，请重新申请 L4、A100 或 G4")
+    if atomic:
+        configure_atomic()
+    else:
+        configure_vllm()
+    drive_root = pathlib.Path("/content/drive")
+    repo_id = "Ar4ikov/Qwen4-35B-A3B-AWQ-INT4-W4A16"
+    revision = "aa7f894d9af58db35e1a9ca69ffc715ebbce4ac2"
+    models = engine_dir/"model"
+    models.mkdir(exist_ok=True)
+    manifest = pathlib.Path("complete.txt")
+    # Pinned LFS SHA-256 hashes and Git blob IDs. No remote Python code.
+    files = {
+        'config.json': [4739, '0298582253de80f18f75de1bb3e2397992b5df73'],
+        'configuration.json': [29, 'd2e70990713c4a50ee19edb60b99d85c658bea95'],
+        'generation_config.json': [214, '1bc50b11c06d7f20af181714d8040b80f326ca05'],
+        'model-00001-of-00002.safetensors': [20015284912, 'bdffc1a2508d359d7cd23e4c6b1d8c73f7308a843fda4bc85d793fe0c2fc5f78'],
+        'model-00002-of-00002.safetensors': [3281886752, '0a19d812a76988b3a9ee1be3f633c071b15d93b213d38f8bb5f4aa4eec264551'],
+        'model-mtp.safetensors': [1717253280, '20d5865f53dcc88d0f7f8eeff401bd7ed332e560420a0b02cfbc19e3aa8cf046'],
+        'model-ngram-fp8-00001-of-00011.safetensors': [1920044976, '8daae3cc7ae7527846f88654c2b20bc9681c35b836e72dabadaaec2e50b5e35c'],
+        'model-ngram-fp8-00002-of-00011.safetensors': [1920044984, 'd61eb40919008f2f2f19ee119721a9ec9c2e26c16fda3b50729d64b4400619b8'],
+        'model-ngram-fp8-00003-of-00011.safetensors': [1920044984, 'cedaf359996348a411e5326f074471a782a441399d7b9690ce91ab79f39d7e9a'],
+        'model-ngram-fp8-00004-of-00011.safetensors': [1920044984, '8f38464e7557bc08e11c56466505857936d0c86a9bc7fc3811f58b70f87f5b49'],
+        'model-ngram-fp8-00005-of-00011.safetensors': [1920044984, '4304458e22571c0a8d11d3b453c61db2b3bbefc1162d3e11b459c25efbbea0bc'],
+        'model-ngram-fp8-00006-of-00011.safetensors': [1920044984, '71d429169471cdb651082ec2fe6924fcb26c5d71bc3e1dd739f6bdc0b4183e92'],
+        'model-ngram-fp8-00007-of-00011.safetensors': [1920044984, '6a063bcb2c4fbefd157f00a8fe58c09b9565371440613e37750137366af3f9c7'],
+        'model-ngram-fp8-00008-of-00011.safetensors': [1920044984, '45765e82265393aed2f66825be163594b6c49330116a22f4a2696375d2a98d38'],
+        'model-ngram-fp8-00009-of-00011.safetensors': [1920044992, 'cee64e34ea12ef071dbd1ad7467b1a6b763529bfc81fb8b719800367f68bf0fc'],
+        'model-ngram-fp8-00010-of-00011.safetensors': [1920045000, 'c71a114fbebd4593d59fc2489548665e828022df9f61782bd63cb0b4934614c9'],
+        'model-ngram-fp8-00011-of-00011.safetensors': [1280030138, '4331585b2f6ee4ed46d06dcf5be4df3af61c4f82859facb32f56e4ad21054512'],
+        'model.safetensors.index.json': [14047693, '67baeffff987d5204320e0b8db2c9d01f1eaecb01357e60b7e33490f29798574'],
+        'preprocessor_config.json': [476, '5193406987c561d139035b002868f738fa857545'],
+        'processor_config.json': [1466, '72961992010aa0e4b3cdfc3bc7fc5a5e9789a300'],
+        'tiktoken.model': [4827458, '0962a705e31bbe4a227efd28017240ad97378a5aeb16ea0fa0b818048dda7315'],
+        'tokenizer-compat/chat_template.jinja': [11897, 'b197b4ac286fe3d94b5958305738eb4467f7fd0c'],
+        'tokenizer-compat/merges.txt': [3600846, '082fa0b34cdf962184f3a67d538477c5dc2ee7d8'],
+        'tokenizer-compat/tokenizer.json': [13305274, 'acfb8b5f1aefe5b6705cb33f4bd82e0525efcd6c26658f26a15397696983262e'],
+        'tokenizer-compat/tokenizer_config.json': [8645, '3d4cff7c4b6ccdd4b1eecebdd23568b6508997ca'],
+        'tokenizer-compat/vocab.json': [6970804, 'c36b3f76fb349636411f482a284d25df1bf7fdd1'],
+        'tokenizer_config.json': [7745, 'a1862e2ccc7d28b1627589dc7d8d8bc2f6a91c74'],
+        'video_preprocessor_config.json': [471, '99c30fc9460d75518770fbbb0f3804d77f671896'],
+    }
+    if atomic:
+        repo_id = "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF"
+        revision = "dbc6fe05b1d4f517c2a7f166f092b7ff91c844fd"
+        files = {
+            "Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00001-of-00002.gguf": [22629933344,"75b95aff33b71cbe5d90eb971aa3e98864f77eb46bb27321ff096f10f5f51135"],
+            "Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00002-of-00002.gguf": [12800286912,"e9fc67c0527a3c4f3e38f58da39378a276bd32f9b4583968964c75e45ac0b1f4"],
+            "Qwen4-35B-A3B-Uncensored-Repair-LoRA.gguf": [4006208,"3b7dcd443e382f838a2e39a8a20d499bee2adf2f1095d1e99e263975618fb1ae"],
+        }
+    cache = drive_root/"MyDrive"/"cogpu"/("atomic" if atomic else "vllm")/revision
+    def saving():
+        return sync.exists() and sync.read_text().startswith("BUSY ")
+    def record(message):
+        pending = root/"upload.new"
+        value = message if message=="DONE" or message.startswith("ERROR ") else "BUSY "+message
+        pending.write_text(value)
+        pending.replace(sync)
+    def mirror(src, dst, label):
+        import secrets
+        suffix = "."+secrets.token_hex(12)+".partial"
+        raw = (src/manifest).read_bytes()
+        if raw.decode()!=revision:
+            raise RuntimeError("云盘模型版本不匹配")
+        entries = [(pathlib.Path(name),size,digest) for name,(size,digest) in files.items()]
+        total = sum(size for _,size,_ in entries)
+        import threading, time
+        from concurrent.futures import ThreadPoolExecutor
+        lock = threading.Lock()
+        done, last = 0, -1
+        started = time.monotonic()
+        def transfer(entry):
+            nonlocal done, last
+            rel,size,digest = entry
+            source, target = src/rel, dst/rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp = target.with_name(target.name+suffix)
+            checksum = file_hash(size,digest)
+            try:
+                with source.open("rb") as inp, tmp.open("wb") as out:
+                    while chunk := inp.read(8*1024*1024):
+                        out.write(chunk)
+                        checksum.update(chunk)
+                        with lock:
+                            done += len(chunk)
+                            percent = int(100*done/max(total,1))
+                            if last != percent:
+                                action = "正在存到云盘" if label=="保存" else "正在从 Google Drive 读取模型"
+                                notify = record if label=="保存" else report
+                                speed = done / 1e6 / max(.01,time.monotonic()-started)
+                                notify(f"{action}|{percent}% {done/1e9:.1f}/{total/1e9:.1f} GB · 平均 {speed:.1f} MB/s")
+                                last = percent
+                if checksum.hexdigest()!=digest or tmp.stat().st_size!=size:
+                    raise RuntimeError("模型文件校验失败")
+                tmp.replace(target)
+            finally:
+                tmp.unlink(missing_ok=True)
+        if label=="恢复":
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                list(pool.map(transfer,sorted(entries,key=lambda e:-e[1])))
+        else:
+            for entry in entries:
+                transfer(entry)
+        dest = dst/manifest
+        dest.parent.mkdir(parents=True,exist_ok=True)
+        pending = dest.with_name(dest.name+suffix)
+        pending.write_bytes(raw)
+        pending.replace(dest)
+    use_drive = os.environ.get("CC_DRIVE")=="yes" and not (models/manifest).is_file()
+    if use_drive:
+        while saving():
+            report("正在等上一个模型存好，再打开云盘")
+            time.sleep(3)
+        report("CC_MOUNT")
+        for _ in range(600):
+            if drive_root.is_mount() and (drive_root/"MyDrive").is_dir():
+                break
+            time.sleep(1)
+        else:
+            raise RuntimeError("Google Drive 挂载超时")
+        if (cache/manifest).is_file():
+            report("在云盘找到了模型，准备读取")
+            mirror(cache,models,"恢复")
+        else:
+            report("云盘还没有这个模型，准备下载")
+    if not (models/manifest).exists():
+        fetch_model()
+    def detach():
+        from google.colab import drive
+        drive.flush_and_unmount(timeout_ms=900000)
+        for _ in range(30):
+            if not drive_root.is_mount():
+                return
+            time.sleep(1)
+        raise RuntimeError("云盘仍连接着，未能确认保存完成")
+    report("正在把模型载入内存|首次可能要几分钟")
+    from concurrent.futures import ThreadPoolExecutor
+    loader = ThreadPoolExecutor(max_workers=1)
+    warmed = loader.submit(load_atomic if atomic else load_vllm)
+    if use_drive and not (cache/manifest).is_file():
+        import threading
+        def save():
+            problem = None
+            try:
+                mirror(models,cache,"保存")
+                record("正在等 Google 云盘确认保存")
+            except Exception as exc:
+                problem = "复制失败："+type(exc).__name__
+            try:
+                detach()
+            except Exception as exc:
+                problem = "未能确认同步完成："+type(exc).__name__
+            record("ERROR "+problem if problem else "DONE")
+        record("正在把模型存到 Google 云盘")
+        threading.Thread(target=save,daemon=False).start()
+    elif use_drive:
+        report("正在断开云盘连接")
+        detach()
+    elif drive_root.is_mount() and not saving():
+        raise RuntimeError("发现其他云盘连接，已取消启动")
+    if not warmed.done():
+        report("正在把模型载入内存|首次可能要几分钟")
+    warmed.result()
+    loader.shutdown()
+    report("模型已载入，可以开始连接")
+    if os.environ.get("CC_STATS")=="1":
+        report("正在让模型试着回答一句话")
+        begin = time.monotonic()
+        body = low_budget(dict(model=tag,stream=False,max_tokens=1152,
+                              messages=[dict(role="user",content="只回复你好")]))
+        request = urllib.request.Request("http://127.0.0.1:18992/v1/messages",
+            json.dumps(body).encode(),headers={"Content-Type":"application/json","anthropic-version":"2023-06-01"})
+        with urllib.request.urlopen(request,timeout=300) as response:
+            result = json.load(response)
+        count = result.get("usage",{}).get("output_tokens",0)
+        (root/"stats").write_text(f"{tag} 测试用时 {time.monotonic()-begin:.1f} 秒，输出 {count} token")
+    # The gateway only listens on the VM loopback interface.
+    serve_gateway(tag, sync, root, low_budget)
+
+def serve_gateway(tag, sync, root, low_budget):
+    import http.client, http.server, secrets, threading
+    from urllib.parse import urlsplit
+    from metrics import sample
+    key = secrets.token_hex(32)
+    class Gateway(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+        def handle_api(self):
+            if not secrets.compare_digest(self.headers.get("X-CC-Session",""),key):
+                return self.send_error(403)
+            route = urlsplit(self.path).path
+            if self.command == "GET" and route == "/cc-monitor":
+                self.send_response(200)
+                self.send_header("Content-Type","application/json")
+                self.send_header("Cache-Control","no-store")
+                self.end_headers()
+                self.wfile.write(json.dumps(sample()).encode())
+                return
+            if self.command == "GET" and route == "/cc-sync":
+                state = sync.read_text() if sync.exists() else "NONE"
+                self.send_response(200)
+                self.send_header("Cache-Control","no-store")
+                self.end_headers()
+                self.wfile.write(state.encode())
+                return
+            allowed = {"GET": ("/v1/models",),
+                       "POST": ("/v1/messages","/v1/messages/count_tokens")}
+            if route not in allowed[self.command]:
+                return self.send_error(404)
+            if self.headers.get("Transfer-Encoding"):
+                return self.send_error(411)
+            length = self.headers.get("Content-Length","0")
+            if not length.isdecimal() or len(length)>9 or int(length)>64000000:
+                return self.send_error(413)
+            body = self.rfile.read(int(length))
+            if self.command=="POST":
+                try:
+                    payload = json.loads(body)
+                    payload["model"] = tag
+                    body = json.dumps(low_budget(payload),ensure_ascii=False).encode()
+                except (TypeError,ValueError,AttributeError):
+                    return self.send_error(400)
+            upstream = http.client.HTTPConnection("127.0.0.1",18992,timeout=900)
+            try:
+                headers = {h:self.headers[h] for h in ("Content-Type","anthropic-version","anthropic-beta","Accept") if h in self.headers}
+                upstream.request(self.command,route,body=body,headers=headers)
+                response = upstream.getresponse()
+                self.send_response(response.status)
+                self.send_header("Content-Type",response.getheader("Content-Type","application/json"))
+                self.send_header("Cache-Control","no-store")
+                self.end_headers()
+                while data := response.read1(65536):
+                    self.wfile.write(data)
+            finally:
+                upstream.close()
+        do_GET = do_POST = handle_api
+    gateway = http.server.ThreadingHTTPServer(("127.0.0.1",0),Gateway)
+    threading.Thread(target=gateway.serve_forever,daemon=True).start()
+    report("CC_READY="+str(gateway.server_port)+":"+key)
+    try:
+        deadline = time.monotonic()+600
+        while not (root/"close").exists():
+            if os.environ["CC_REUSE"]=="yes" and not (root/"joined").exists() and time.monotonic()>deadline:
+                break
+            time.sleep(.5)
+    finally:
+        gateway.shutdown()
+        gateway.server_close()
+        (root/"closed").touch()
+try:
+    prepare()
+except Exception as exc:
+    import traceback
+    traceback.print_exc()
+    previous = pathlib.Path("status")
+    stage = previous.read_text() if previous.exists() else "启动"
+    if isinstance(exc, urllib.error.HTTPError):
+        exc = RuntimeError(str(exc)+" "+exc.read(180).decode(errors="replace"))
+    detail = str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__
+    report("CC_ERROR="+stage+" / "+detail.splitlines()[0][:200])
+"""
+if not job_dir.exists():
+    job_dir.mkdir(mode=0o700)
+    (job_dir/"metrics.py").write_text(os.environ.pop("CC_SAMPLE_SRC"))
+    with (job_dir/"worker.log").open("w") as log:
+        proc = subprocess.Popen([sys.executable, "-u", "-c", worker], cwd=job_dir,
+            start_new_session=True, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+    (job_dir/"pid").write_text(str(proc.pid))
+print("CC_STARTED")
+PY
+}
+poll_job() {
+  remote_exec --timeout 20 --env "CC_JOB=$job" <<'PY'
+import os, pathlib
+def read_job():
+    root = pathlib.Path("/tmp") / os.environ["CC_JOB"]
+    if not root.exists():
+        return "CC_MISSING"
+    if (root/"hardware").exists():
+        print("CC_GPU="+(root/"hardware").read_text().splitlines()[0])
+    if (root/"graph").exists():
+        print("CC_GRAPH="+(root/"graph").read_text())
+    if (root/"warm").exists():
+        print("CC_WARM="+(root/"warm").read_text())
+    if (root/"stats").exists():
+        print("CC_STATS="+(root/"stats").read_text())
+    status = root/"status"
+    value = status.read_text() if status.exists() else "正在做准备"
+    if value.startswith(("CC_READY=", "CC_ERROR=", "CC_MOUNT")):
+        return value
+    pid = root/"pid"
+    if not pid.exists() or not pathlib.Path("/proc",pid.read_text()).exists():
+        return "CC_ERROR=后台进程已退出，最后进度 "+value
+    return "CC_PROGRESS="+value
+print(read_job())
+PY
+}
+# Colab reads /dev/tty itself. Keep its authorization link and translate the
+# prompt even though the CLI writes it without a terminating newline.
+mount_drive() {
+  colab drivemount -s "$runtime" /content/drive 2>&1 | python3 -u -c '
+import os,sys
+buf=b""
+prompt=b"Press Enter after you have granted access..."
+def show(line):
+    if line.startswith("https://"):
+        print("如果没有自动打开浏览器，请打开这个链接：",line,sep="\n",file=sys.stderr)
+    elif "Credentials propagated" in line:
+        print("已获得授权，正在打开你的云盘。",file=sys.stderr)
+    elif "ValueError: mount failed" in line:
+        print("云盘没有连上。将自动检查并重试一次。",file=sys.stderr)
+    elif "Mounted at " in line or "already mounted" in line:
+        print("Google 云盘已连接。",file=sys.stderr)
+while True:
+    chunk=os.read(0,4096)
+    if not chunk: break
+    buf+=chunk
+    while b"\n" in buf or prompt in buf:
+        if prompt in buf.split(b"\n",1)[0]:
+            before,buf=buf.split(prompt,1)
+            show(before.decode(errors="replace").strip())
+            print("\n【需要你操作】请在浏览器点「允许」，然后回到这里按一次回车（Enter）。",file=sys.stderr)
+        else:
+            line,buf=buf.split(b"\n",1)
+            show(line.decode(errors="replace").strip())
+if buf: show(buf.decode(errors="replace").strip())
+'
+}
+step='准备模型'
+started=$SECONDS
+progress "正在连接显卡，准备运行模型"
+operation=launch_job
+failures=0
+previous=
+hardware=
+stats=
+warm=
+graph_seen=no
+while ((SECONDS-started < 2400)); do
+  reply=
+  if output=$("$operation" 2>&1); then
+    if [[ -z $hardware && $output == *CC_GPU=* ]]; then
+      hardware=$(printf '%s\n' "$output" | grep '^CC_GPU=' | head -1) || true
+      gpu_name=${hardware#CC_GPU=}
+      note "已连接 ${gpu_name%%,*}"
+    fi
+    if [[ $graph_seen == no && $output == *CC_GRAPH=* ]]; then
+      graph_seen=yes
+      if [[ $output == *CC_GRAPH=yes* ]]; then
+        note "A100 已启用 CUDA Graph 生成加速。"
+      else
+        note "模型已启动，但日志未确认 CUDA Graph 是否生效。"
+      fi
+    fi
+    if [[ -z $warm && $output =~ CC_WARM=([0-9]+) ]]; then
+      warm=${BASH_REMATCH[1]}
+      note "模型已载入内存，用时 $(clock_text "$warm")。"
+    fi
+    if [[ -z $stats && $output == *CC_STATS=* ]]; then
+      stats=$(printf '%s\n' "$output" | grep '^CC_STATS=' | head -1) || true
+      note "[远端推理] ${stats#CC_STATS=}"
+    fi
+    reply=$(printf '%s\n' "$output" | grep -E '^CC_(MOUNT$|STARTED$|READY=|ERROR=|PROGRESS=|MISSING$)' | tail -1) || true
+  fi
+  case $reply in
+    CC_STARTED) operation=poll_job ;;
+    CC_MOUNT)
+      end_progress
+      mounts=$((${mounts:-0}+1))
+      ((mounts<=2)) || fail "两次都没连上 Google 云盘。请确认已允许访问，或用 cogpu --no-drive 跳过云盘。"
+      echo "正在连接 Google 云盘（第 ${mounts}/2 次）。如果浏览器打开授权页，请按提示操作。" >&2
+      if ! mount_drive; then
+        echo "这次没连上，正在检查云盘。" >&2
+      fi
+      progress "正在检查能否打开云盘"
+      sleep 2
+      previous=
+      failures=0 ;;
+    CC_READY=*)
+      ready=${reply#CC_READY=}
+      remote_port=${ready%%:*}
+      key=${ready#*:}
+      [[ $key =~ ^[a-f0-9]{64}$ ]] || fail "连接验证失败"
+      printf 'X-CC-Session: %s\n' "$key" > "$tmp/header"
+      [[ $remote_port =~ ^[0-9]{1,5}$ ]] || fail "远端端口无效"
+      break ;;
+    CC_ERROR=*)
+      case $reply in
+        *"TimeoutError"*) fail "等了太久仍没收到回复。最后一步：${reply#CC_ERROR=}" ;;
+        *"挂载超时"*) fail "等了 10 分钟仍没连上云盘。请重新运行 cogpu 并按提示授权。" ;;
+        *"校验失败"*) fail "模型文件不完整。可用 cogpu --no-drive 重新下载。" ;;
+        *) fail "这一步出了问题：${reply#CC_ERROR=}" ;;
+      esac ;;
+    CC_PROGRESS=*)
+      failures=0
+      if [[ $previous != "$reply" || -z $ticker ]]; then
+        message=${reply#CC_PROGRESS=}
+        if [[ $message == *"|"* ]]; then
+          progress "${message%%|*}" "${message#*|}"
+        else
+          progress "$message"
+        fi
+      fi
+      previous=$reply ;;
+    *)
+      failures=$((failures+1))
+      # A missed poll says nothing about transfer progress. Keep the panel alive.
+      while ! check=$(state); do
+        ((failures < 5)) || fail "无法联系 Colab，请检查网络和 colab sessions"
+        sleep 4
+        failures=$((failures+1))
+      done
+      [[ $check != off ]] || fail "Google 已经收回这台机器，下载无法继续"
+      [[ $check == "[${runtime}] $endpoint "* ]] || fail "这台机器已经换了，无法接着上次的任务"
+      ((failures < 5)) || fail "连续 5 次查不到进度，请用 cogpu --status 检查。"
+      if [[ $reply == CC_MISSING ]]; then fail "找不到原来的下载进度"; fi ;;
+  esac
+  sleep 3
+done
+end_progress
+[[ -n ${remote_port:-} ]] || fail "准备模型超过 40 分钟，已停止等待"
+step='连接 Colab SSH'
+progress "正在建立 SSH 连接"
+python3 "$bridge" "$tmp" "$runtime" "$endpoint" "$remote_port" "$$" </dev/null >/dev/null 2>>"$tmp/bridge.log" &
+bridge_pid=$!
+for ((i=0;i<100;i++)); do
+  [[ ! -s $tmp/port ]] || break
+  kill -0 "$bridge_pid" 2>/dev/null || fail "SSH 未能启动"
+  sleep .1
+done
+[[ -s $tmp/port ]] || fail "等待本机端口超时"
+url="http://127.0.0.1:$(cat "$tmp/port")"
+verified=no
+for ((i=0;i<60;i++)); do
+  kill -0 "$bridge_pid" 2>/dev/null || fail "SSH 连接失败，未启动 Claude"
+  progress "正在用 SSH 检查模型" "$((i+1))/60"
+  if curl -q --noproxy '*' -fs -H "@$tmp/header" --max-time 8 "$url/v1/models" -o "$tmp/tags" &&
+     python3 -c 'import sys,json
+sys.exit(not any(x["id"]==sys.argv[1] for x in json.load(sys.stdin).get("data",[])))' "$model" < "$tmp/tags"; then
+    verified=yes
+    break
+  fi
+  sleep 2
+done
+end_progress
+[[ $verified == yes ]] || fail "Mac 暂时连不上这台机器，或没有找到模型 $model"
+if [[ $reuse == yes ]]; then
+  step="取消旧关机倒计时"
+  if ! remote_exec --timeout 15 --env "CC_JOB=$job" <<'PY' | grep -Fx CC_RESUMED >/dev/null; then
+from pathlib import Path
+import fcntl, os
+with open("/tmp/cogpu.lock","a") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    (Path("/tmp")/os.environ["CC_JOB"]/"joined").touch()
+    Path("/tmp/cogpu.idle").unlink(missing_ok=True)
+    print("CC_RESUMED")
+PY
+    fail "无法确认旧倒计时已取消，请检查 cogpu --status"
+  fi
+  managed=yes
+  echo "已重新连接 ${engine}，并取消旧关机倒计时。" >&2
+fi
+# Keep the screen clear during Claude. Only announce a final result once.
+sync_status() {
+  curl -q --noproxy '*' -fs --max-time 6 -H "@$tmp/header" "$url/cc-sync"
+}
+remember_save() {
+  local status
+  case $1 in
+    BUSY*) status=${1#BUSY } ;;
+    DONE) status="保存完成" ;;
+    ERROR*) status="保存失败" ;;
+    *) return 0 ;;
+  esac
+  (mkdir -p "$cache_dir" &&
+   printf '%s %s %s\n' "$endpoint" "$(date '+%H:%M:%S')" "$status" > "$cache_dir/save-$job" &&
+   mv "$cache_dir/save-$job" "$cache_dir/save-status") || true
+}
+sync_notice() {
+  case $1 in
+    DONE) echo "模型已存到 Google 云盘，下次可直接读取。" >&2 ;;
+    ERROR*) echo "云盘没能保存完整（${1#ERROR }）。这次仍可使用模型。" >&2 ;;
+    *) return 1 ;;
+  esac
+}
+observe_save() {
+  trap - EXIT INT TERM HUP
+  local update
+  while sleep 10 >/dev/null 2>&1; do
+    update=$(sync_status 2>/dev/null) || continue
+    remember_save "$update"
+    if sync_notice "$update"; then
+      touch "$tmp/notified"
+      return
+    fi
+  done
+}
+save_state=$(sync_status 2>/dev/null || echo UNKNOWN)
+remember_save "$save_state"
+case $save_state in
+  NONE) ;;
+  DONE|ERROR*) sync_notice "$save_state" ;;
+  *)
+    if [[ $save_state == BUSY* ]]; then
+      echo "模型正在后台存到 Google 云盘，现在就能用。正常退出不会打断保存。" >&2
+    fi
+    observe_save </dev/null >/dev/null &
+    observer=$! ;;
+esac
+if mkdir -p "$cache_dir"; then
+  (printf '%s %s\n' "$endpoint" "$tmp" > "$cache_dir/monitor-$job" &&
+    mv "$cache_dir/monitor-$job" "$cache_dir/monitor") || echo "监控将使用兼容模式。" >&2
+fi
+step='共享聊天连接'
+echo "模型已准备好，用时 $(clock_text "$((SECONDS-origin))")。" >&2
+exec </dev/null >>"$service/result" 2>&1
+python3 "$chats" hold "$service" "$tmp" "$actual_gpu" "$model"
+trap '' INT
+step='设置 15 分钟自动关机'
+echo "最后一个聊天窗口已退出。正在保留显卡 15 分钟，请等确认后再关闭终端。" >&2
+stop_observer
+if [[ ! -e $tmp/notified && ( $save_state == BUSY* || $save_state == UNKNOWN ) ]]; then
+  latest=$(sync_status 2>/dev/null || echo UNKNOWN)
+  remember_save "$latest"
+  if ! sync_notice "$latest"; then
+    if [[ $latest == BUSY* ]]; then
+      saved_progress=${latest#BUSY }
+      echo "退出时云盘还在保存：${saved_progress//|/ }。保存期间显卡继续计费。" >&2
+    fi
+  fi
+fi
+stop_bridge
+progress "正在断开连接并设置自动关机"
+arm_idle() {
+  remote_exec --timeout 25 --env "CC_JOB=$job" <<'PY'
+import os, pathlib, sys, subprocess, time, signal
+def park():
+    root = pathlib.Path("/tmp") / os.environ["CC_JOB"]
+    (root/"close").touch()
+    for _ in range(100):
+        if (root/"closed").exists():
+            break
+        time.sleep(.1)
+    else:
+        raise RuntimeError("远端转发服务没有关闭")
+    shutdown = r"""
+import os, time, pathlib, fcntl
+from google.colab import runtime
+if not os.environ.get("TBE_RUNTIME_ADDR"):
+    raise RuntimeError("没有 Colab 运行时管理服务")
+idle = pathlib.Path("/tmp/cogpu.idle")
+token = os.environ["CC_JOB"]
+with open("/tmp/cogpu.lock","a") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    idle.write_text(token)
+    pathlib.Path("armed").touch()
+# If the upload outlasts the normal grace period, allow at most 25
+# extra minutes. Reconnecting invalidates this timer even during the extension.
+for _ in range(180):
+    time.sleep(5)
+    if not idle.exists() or idle.read_text()!=token:
+        raise SystemExit
+sync = pathlib.Path("/tmp/cogpu.save")
+for _ in range(300):
+    if not idle.exists() or idle.read_text()!=token:
+        raise SystemExit
+    if not sync.exists() or not sync.read_text().startswith("BUSY "):
+        break
+    time.sleep(5)
+while True:
+    with open("/tmp/cogpu.lock","a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not idle.exists() or idle.read_text()!=token:
+            break
+        try:
+            runtime.unassign()
+            break
+        except Exception:
+            pass
+    time.sleep(15)
+"""
+    with (root/"timer.log").open("w") as log:
+        timer = subprocess.Popen([sys.executable, "-c", shutdown], cwd=root,
+            start_new_session=True, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+    for _ in range(150):
+        if timer.poll() is not None:
+            break
+        if (root/"armed").exists():
+            print("CC_ARMED")
+            return
+        time.sleep(.1)
+    raise RuntimeError("未能设置自动关机")
+park()
+PY
+}
+if [[ -n ${actual_gpu:-} ]]; then
+  (mkdir -p "$cache_dir" && printf '%s\n' "$actual_gpu" > "$last_gpu") || echo '没能记住这次用的显卡' >&2
+fi
+check=$(state) || fail "无法确认当前会话，立即尝试清理"
+[[ $check == "[${runtime}] $endpoint "* ]] || fail "原运行时已不在，跳过保留"
+if arm_idle 2>&1 | grep -Fx 'CC_ARMED' >/dev/null; then
+  managed=no
+  end_progress
+  echo "已断开连接。显卡保留 15 分钟，若云盘还没存完则最多保留 40 分钟，期间计费。要继续用就输入 ${resume_cmd} --gpu ${actual_gpu}，立即关机请输入 cogpu --stop --gpu ${actual_gpu}。" >&2
+else
+  fail "无法确认自动关机任务已启动，改为立即关闭"
+fi

@@ -1,0 +1,273 @@
+"""Exercise the installed command with a temporary HOME and no network."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class LauncherTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.project = self.home / "SSD with spaces" / "cogpu"
+        self.project.mkdir(parents=True)
+        shutil.copytree(ROOT / "bin", self.project / "bin")
+        shutil.copytree(ROOT / "lib", self.project / "lib")
+        shutil.copy2(ROOT / "install.sh", self.project)
+        self.env = dict(HOME=str(self.home), PATH=f"{self.home}/bin:/usr/bin:/bin")
+        self.log = self.home / "events"
+        self.install()
+
+    def install(self):
+        subprocess.run(["./install.sh"], cwd=self.project, env=self.env,
+                       check=True, capture_output=True)
+
+    def invoke(self, *args):
+        return subprocess.run(["cogpu", *args], env=self.env, cwd=self.home,
+                              capture_output=True, text=True, timeout=12)
+
+    def stub(self, name, script):
+        path = self.home / "bin" / name
+        path.write_text("#!/bin/bash\nset -eu\n" + script)
+        path.chmod(0o755)
+
+    def test_install_and_unplug(self):
+        self.install()
+        self.assertTrue((self.home / "bin/cogpu").is_symlink())
+        rc = (self.home / ".zshrc").read_text()
+        self.assertEqual(rc.count("# cogpu"), 1)
+        self.assertNotIn("ANTHROPIC", rc)
+        self.project.rename(self.home / "offline")
+        self.assertIn("Reconnect the drive", self.invoke().stderr)
+
+    def test_help_and_validation_do_not_allocate(self):
+        self.stub("colab", 'touch "$HOME/events"; exit 1')
+        result = self.invoke("--help")
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("--no-drive", result.stdout)
+        self.assertIn("--drive", result.stdout)
+        for args in [("--gpu",), ("--gpu=",), ("--wait", "--gpu"), ("--gpu", "--no-drive")]:
+            result = self.invoke(*args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("--gpu L4", result.stdout)
+        for args in [("--atomic","--normal"), ("--drive","--no-drive"), ("--no-drive","--drive"), ("--gpu", "T4"), ("--model", "other"), ("--backend", "other"), ("--normal","--model","qwen4-atomic")]:
+            self.assertNotEqual(self.invoke(*args).returncode, 0)
+        self.assertFalse(self.log.exists())
+
+    def fake_runtime(self):
+        self.stub("sleep", "/bin/sleep 0.04")
+        self.stub("colab", r"""
+echo "$*" >> "$HOME/events"
+case $1 in
+  sessions)
+    found=no
+    for name in cogpu cogpu-g4 cogpu-a100 cogpu-l4 other; do
+      if [[ -f $HOME/$name.card ]]; then
+        echo "[$name] mock-$name | Hardware: $(cat "$HOME/$name.card") | Status: IDLE"
+        found=yes
+      fi
+    done
+    if [[ $found == no ]]; then echo "No active sessions found on server."; fi ;;
+  usage) echo "Usage rate: 0" ;;
+  status)
+    if [[ -f $HOME/$3.card ]]; then
+      echo "[$3] mock-$3 | Hardware: $(cat "$HOME/$3.card") | Status: IDLE"
+    else
+      echo "[colab] Session '$3' not found." >&2; exit 1
+    fi ;;
+  new) echo "$5" > "$HOME/$3.card" ;;
+  exec)
+    code=$(cat)
+    if [[ $code == *CC_STARTED* ]]; then
+      if [[ "$*" == *CC_REUSE=yes* && -f $HOME/mismatch ]]; then echo CC_ERROR=wrong-model
+      else echo CC_STARTED; fi
+    elif [[ $code == *CC_RESUMED* ]]; then echo resumed >> "$HOME/events"; echo CC_RESUMED
+    elif [[ $code == *CC_ARMED* ]]; then echo parking >> "$HOME/events"; echo CC_ARMED
+    else printf 'CC_READY=43123:%064d\n' 0
+    fi ;;
+  stop) rm -f "$HOME/$3.card" ;;
+  *) exit 1 ;;
+esac
+""")
+        self.stub("ssh-keygen", 'exit 0')
+        self.stub("ssh", r"""
+echo "ssh $*" >> "$HOME/events"
+exec /bin/sleep 20
+""")
+        self.stub("curl", r"""
+grep -q 'ssh .*127.0.0.1:.*:127.0.0.1:43123' "$HOME/events" || exit 1
+case "$*" in
+  */v1/models*)
+    if grep -q CC_MODEL=qwen4-atomic "$HOME/events"; then
+      echo '{"data":[{"id":"qwen4-atomic"}]}' > "${!#}"
+    else echo '{"data":[{"id":"qwen4:35b-a3b"}]}' > "${!#}"; fi ;;
+  */cc-sync*) echo NONE ;;
+  *) exit 1 ;;
+esac
+""")
+        self.stub("claude", r"""
+[[ $1 == --model && $2 == qwen4:35b-a3b && $3 == -p && $4 == "a b" ]]
+[[ -z $ANTHROPIC_API_KEY && $ANTHROPIC_AUTH_TOKEN == vllm ]]
+[[ $ANTHROPIC_BASE_URL == http://127.0.0.1:* ]]
+[[ $CLAUDE_CODE_MAX_CONTEXT_TOKENS == 65536 ]]
+[[ $CLAUDE_CODE_MAX_OUTPUT_TOKENS == 8192 ]]
+[[ $ANTHROPIC_CUSTOM_HEADERS == X-CC-Session:* ]]
+echo OK
+""")
+    def test_launch_and_stop(self):
+        self.fake_runtime()
+        for _ in range(2):
+            result = self.invoke("--gpu", "L4", "--no-drive", "-p", "a b")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("OK", result.stdout)
+            self.assertTrue((self.home / "cogpu-l4.card").exists())
+        self.assertEqual(self.invoke("--stop").returncode, 0)
+        self.assertFalse((self.home / "cogpu-l4.card").exists())
+        events = self.log.read_text()
+        self.assertEqual(events.count("new -s cogpu-l4 --gpu L4"), 1)
+        self.assertIn("CC_DRIVE=no", events)
+        self.assertIn("ProxyCommand=colab ssh --proxy-mode -s cogpu-l4", events)
+        self.assertNotIn("--rm", events)
+        self.assertNotIn("drivemount", events)
+
+
+    def test_reconnect_failure_keeps_machine_and_timer(self):
+        self.fake_runtime()
+        (self.home/"cogpu.card").write_text("A100")
+        (self.home/"mismatch").touch()
+        result = self.invoke()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue((self.home/"cogpu.card").exists())
+        events = self.log.read_text()
+        self.assertIn("CC_REUSE=yes", events)
+        self.assertNotIn("resumed", events)
+        self.assertNotIn("stop -s", events)
+        self.assertNotIn("new -s", events)
+
+    def test_atomic_resume(self):
+        self.fake_runtime()
+        self.stub("claude", 'echo "$@"')
+        result = self.invoke("--atomic","--resume","old-id")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("--model qwen4-atomic --resume old-id", result.stdout)
+        self.assertIn("CC_MODEL=qwen4-atomic", self.log.read_text())
+        self.assertIn("CC_DRIVE=no", self.log.read_text())
+        self.assertNotIn("drivemount", self.log.read_text())
+
+    def test_drive_requires_opt_in(self):
+        self.fake_runtime()
+        self.stub("claude", 'echo "$@"')
+        result = self.invoke("--normal","--drive","--gpu","A100","--resume")
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn("CC_DRIVE=yes", self.log.read_text())
+        self.assertIn("--model qwen4:35b-a3b --resume",result.stdout)
+        self.assertNotIn("--drive",result.stdout)
+
+    def test_multi_gpu_status_and_targeted_shutdown(self):
+        self.fake_runtime()
+        self.stub("claude", 'echo "$@"')
+        (self.home/"cogpu.card").write_text("A100")
+        (self.home/"other.card").write_text("T4")
+        result = self.invoke("--gpu","G4","--wait")
+        self.assertEqual(result.returncode,0,result.stderr)
+        events = self.log.read_text()
+        self.assertIn("CC_DRIVE=no", events)
+        self.assertIn("new -s cogpu-g4 --gpu G4",events)
+        self.assertIn("exec -s cogpu-g4 ",events)
+        self.assertIn("colab ssh --proxy-mode -s cogpu-g4",events)
+        self.assertNotIn("stop -s",events)
+        result = self.invoke("--status")
+        self.assertIn("Hardware: G4", result.stdout)
+        self.assertIn("Hardware: A100", result.stdout)
+        self.assertNotIn("Hardware: T4", result.stdout)
+        self.assertNotEqual(self.invoke("--stop").returncode,0)
+        self.assertEqual(self.invoke("--stop","--gpu","G4").returncode,0)
+        self.assertFalse((self.home/"cogpu-g4.card").exists())
+        self.assertTrue((self.home/"cogpu.card").exists())
+        (self.home/"cogpu-g4.card").write_text("G4")
+        self.assertEqual(self.invoke("--stop","--all").returncode,0)
+        self.assertFalse((self.home/"cogpu.card").exists())
+        self.assertFalse((self.home/"cogpu-g4.card").exists())
+        self.assertTrue((self.home/"other.card").exists())
+
+    def test_two_active_gpus_have_independent_connections_and_timers(self):
+        self.fake_runtime()
+        self.stub("claude", r"""
+echo "$ANTHROPIC_BASE_URL" > "$HOME/$4.url"
+while [[ ! -e $HOME/$4.exit ]]; do /bin/sleep .05; done
+""")
+        procs = {}
+        try:
+            for card in ("A100","G4"):
+                procs[card] = subprocess.Popen(
+                    ["cogpu","--gpu",card,"--wait","--no-drive","-p",card],
+                    env=self.env,cwd=self.home,text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+                for _ in range(120):
+                    if (self.home/f"{card}.url").exists():
+                        break
+                    time.sleep(.05)
+                self.assertTrue((self.home/f"{card}.url").exists())
+            self.assertNotEqual((self.home/"A100.url").read_text(),(self.home/"G4.url").read_text())
+            (self.home/"G4.exit").touch()
+            _, err = procs["G4"].communicate(timeout=6)
+            self.assertEqual(procs["G4"].returncode,0,err)
+            self.assertIsNone(procs["A100"].poll())
+            self.assertEqual(self.log.read_text().splitlines().count("parking"),1)
+            (self.home/"A100.exit").touch()
+            _, err = procs["A100"].communicate(timeout=6)
+            self.assertEqual(procs["A100"].returncode,0,err)
+            self.assertEqual(self.log.read_text().splitlines().count("parking"),2)
+            self.assertNotIn("stop -s",self.log.read_text())
+        finally:
+            for card, proc in procs.items():
+                (self.home/f"{card}.exit").touch()
+                proc.communicate(timeout=6)
+
+    def test_two_chats_close_first_owner(self):
+        self.fake_runtime()
+        self.stub("claude", r"""
+echo "$ANTHROPIC_BASE_URL" > "$HOME/$4.url"
+while [[ ! -e $HOME/$4.exit ]]; do /bin/sleep .05; done
+""")
+        def launch(name):
+            return subprocess.Popen(["cogpu", "--no-drive", "-p", name], cwd=self.home, env=self.env,
+                            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        first = launch("one")
+        second = launch("two")
+        try:
+            for _ in range(120):
+                if (self.home/"one.url").exists() and (self.home/"two.url").exists():
+                    break
+                time.sleep(.05)
+            self.assertEqual((self.home/"one.url").read_text(), (self.home/"two.url").read_text())
+            conflict = self.invoke("--atomic", "-p", "one")
+            self.assertNotEqual(conflict.returncode, 0)
+            self.assertIn("qwen4:35b-a3b", conflict.stderr)
+            (self.home/"one.exit").touch()
+            first.communicate(timeout=5)
+            self.assertEqual(first.returncode, 0)
+            self.assertIsNone(second.poll())
+            self.assertNotIn("parking", self.log.read_text())
+            (self.home/"two.exit").touch()
+            _, err = second.communicate(timeout=6)
+            self.assertEqual(second.returncode, 0, err)
+            events=self.log.read_text().splitlines()
+            self.assertEqual(sum(l.startswith("new ") for l in events),1)
+            self.assertEqual(sum(l.startswith("ssh ") for l in events),1)
+            self.assertEqual(events.count("parking"),1)
+            self.assertFalse(any(l.startswith("stop ") for l in events))
+        finally:
+            for name, proc in [("one",first),("two",second)]:
+                (self.home/f"{name}.exit").touch()
+                proc.communicate(timeout=6)
+
+
+if __name__ == "__main__":
+    unittest.main()

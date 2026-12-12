@@ -1,0 +1,84 @@
+# 从安装到第一次回答
+
+[返回首页](../README.md) · [使用手册](usage.md) · [排查问题](troubleshooting.md)
+
+## 1. 确认本机环境
+
+在 Mac 终端执行。下面的命令只检查环境和账号，不分配新显卡。
+
+```sh
+command -v bash python3 curl ssh ssh-keygen colab claude
+colab version
+colab ssh --help
+claude --version
+colab usage
+```
+
+每个命令应该都有对应路径。确认 SSH 子命令列出了 `--proxy-mode` 和 `--identity`。无需预先创建个人 SSH 密钥。缺什么就先按 [Google Colab CLI](https://github.com/googlecolab/google-colab-cli) 或 [Claude Code 安装说明](https://code.claude.com/docs/en/setup) 安装。实测组合为 Colab CLI 0.8.1、Claude Code 2.1.322。新版 CLI 若改了输出格式，先核对 `colab status -s cogpu`。
+
+Colab CLI 0.8.1 通过 `colab usage` 触发登录，凭据由系统钥匙串管理。看到授权提示时按 CLI 指引操作。确认账号、余额和当前用量。不要把验证码、授权链接或密钥发给他人。
+
+## 2. 从仓库安装
+
+如果还没有代码，先克隆仓库。已有本地副本时跳过克隆，直接进入现有目录。
+
+```sh
+git clone https://github.com/zhentong98/cogpu.git
+cd cogpu
+```
+
+
+如果仓库放在外接盘，进入目录时给完整路径加引号。例如 `cd "/Volumes/External Disk/Projects/cogpu"`。在仓库根目录安装。
+
+```sh
+./install.sh
+export PATH="$HOME/bin:$PATH"
+command -v cogpu
+cogpu --help
+cogpu --status
+```
+
+安装器可以重复运行。相同的 PATH 设置只追加一次。若 `~/bin/cogpu` 已被其他程序占用，它会停止，先运行 `ls -l "$HOME/bin/cogpu"` 查看目标。不要覆盖其他程序。
+
+| 位置 | 用途 |
+| --- | --- |
+| `~/bin/cogpu` | 指向本机启动器的软链接 |
+| `~/.local/share/cogpu/launch` | 记录仓库脚本位置；外接盘不在时仍能提示 |
+| `~/.local/share/cogpu/last-gpu` | 上次成功使用的显卡型号 |
+| `~/.local/share/cogpu/save-status` | 最近一次云盘状态摘要，可能滞后 |
+| `${ZDOTDIR:-$HOME}/.zshrc` | 带 `# cogpu` 标记的 PATH 检查，不写模型地址或令牌 |
+
+## 3. 在空目录测试
+
+这一步开始会申请显卡。以下命令在新建的临时目录运行，不要求 Google Drive 授权。Claude Code 仍可能附带全局设置、工具定义和插件上下文。
+
+```sh
+test_dir="$(mktemp -d "${TMPDIR:-/tmp}/cogpu-test.XXXXXXXX")" && cd "$test_dir" && cogpu --wait
+```
+
+**什么时候可以输入？** 看到「已拿到显卡」只是分配成功。还要下载、校验、加载和编译。等 Claude Code 界面出现，输入「你好」，确认收到完整中文回复。若界面要求确认目录信任，先确认路径确实是刚创建的测试目录。
+
+**结束后怎么验证？** 在 Claude Code 输入 `/exit`，等返回终端。若不打算复用，立即运行：
+
+```sh
+cogpu --stop
+cogpu --status
+colab sessions
+```
+
+只想测一句也可以直接执行下面这条命令。它仍可能产生 GPU 费用，完成后也有保留期。
+
+```sh
+cogpu --wait -p '你好' --no-session-persistence
+```
+
+## 4. 用于自己的项目
+
+先确认项目允许把代码和上下文交给外部服务。在已获准使用的项目目录里运行 `cogpu`。默认不访问云盘，想启用缓存可用 `cogpu --drive`。这只影响模型缓存，不阻止对话发往 Colab。普通订阅会话继续用 `claude`。
+
+## 5. 更新、移动或卸载
+
+- 更新代码前先检查 `git status`。启动器直接运行仓库里的脚本，路径没变就无需重装。已启动的进程不会自动切换版本。
+- 更换硬盘或目录后，在新位置执行 `./install.sh`。即使目录含空格，也要给完整路径加上引号。
+- 卸载前先运行 `cogpu --stop` 并检查 `colab sessions`。核对软链接指向上表的启动器后，删除该软链接和本工具的本机目录。若其他工具也依赖 `~/bin`，保留 PATH 设置。否则可从 zsh 启动文件删除带 `# cogpu` 的那一行。
+- 卸载本机启动器不会删除 Google Drive 的模型副本，也不会注销 Google 或 Claude 账号。

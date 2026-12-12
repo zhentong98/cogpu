@@ -1,0 +1,98 @@
+"""Select a cogpu runtime without targeting unrelated Colab sessions."""
+from contextlib import contextmanager
+import fcntl
+import os
+from pathlib import Path
+import re
+import subprocess as sp
+import sys
+
+BASE = Path.home()/".local/share/cogpu"
+CARDS = ("G4", "A100", "H100", "L4")
+NAMES = ("cogpu", *("cogpu-"+card.lower() for card in CARDS))
+
+
+def directory(name):
+    if name not in NAMES:
+        raise RuntimeError("无法识别运行时名称")
+    return BASE if name == "cogpu" else BASE/name
+
+
+@contextmanager
+def routing():
+    # Serialize choosing a name and publishing its owner, never inference.
+    BASE.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (BASE/"routing.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def pending(name):
+    root = directory(name)
+    try:
+        hub = root/(root/"active").read_text().strip()
+        if hub.parent != root or (hub/"done").exists():
+            return None
+        os.kill(int((hub/"pid").read_text()), 0)
+        if (hub/"hardware").exists():
+            return (hub/"hardware").read_text().strip()
+        if (hub/"ready").exists():
+            return (hub/"ready").read_text().split()[1]
+        if (hub/"request").exists():
+            return (hub/"request").read_text().split()[0]
+        return "auto"
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def inventory():
+    result = sp.run(["colab","sessions"], capture_output=True, text=True,
+                    stdin=sp.DEVNULL, timeout=25)
+    text = result.stdout + "\n" + result.stderr
+    if result.returncode or not ("No active sessions found on server." in text or " | Hardware: " in text):
+        raise RuntimeError("无法核对会话，未申请或关闭显卡。请检查 colab sessions 和登录状态。")
+    cards = {}
+    for line in text.splitlines():
+        match = re.match(r"^\[([^]]+)\] \S+ \| Hardware: (\S+)",line)
+        if match and match[1] in NAMES:
+            cards[match[1]] = match[2]
+        elif any(line.startswith("["+name+"] ") for name in NAMES):
+            raise RuntimeError("无法识别现有显卡，请先检查 colab sessions。")
+    for name in NAMES:
+        if name not in cards:
+            card = pending(name)
+            if card:
+                cards[name] = card
+    return cards
+
+
+def select(cards, gpu, action="run", wait="no", all_cards=False):
+    ordered = [name for name in NAMES if name in cards]
+    if all_cards:
+        return ordered
+    if gpu != "auto":
+        matches = [name for name in ordered if cards[name] == gpu]
+        if len(matches)>1 and action == "stop":
+            raise RuntimeError("同型号有多台机器，请用 colab sessions 核对名称后单独关闭。")
+        if matches or action != "run":
+            return matches if action=="status" else matches[:1]
+        name = "cogpu-"+gpu.lower()
+        if name in cards or cards.get("cogpu") == "auto":
+            raise RuntimeError("原窗口还在选卡，等它确定型号后再试。未重复申请。")
+        return [name]
+    if action=="status":
+        return ordered
+    if action=="stop" and len(ordered)>1:
+        raise RuntimeError("有多台机器，请用 cogpu --stop --gpu 型号，或 cogpu --stop --all。未关机。")
+    if action=="run" and wait=="yes":
+        ordered.sort(key=lambda name: cards[name] not in ("G4","A100"))
+    return ordered[:1] or (["cogpu"] if action=="run" else [])
+
+
+if __name__ == "__main__":
+    try:
+        action, gpu, all_cards = sys.argv[1:]
+        for name in select(inventory(), gpu, action, all_cards=all_cards=="yes"):
+            print(name)
+    except (OSError, RuntimeError, sp.TimeoutExpired) as exc:
+        sys.exit(f"cogpu: {exc}")

@@ -1,0 +1,165 @@
+"""Offline checks of the exact Python worker sent to Colab by bin/cogpu."""
+import ast
+import hashlib
+import json
+import pathlib
+import re
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+
+SCRIPT = (Path(__file__).resolve().parents[1] / "bin/cogpu").read_text()
+WORKER = SCRIPT.split('worker = r"""', 1)[1].split('"""', 1)[0]
+
+
+def extract():
+    namespace = dict(atomic=False, pathlib=pathlib, re=re, json=json,
+                     record=lambda _: None, report=lambda _: None)
+    for node in ast.walk(ast.parse(WORKER)):
+        if isinstance(node, ast.FunctionDef) and node.name in {"low_budget", "file_hash", "mirror", "execution_args"}:
+            exec(textwrap.dedent(ast.get_source_segment(WORKER, node)), namespace)
+        if isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == "files" for target in node.targets
+        ):
+            files = ast.literal_eval(node.value)
+            namespace["gguf" if len(files)==3 else "files"] = files
+    return namespace
+
+
+class WorkerTests(unittest.TestCase):
+    def test_remote_code_compiles(self):
+        compile(WORKER, "worker.py", "exec")
+        blocks = re.findall(r"<<'PY'[^\n]*\n(.*?)\nPY\n", SCRIPT, re.S)
+        self.assertEqual(len(blocks), 4)
+        for block in blocks:
+            compile(block, "remote.py", "exec")
+        self.assertIn('("127.0.0.1",0)', WORKER)
+
+    def test_decode_graph_is_a100_only(self):
+        options = extract()["execution_args"]
+        flag, config = options("NVIDIA A100-SXM4-40GB, 40960 MiB")
+        self.assertEqual(flag, "--compilation-config")
+        self.assertEqual(json.loads(config), {
+            "mode": 0, "cudagraph_mode": "FULL_DECODE_ONLY",
+            "cudagraph_capture_sizes": [1, 2],
+        })
+        self.assertEqual(options("NVIDIA L4"), ["--enforce-eager", "--cpu-offload-gb", "5"])
+        for other in ("NVIDIA RTX PRO 6000", "NVIDIA H100", "unknown"):
+            self.assertEqual(options(other), ["--enforce-eager"])
+
+    def test_anthropic_request(self):
+        transform = extract()["low_budget"]
+        tools = [{"name": "Read"}]
+        payload = transform(dict(
+            max_tokens=32000, tools=tools, system="system", stream=True,
+            thinking={"type": "disabled"}, output_config={"effort": "high", "format": {"type": "json_schema"}},
+        ))
+        self.assertEqual(payload["thinking"], {"type": "enabled", "budget_tokens": 1024})
+        self.assertEqual(payload["chat_template_kwargs"], {"enable_thinking": True, "reasoning_effort": "low"})
+        self.assertEqual(payload["output_config"], {"format": {"type": "json_schema"}})
+        self.assertEqual((payload["tools"], payload["system"], payload["stream"]), (tools, "system", True))
+        self.assertNotIn("thinking", transform({}))  # /count_tokens
+        for limit in (1, 1024):
+            short = transform({"max_tokens": limit})
+            self.assertNotIn("thinking", short)
+            self.assertFalse(short["chat_template_kwargs"]["enable_thinking"])
+
+    def test_atomic_snapshot_and_request(self):
+        ns = extract()
+        self.assertEqual(sum(size for size, _ in ns["gguf"].values()), 35434226464)
+        ns["atomic"] = True
+        payload = ns["low_budget"](dict(thinking={}, chat_template_kwargs={}, tools=[1],
+                                        output_config={"effort":"high"}))
+        self.assertEqual(payload, {"tools":[1]})
+
+    def test_pinned_snapshot(self):
+        files = extract()["files"]
+        self.assertEqual(len(files), 28)
+        self.assertEqual(sum(size for size, _ in files.values()), 45537692695)
+        self.assertIn("tokenizer-compat/chat_template.jinja", files)
+        for name in files:
+            self.assertFalse(name.startswith("/") or ".." in Path(name).parts or name.endswith(".py"))
+
+    def test_cache_roundtrip_and_corruption(self):
+        ns = extract()
+        marker = Path("complete.txt")
+        ns.update(revision="rev", manifest=marker, files={})
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b, c = (Path(tmp) / x for x in ("vm1", "drive", "vm2"))
+            for name, raw in [("tokenizer-compat/template", b"abc"), ("model.safetensors", b"weight")]:
+                src = a / name
+                src.parent.mkdir(parents=True, exist_ok=True)
+                src.write_bytes(raw)
+                digest = (hashlib.sha1(b"blob 3\0abc") if raw == b"abc" else hashlib.sha256(raw))
+                ns["files"][name] = [len(raw), digest.hexdigest()]
+            (a/marker).write_text("rev")
+            ns["mirror"](a, b, "保存")
+            from threading import Barrier
+            barrier = Barrier(2)
+            original = ns["file_hash"]
+            def concurrent_hash(size,digest):
+                barrier.wait(timeout=3)
+                return original(size,digest)
+            ns["file_hash"] = concurrent_hash
+            progress = []
+            ns["report"] = progress.append
+            ns["mirror"](b, c, "恢复")
+            ns["file_hash"] = original
+            self.assertIn("100%",progress[-1])
+            self.assertIn("MB/s",progress[-1])
+            for name in ns["files"]:
+                self.assertEqual((a/name).read_bytes(), (c/name).read_bytes())
+            (b/"model.safetensors").write_bytes(b"broken")
+            bad = Path(tmp)/"broken"
+            with self.assertRaises(RuntimeError):
+                ns["mirror"](b, bad, "恢复")
+            self.assertFalse((bad/marker).exists())
+
+
+    def test_atomic_launch_and_wrong_model_reconnect(self):
+        import os
+        from unittest.mock import patch, Mock
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            models = root/"model"
+            models.mkdir()
+            (models/"complete.txt").touch()
+            (models/"test-00001-of-00002.gguf").touch()
+            (models/"test-Repair-LoRA.gguf").touch()
+            (root/"llama-server").touch()
+            source = WORKER.split("\ntry:\n    prepare()")[0]
+            source = source.replace("/tmp/cogpu-atomic",tmp).replace("root = pathlib.Path.cwd()",f"root = pathlib.Path({tmp!r})")
+            ns = {}
+            exec(source, ns)
+            ns.update(report=Mock(),serve_gateway=Mock())
+            with patch.dict(os.environ,CC_MODEL="qwen4-atomic",CC_REUSE="no",CC_DRIVE="no",CC_STATS="0"), \
+                    patch("subprocess.check_output",return_value="NVIDIA A100, 40960 MiB"), \
+                    patch("os.sysconf",return_value=2**20), patch("subprocess.run") as install, \
+                    patch("subprocess.Popen") as launch, patch("urllib.request.urlopen") as request:
+                launch.return_value.poll.return_value = None
+                response = request.return_value.__enter__.return_value
+                response.read.return_value = b'{"data":[{"id":"qwen4-atomic"}]}'
+                # Substitute a local fixture for the two verified binary archives.
+                with patch("hashlib.file_digest") as digest:
+                    digest.return_value.hexdigest.side_effect = re.findall(r'tar.gz": "([a-f0-9]{64})"', WORKER)
+                    for name in re.findall(r'"([^"]+tar.gz)":',WORKER):
+                        (root/name).touch()
+                    ns["prepare"]()
+                cmd = launch.call_args.args[0]
+                self.assertEqual(cmd[cmd.index("--alias")+1], "qwen4-atomic")
+                self.assertEqual(cmd[cmd.index("-c")+1], "131072")
+                self.assertEqual(cmd[cmd.index("-np")+1], "2")
+                ns["serve_gateway"].assert_called_once()
+                os.environ["CC_REUSE"] = "yes"
+                response.read.return_value = b'{"data":[{"id":"qwen4:35b-a3b"}]}'
+                install.reset_mock()
+                with self.assertRaisesRegex(RuntimeError,"cogpu --normal"):
+                    ns["prepare"]()
+                install.assert_not_called()
+                launch.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()
