@@ -30,7 +30,13 @@ def inspect_forward():
         print("FORWARD="+token)
     elif token == previous and not (proc/"task"/str(pid)/"children").read_text().strip():
         owned = [line for line in lines if f'"sshd",pid={pid},' in line]
-        if len(owned) > 1 or any(line.split()[3] == "127.0.0.1:"+str(remote) for line in owned):
+        # The dead client can leave several HTTP requests open. Only allow
+        # them alongside the one Colab SSH transport, never other forwards.
+        gateway = "127.0.0.1:"+str(remote)
+        transport = [line for line in owned if line.split()[3] != gateway]
+        if owned and (len(transport) != 1
+                      or transport[0].split()[2] != "127.0.0.1:2222"
+                      or not transport[0].split()[3].startswith("127.0.0.1:")):
             return
         if (proc/"stat").read_text().split()[21] == stat[21]:
             os.kill(pid,signal.SIGTERM)

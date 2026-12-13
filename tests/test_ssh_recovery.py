@@ -43,6 +43,15 @@ class RecoveryTests(unittest.TestCase):
             run(token)
             kill.assert_not_called()
             files["/proc/42/task/42/children"]=""
+            transport = '0 0 127.0.0.1:2222 127.0.0.1:35608 users:(("sshd",pid=42,fd=3))'
+            ss.return_value = transport+"\n"+line+"\n"+line.replace(":345 ",":999 ")
+            run(token)
+            kill.assert_not_called()
+            ss.return_value = transport+"\n"+line+"\n"+line.replace("fd=4","fd=5")
+            run(token)
+            kill.assert_called_once_with(42,signal.SIGTERM)
+            kill.reset_mock()
+            ss.return_value = ""
             run(token)
             kill.assert_called_once_with(42,signal.SIGTERM)
 
