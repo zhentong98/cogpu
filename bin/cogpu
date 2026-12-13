@@ -839,6 +839,23 @@ def prepare():
             if not j["output_config"]:
                 j.pop("output_config")
         if atomic:
+            # llama.cpp lacks Anthropic's reference expansion. Keep tool schemas
+            # in tools and render only message content references as text.
+            def normalize(parts):
+                if not isinstance(parts,list):
+                    return
+                for index,part in enumerate(parts):
+                    if not isinstance(part,dict):
+                        continue
+                    if part.get("type")=="tool_result":
+                        normalize(part.get("content"))
+                    elif part.get("type")=="tool_reference":
+                        name = part.get("tool_name")
+                        if not isinstance(name,str) or not name.strip():
+                            raise ValueError("missing tool_name")
+                        parts[index] = {"type":"text","text":"Tool reference: "+name}
+            for message in j.get("messages",[]):
+                normalize(message.get("content"))
             j.pop("thinking",None)
             j.pop("chat_template_kwargs",None)
             return j
