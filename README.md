@@ -49,6 +49,19 @@ cogpu --status
 
 Sign in to Google when the Colab CLI prompts you. The checks above do not request a GPU.
 
+### Personal defaults
+
+Run `cogpu settings` to choose a model, context size and permission mode without starting a GPU. Press **S** to save, **Q** to discard or **R** then **S** to reset. Run `cogpu config` to see the saved values.
+
+| Setting | Fresh install | One chat only |
+| --- | --- | --- |
+| Model | Normal (vLLM) | `--atomic` or `--normal` |
+| Context | Auto | `--context 128k` with AtomicChat on A100 |
+| YOLO | Off | `--bypass` or `--safe` |
+
+> [!WARNING]
+> YOLO lets Claude Code run commands and change files on your Mac without most prompts. Only use it in an isolated environment. See [settings and overrides](docs/en/usage.md#personal-defaults).
+
 ### First chat
 
 The next command can spend compute units. It waits for an A100, downloads about 45.5 GB into the runtime and opens Claude Code. Try a short greeting.

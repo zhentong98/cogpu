@@ -17,14 +17,29 @@
 
 The default new allocation tries G4, A100, H100 and L4, prioritizing the last successful type. Waiting ignores this preference. A pending API call may run past the 30-minute retry window. Unknown options can reach Claude after allocation. Use `claude --help` for Claude's flags.
 
+## Personal defaults
+
+Open `cogpu settings` in your terminal. Choose **1** for the model, **2** for context or **3** for permission prompts. Use the number or name of a value. Save with **S** or discard with **Q**. **R** restores the original values after you save. Enabling YOLO in the menu requires typing `YOLO` at the confirmation prompt.
+
+| Command | Effect |
+| --- | --- |
+| `cogpu config` | Show settings locally |
+| `cogpu config model atomic` | Prefer AtomicChat. Use `normal` for vLLM |
+| `cogpu config context 128k` | Prefer 128K on A100 AtomicChat. Use `auto` to follow the runtime |
+| `cogpu config bypass on` | Enable YOLO immediately for future chats |
+| `cogpu config bypass off` | Stop requesting bypass mode |
+| `cogpu config reset` | Immediately restore normal, auto and off |
+
+Settings apply to new clients, including resumed chats, across projects for this user. Source and npm installations share `~/.local/share/cogpu/settings.json`. Until the first save, an existing `default-model` file is honored. These commands never allocate a GPU or change standalone Claude settings.
+
+**Per-chat overrides** take precedence. Choose `--atomic`, `--normal` or `--model` for the model. Use `--bypass` (alias `--yolo`) to skip most local prompts or `--safe` (alias `--no-bypass`) for manual permissions. Native Claude permission flags override saved defaults. Do not combine them with these shortcuts.
+
+> [!WARNING]
+> Your Mac executes tools even when inference runs on Colab. YOLO can change files and run commands without asking. Use an isolated environment. It cannot remove managed restrictions, change model refusals or fix API errors.
+
 ## Model and context
 
-A fresh installation uses vLLM. To prefer AtomicChat on this Mac, run the following after installation. Set the value to `normal` to return to vLLM. Explicit `--normal`, `--atomic` or `--model` flags override this plain-text setting.
-
-```sh
-printf '%s\n' atomic > "$HOME/.local/share/cogpu/default-model"
-cogpu --help
-```
+A saved context preference never selects another GPU. Normal and non-A100 sessions stay at 64K. A saved size applies on compatible runtimes. Pass `--context auto` to ignore that preference once.
 
 | Option | Tokens per chat |
 | --- | ---: |
@@ -34,7 +49,7 @@ cogpu --help
 | `--context 192k` | 196,608 |
 | `--context 256k` | 262,144 |
 
-Sizes above 64K require AtomicChat and select A100. If you have another GPU, requesting an A100 can start a second billable runtime. For example, use `cogpu --atomic --gpu A100 --context 128k --resume` to limit a chat.
+Explicit command-line sizes above 64K require AtomicChat and select A100. If you have another GPU, requesting an A100 can start a second billable runtime. For example, use `cogpu --atomic --gpu A100 --context 128k --resume` to limit a chat.
 
 A smaller request caps only the new client. To grow a smaller running server, exit all chats on that GPU normally and reconnect with the larger size during the grace period. Avoid `--stop` if you want to reuse the current VM. Growth requires an idle, recognized model process. If loading fails, the launcher attempts to restore the previous size.
 

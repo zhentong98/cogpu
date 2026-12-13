@@ -87,16 +87,31 @@ cogpu --wait -- -p '你好' --no-session-persistence
 - 从旧版升级时，无法核对模型的旧连接会拒绝加入。要完整启用新生命周期，在所有旧窗口中退出并等断开提示，再于保留期内运行 `cogpu`。若原模型仍是单请求设置，需要重启模型服务才能改变吞吐上限。
 - 针对一台机器关机，会中断所有共用这台显卡的聊天和云盘上传。关闭单个聊天请用 `/exit`。不要在同一份文件上同时让多个窗口执行互相冲突的编辑。
 
+## 个人设置
+
+在终端运行 `cogpu settings`。输入 **1** 改模型，**2** 改上下文，**3** 改 YOLO。可输入选项编号或名称。**S** 保存，**Q** 放弃，**R** 后按 **S** 恢复初始值。在菜单里开启 YOLO 需要输入 `YOLO` 确认。
+
+| 命令 | 效果 |
+| --- | --- |
+| `cogpu config` | 查看本机偏好 |
+| `cogpu config model atomic` | 默认使用 AtomicChat。换回普通版请用 `normal` |
+| `cogpu config context 128k` | 在兼容的 A100 上优先使用 128K。用 `auto` 跟随服务实际容量 |
+| `cogpu config bypass on` | 直接开启 YOLO，下次启动聊天生效 |
+| `cogpu config bypass off` | 不再默认请求跳过权限确认 |
+| `cogpu config reset` | 立即恢复普通版、自动上下文和 YOLO 关闭 |
+
+设置保存在 `~/.local/share/cogpu/settings.json`，同一用户的源码版和 npm 版共用。首次保存前沿用旧的 `default-model` 文件。操作不申请显卡，不修改独立的 Claude 设置，已开启的窗口不受影响。
+
+单次使用 `--atomic`、`--normal` 或 `--model` 可覆盖默认模型。`--bypass`（别名 `--yolo`）临时开启 YOLO，`--safe`（别名 `--no-bypass`）让本次聊天手动确认权限。Claude 自带的权限参数优先于保存值，请勿与上述权限快捷参数混用。
+
+> [!WARNING]
+> 模型在 Colab 上运行，工具仍会在本机执行。YOLO 可以跳过大部分确认，直接执行命令或修改文件。仅在隔离环境中使用。它无法取消管理员限制、改变模型拒答或修复接口错误。
+
 ## 对话长度
 
-首次安装默认使用 vLLM。安装后运行以下命令，可让这台 Mac 默认使用 AtomicChat。把 `atomic` 换成 `normal` 可恢复 vLLM。显式指定的 `--normal`、`--atomic` 或 `--model` 优先。
+保存的上下文偏好不会改变选卡顺序。普通版和非 A100 机器仍用 64K。可用 `--context auto` 临时忽略偏好。
 
-```sh
-printf '%s\n' atomic > "$HOME/.local/share/cogpu/default-model"
-cogpu --help
-```
-
-新 A100 上的 AtomicChat 默认每个聊天 256K，其他配置为 64K。重连时按服务实际容量设置。可选 `--context auto`、`64k`、`128k`、`192k` 和 `256k`。超过 64K 会指定 A100，仅限 AtomicChat。若已有其他型号，会另行申请并分别计费。
+新 A100 上的 AtomicChat 默认每个聊天 256K，其他配置为 64K。重连时按服务实际容量设置。可选 `--context auto`、`64k`、`128k`、`192k` 和 `256k`。命令行显式指定超过 64K 时会选择 A100，仅限 AtomicChat。若已有其他型号，会另行申请并分别计费。
 
 用 `cogpu --atomic --gpu A100 --context 128k --resume` 可以限制新窗口的容量。若要超过现有服务的容量，请在这张卡的所有窗口正常 `/exit` 后，在保留期内用较大容量重连。请勿使用 `--stop`，它会释放机器。启动器仅在确认模型进程且队列空闲时扩容，启动失败会尝试恢复原容量。
 
