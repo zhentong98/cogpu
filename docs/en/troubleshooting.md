@@ -40,6 +40,12 @@ New clients use a 64K to 256K window and an 8,192-token output limit. The launch
 
 Third-party model endpoints may reject hosted tools such as web search. Verify basic chat before testing integrations. Do not paste private logs, request headers or prompts into an issue.
 
+## AtomicChat reports a tool reference error
+
+If a 500 mentions `Unexpected content part type tool_reference`, even a short follow-up can repeat the error because the conversation still contains an earlier tool result. The updated gateway renders tool references as text for token counting and generation, preserving tool definitions and images. It leaves local history unchanged.
+
+For an older active gateway, update the launcher, exit all chats on that GPU normally and reconnect during the grace period with `cogpu --atomic --resume`. Select the same GPU if you use multiple runtimes. This does not enable provider-hosted tools.
+
 ---
 
 [← Measurements](../../docs/en/benchmarks.md) &nbsp; · &nbsp; [Architecture →](../../docs/en/architecture.md)
