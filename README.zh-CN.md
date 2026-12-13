@@ -2,9 +2,9 @@
 
 # cogpu
 
-**在 macOS 或 Windows 原生上打开 Claude Code，让 Colab 显卡运行 Qwen4。**
+**在 Windows 或 macOS 上使用 Claude Code，让 Colab 显卡运行 Qwen4。**
 
-[![npm](https://img.shields.io/npm/v/%40chentong98%2Fcogpu?color=cb3837)](https://www.npmjs.com/package/@chentong98/cogpu) &nbsp; [![CI](https://github.com/zhentong98/cogpu/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/zhentong98/cogpu/actions/workflows/test.yml) &nbsp; [![MIT](https://img.shields.io/badge/license-MIT-2563eb)](LICENSE) &nbsp; ![macOS](https://img.shields.io/badge/macOS-beta-555)
+[![npm](https://img.shields.io/npm/v/%40chentong98%2Fcogpu?color=cb3837)](https://www.npmjs.com/package/@chentong98/cogpu) &nbsp; [![CI](https://github.com/zhentong98/cogpu/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/zhentong98/cogpu/actions/workflows/test.yml) &nbsp; [![MIT](https://img.shields.io/badge/license-MIT-2563eb)](LICENSE) &nbsp; ![Windows](https://img.shields.io/badge/Windows-experimental-0078d4) &nbsp; ![macOS](https://img.shields.io/badge/macOS-beta-555)
 
 [快速开始](#快速开始) · [显卡选择](docs/zh-CN/hardware.md) · [文档导航](#文档导航) · [English](README.md)
 
@@ -21,10 +21,10 @@ macOS 用户请准备好 [Colab CLI](https://github.com/googlecolab/google-colab
 
 ### Windows 原生安装（实验版）
 
-无需 WSL。准备好 Node.js、Python 3.13 和 Windows OpenSSH 客户端。在这份源码根目录运行以下命令。请保留源码目录，已发布的旧版本仅支持 macOS。
+无需 WSL。准备好 Node.js、Python 3.13 和 Windows OpenSSH 客户端。从 `0.1.0-beta.7` 起，在 PowerShell 运行以下命令即可安装原生 Windows 版。
 
 ```powershell
-npm.cmd install -g .
+npm.cmd install -g @chentong98/cogpu
 cogpu.cmd setup
 cogpu.cmd doctor
 cogpu.cmd login
@@ -33,7 +33,7 @@ cogpu.cmd --status
 
 缺少 Colab CLI 或 Claude Code 时，聊天会在申请 GPU 之前停止。setup 会逐项询问是否安装，doctor 只检查本机。login 通过 Google 授权查询用量。详见 [Windows 指南](docs/zh-CN/getting-started.md#windows)。下方安装步骤适用于 macOS。
 
-### 用 npm 安装
+### macOS · 用 npm 安装
 
 安装 Node.js 和 npm 后，运行以下命令。安装后的命令名仍是 `cogpu`。
 
@@ -45,7 +45,7 @@ cogpu --help
 
 也可改用 `npm install -g github:zhentong98/cogpu` 安装 GitHub 上的开发版。两种方式都会安装启动器和配套的 Python 模块。仍需自行安装 Colab CLI、Claude Code 和 Python 3.10 以上版本。安装过程不申请显卡。已经用源码安装的用户可用 `type -a cogpu` 检查终端优先使用哪个版本。
 
-### 从源码安装
+### macOS · 从源码安装
 
 ```sh
 git clone https://github.com/zhentong98/cogpu.git

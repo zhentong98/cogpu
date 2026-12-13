@@ -65,7 +65,7 @@ while (($#)); do
     --context) [[ -n ${2:-} && $2 != -* ]] || fail "--context 缺少大小，例如 --context 256k"
       context=$2; context_set=yes; shift ;;
     --context=*) context=${1#*=}; context_set=yes ;;
-    --version) echo "cogpu 0.1.0-beta.6"; exit 0 ;;
+    --version) echo "cogpu 0.1.0-beta.7"; exit 0 ;;
     --backend|--backend=*) fail "默认使用 vLLM，AtomicChat 请用 --atomic" ;;
     --gpu)
       if [[ -z ${2:-} || $2 == -* ]]; then gpu_help; exit 0; fi

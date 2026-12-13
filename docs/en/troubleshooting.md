@@ -9,9 +9,11 @@
 
 | Symptom | First check | Next step |
 | --- | --- | --- |
-| Command missing | `type -a cogpu` | Open a new zsh terminal or check the PATH entry |
-| Checkout missing | Verify the original directory is mounted | Rerun `./install.sh` from its new location |
-| Login failed | `colab usage` | Follow Google's sign-in flow |
+| Windows command missing | `Get-Command cogpu.cmd -All` | Reopen PowerShell and check that the directory from `npm.cmd prefix -g` is on PATH |
+| Windows dependency missing | `cogpu.cmd doctor` | Run `cogpu.cmd setup`, reopen PowerShell and run `cogpu.cmd login` |
+| macOS command missing | `type -a cogpu` | Open a new zsh terminal or check the PATH entry |
+| macOS source checkout missing | Verify the original directory is mounted | Rerun `./install.sh` from its new location |
+| Login failed | Windows `cogpu.cmd login` or macOS `colab usage` | Follow Google's sign-in flow |
 | Allocation returned 503 | Check existing assignments and account setup | Wait or request a different GPU. A 503 does not prove a specific cause |
 | Model mismatch | Check which model the original window runs | Use `--normal` or `--atomic` with the matching GPU |
 | SSH connection lost | `colab ssh --help` and `cogpu --status` | Check the CLI version and runtime identity. Keep host verification enabled |

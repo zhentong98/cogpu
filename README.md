@@ -4,7 +4,7 @@
 
 **Run Qwen4 on a Colab GPU from Claude Code on macOS or Windows.**
 
-[![npm](https://img.shields.io/npm/v/%40chentong98%2Fcogpu?color=cb3837)](https://www.npmjs.com/package/@chentong98/cogpu) &nbsp; [![CI](https://github.com/zhentong98/cogpu/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/zhentong98/cogpu/actions/workflows/test.yml) &nbsp; [![MIT](https://img.shields.io/badge/license-MIT-2563eb)](LICENSE) &nbsp; ![macOS](https://img.shields.io/badge/macOS-beta-555)
+[![npm](https://img.shields.io/npm/v/%40chentong98%2Fcogpu?color=cb3837)](https://www.npmjs.com/package/@chentong98/cogpu) &nbsp; [![CI](https://github.com/zhentong98/cogpu/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/zhentong98/cogpu/actions/workflows/test.yml) &nbsp; [![MIT](https://img.shields.io/badge/license-MIT-2563eb)](LICENSE) &nbsp; ![Windows](https://img.shields.io/badge/Windows-experimental-0078d4) &nbsp; ![macOS](https://img.shields.io/badge/macOS-beta-555)
 
 [Quick start](#quick-start) · [GPU choices](docs/en/hardware.md) · [Documentation](#documentation) · [简体中文](README.zh-CN.md)
 
@@ -14,7 +14,7 @@
 
 ## Before you start
 
-- On macOS install Git, Bash, Python 3.10+, OpenSSH, curl, the [Google Colab CLI](https://github.com/googlecolab/google-colab-cli) and [Claude Code](https://code.claude.com/docs/en/setup). Windows users can follow the native setup below. The macOS source installer configures zsh. The npm option also needs Node.js and npm.
+- On macOS install Git, Bash, Python 3.10+, OpenSSH, curl, the [Google Colab CLI](https://github.com/googlecolab/google-colab-cli) and [Claude Code](https://code.claude.com/docs/en/setup). On Windows, follow the PowerShell steps below. The macOS source installer configures zsh. The npm option also needs Node.js and npm.
 - Review [Colab resource restrictions](https://research.google.com/colaboratory/faq.html). Free runtimes restrict remote control. Use an eligible paid plan with a positive compute-unit balance. Availability varies.
 - **Billing starts when a GPU is allocated.** Downloads, startup and idle time count. After the last chat exits, the GPU stays allocated for 15 minutes, or up to 40 minutes during a Drive upload. Check shutdown even after an error.
 - Start in an empty folder. Your code, credentials and other context may be exposed to the runtime if Claude reads them. Do not use a project whose contents must stay local.
@@ -23,10 +23,10 @@
 
 ### Native Windows (experimental)
 
-Install Node.js, Python 3.13 and Windows OpenSSH Client. Run these commands from this checkout and keep it in place. The older published macOS package lacks this launcher.
+Install Node.js, Python 3.13 and Windows OpenSSH Client. Open PowerShell and install the npm package. Native Windows support starts with `0.1.0-beta.7`. WSL is optional.
 
 ```powershell
-npm.cmd install -g .
+npm.cmd install -g @chentong98/cogpu
 cogpu.cmd setup
 cogpu.cmd doctor
 cogpu.cmd login
@@ -35,7 +35,7 @@ cogpu.cmd --status
 
 A missing Colab CLI or Claude Code blocks allocation. Setup asks before each install. Doctor checks local tools. Login checks usage through Google authorization. See the [Windows guide](docs/en/getting-started.md#windows). The following installation steps are for macOS.
 
-### Install with npm
+### macOS · Install with npm
 
 Install the public npm package with Node.js and npm. The command is `cogpu`.
 
@@ -47,7 +47,7 @@ cogpu --help
 
 To install the development version directly from GitHub instead, use `npm install -g github:zhentong98/cogpu`. Both methods install the launcher and its Python modules. You still need the Colab CLI, Claude Code and Python 3.10+. No GPU is requested at install time. If you already installed from source, use `type -a cogpu` to check which copy your shell finds first.
 
-### Install from source
+### macOS · Install from source
 
 Keep the checkout in place. The launcher in `~/bin` points to it.
 
