@@ -2,6 +2,34 @@
 
 # Installation and first chat
 
+## Windows
+
+Follow the [PowerShell instructions](../../README.md). If Python is missing, run `winget install Python.Python.3.13` and restart PowerShell. Native `cogpu setup` asks before installing Colab CLI into `%USERPROFILE%\AppData\Local\cogpu\venv` or installing Claude Code via WinGet. Existing tools are reused. Run `cogpu doctor` and then `cogpu login` to authorize Google. You can still stop a session without Claude Code.
+
+### Optional WSL 2 mode
+
+Set `$env:COGPU_WINDOWS_BACKEND = 'wsl'` in PowerShell. Install the missing tools below in Ubuntu.
+
+```bash
+sudo apt update
+sudo apt install -y git curl openssh-client python3 pipx procps
+export PATH="$HOME/.local/bin:$PATH"
+pipx install google-colab-cli
+curl -fsSL https://claude.ai/install.sh | bash
+claude --version
+colab ssh --help
+colab usage
+```
+
+Check for `--proxy-mode` and `--identity`. Sign in when prompted. Back in PowerShell, check the connection without allocating a GPU.
+
+```powershell
+cogpu.cmd config
+cogpu.cmd --status
+```
+
+Settings and sessions live in the selected Linux user account. Keep using the same distribution to monitor and stop GPUs. If WSL is inaccessible, check active sessions in Colab directly. Run chats from an empty folder. Skip the macOS installation steps below.
+
 ## 1 · Check your Mac
 
 Install Git, curl, OpenSSH, Python 3.10 or later, [Claude Code](https://code.claude.com/docs/en/setup) and the [Google Colab CLI](https://github.com/googlecolab/google-colab-cli). Use zsh for the automatic PATH setup. Run these checks before spending compute units.

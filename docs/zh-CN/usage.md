@@ -62,10 +62,10 @@ cogpu --wait -- -p '你好' --no-session-persistence
 | --- | --- |
 | 显卡利用率、温度、功耗 | 采样时的显卡忙碌程度、摄氏温度和瓦数。0% 仍可能计费 |
 | 显存 | 加载权重和缓存后即使不说话也可能接近满载 |
-| CPU、内存 | Colab 远端机器的整体利用率和已用内存，不是 Mac 的负载 |
+| CPU、内存 | Colab 远端机器的整体利用率和已用内存，不是本机负载 |
 | 生成速度 | 推理服务最近两个采样点之间生成的 token 数除以秒数。含思考和其他请求，不等于屏幕每秒显示的字数 |
 | 处理中、排队 | 推理服务当前执行和等待的请求数。读输入时生成速度可以为 0 |
-| 余额、费率 | 账号全部运行时合计，每分钟左右更新一次。时间为 Mac 本地采样时间 |
+| 余额、费率 | 账号全部运行时合计，每分钟左右更新一次。时间为本机采样时间 |
 
 正常聊天期间复用现有 SSH 转发，约每两秒刷新。尚未建立连接或升级前已启动的会话使用短时 Colab 查询，刷新较慢。暂时无法取得的数据用「—」表示。连续三次取不到数据会退出监控。运行时关闭后可以用 `cogpu --status` 复查。
 
@@ -101,7 +101,7 @@ cogpu --wait -- -p '你好' --no-session-persistence
 | `cogpu config wait 90` | 保存 90 分钟的等卡上限，仅在使用 `--wait` 时生效 |
 | `cogpu config reset` | 恢复普通版、自动上下文、YOLO 关闭和等卡 60 分钟 |
 
-设置保存在 `~/.local/share/cogpu/settings.json`，同一用户的源码版和 npm 版共用。首次保存前沿用旧的 `default-model` 文件。操作不申请显卡，不修改独立的 Claude 设置，已开启的窗口不受影响。
+设置保存在 `~/.local/share/cogpu/settings.json`，同一用户的源码版和 npm 版共用。Windows 原生模式使用 `%USERPROFILE%\.local\share\cogpu\settings.json`，WSL 使用 Linux 用户目录。首次保存前沿用旧的 `default-model` 文件。操作不申请显卡，不修改独立的 Claude 设置，已开启的窗口不受影响。
 
 单次使用 `--atomic`、`--normal` 或 `--model` 可覆盖默认模型。`--bypass`（别名 `--yolo`）临时开启 YOLO，`--safe`（别名 `--no-bypass`）让本次聊天手动确认权限。Claude 自带的权限参数优先于保存值，请勿与上述权限快捷参数混用。
 

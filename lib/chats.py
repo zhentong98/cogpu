@@ -1,13 +1,11 @@
-"""One Mac-local GPU owner per runtime; each Claude process holds one lease."""
+"""One local GPU owner per runtime; each Claude process holds one lease."""
 import contextlib
-import fcntl
 import http.client
 import json
 import os
 from pathlib import Path
 import signal
 import re
-import pwd
 import subprocess as sp
 import sys
 import tempfile
@@ -28,15 +26,13 @@ LAUNCHER = SELF.parents[1]/"bin/cogpu"
 @contextlib.contextmanager
 def gate():
     HOME.mkdir(parents=True, mode=0o700, exist_ok=True)
-    with (HOME/"lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with runtimes.exclusive(HOME/"lock"):
         yield
 
 
 def alive(pid):
     try:
-        os.kill(int(pid), 0)
-        return True
+        return runtimes.process_alive(int(pid))
     except (ProcessLookupError, ValueError):
         return False
 
@@ -84,6 +80,9 @@ def old_bridge():
     # Before upgrade, a single window owned the SSH connection directly.
     # Recognize only this user's existing loopback connection. Never launch
     # a competing bridge or stop the old owner's service.
+    if os.name == "nt":
+        return None
+    import pwd
     if HOME != Path(pwd.getpwuid(os.getuid()).pw_dir)/".local/share/cogpu":
         return None
     result = sp.run(["ps", "-U", str(os.getuid()), "-o", "args="],
@@ -113,6 +112,12 @@ def check_gpu(gpu, wait, actual):
 
 
 def ready_info(folder):
+    if os.name == "nt":
+        fields = (folder/"ready").read_text().rsplit(" ", 2)
+        if len(fields) != 3:
+            raise RuntimeError("Invalid Windows connection metadata")
+        tmp, gpu, model = fields
+        return tmp, gpu, [model]
     tmp, gpu, *models = (folder/"ready").read_text().split()
     if models:
         return tmp, gpu, models
@@ -194,11 +199,15 @@ def check_join(folder, gpu, wait, model):
         raise RuntimeError(f"其他窗口正在使用 {selected[0]}。请用 {hint} 加入，原窗口不受影响。")
 
 
+class ServiceClosing(RuntimeError):
+    pass
+
+
 def register(gpu, wait, drive, model, context="auto", wait_minutes="60"):
     with gate():
         folder = active()
         if folder is not None and (folder/"closing").exists():
-            raise RuntimeError("上一个窗口仍在断开连接，请几秒后重试。")
+            raise ServiceClosing("上一个窗口仍在断开连接，请几秒后重试。")
         owner = folder is None
         proc = None
         if owner:
@@ -207,15 +216,19 @@ def register(gpu, wait, drive, model, context="auto", wait_minutes="60"):
                 return legacy, "legacy"
             folder = Path(tempfile.mkdtemp(prefix="hub-", dir=HOME))
             (folder/"request").write_text(f"{gpu} {wait} {model}")
-            args = [str(LAUNCHER), "--gpu", gpu, "--model", model, "--context", context]
-            if wait == "yes":
+            args = ["/bin/bash", str(LAUNCHER), "--gpu", gpu, "--model", model, "--context", context]
+            if os.name == "nt":
+                args = [sys.executable, "-B", "-X", "utf8", str(SELF.with_name("windows.py")),
+                        "--service", gpu, wait, drive, model, context, wait_minutes]
+            elif wait == "yes":
                 args.extend(["--wait",wait_minutes])
-            if drive == "yes":
+            if drive == "yes" and os.name != "nt":
                 args.append("--drive")
             with (folder/"startup").open("wb") as logs:
                 proc = sp.Popen(args, env=dict(os.environ, COGPU_SERVICE=str(folder), COGPU_RUNTIME=SESSION),
                                 stdin=None, stdout=logs, stderr=None if sys.stderr.isatty() else logs,
-                                start_new_session=True)
+                                **({"creationflags": sp.CREATE_NEW_PROCESS_GROUP}
+                                   if os.name == "nt" else {"start_new_session": True}))
             (folder/"pid").write_text(str(proc.pid))
             ACTIVE.write_text(folder.name)
         else:
@@ -251,7 +264,9 @@ def leave(folder, proc):
             print(f"还有 {len(others)} 个聊天窗口，继续保留显卡和 SSH。", file=sys.stderr)
             return
         (folder/"closing").touch()
-    if not (folder/"ready").exists() and not (folder/"done").exists():
+    if os.name == "nt" and not (folder/"ready").exists() and not (folder/"done").exists():
+        print("正在取消，请等待 Colab 返回申请结果，不要重复按 Ctrl+C。", file=sys.stderr)
+    if os.name != "nt" and not (folder/"ready").exists() and not (folder/"done").exists():
         with contextlib.suppress(ProcessLookupError):
             os.killpg(int((folder/"pid").read_text()), signal.SIGTERM)
     signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -266,7 +281,7 @@ def leave(folder, proc):
             (folder/name).unlink(missing_ok=True)
         with contextlib.suppress(OSError):
             folder.rmdir()
-    if status:
+    if status and not isinstance(sys.exc_info()[1], KeyboardInterrupt):
         raise RuntimeError("连接服务没有正常结束，请用 cogpu --status 检查。")
 
 
@@ -329,16 +344,35 @@ def select_session(cards, gpu, wait, model):
 def chat(gpu, wait, drive, model, context, wait_minutes, *args):
     global SESSION, HOME, ACTIVE
     print("正在核对现有显卡…",file=sys.stderr)
-    with runtimes.routing():
-        cards = runtimes.inventory()
-        SESSION = select_session(cards, gpu, wait, model)
-        HOME = runtimes.directory(SESSION)
-        ACTIVE = HOME/"active"
-        if gpu=="auto" and SESSION!="cogpu":
-            gpu = cards[SESSION]
-        if SESSION not in cards and cards:
-            print(f"保留已有显卡，单独申请 {gpu}。多台机器会分别计费。",file=sys.stderr)
-        folder, proc = register(gpu, wait, drive, model, context, wait_minutes)
+    requested = gpu
+    deadline = time.monotonic() + min(130, int(wait_minutes)*60)
+    while True:
+        gpu = requested
+        try:
+            with runtimes.routing():
+                cards = runtimes.inventory()
+                SESSION = select_session(cards, gpu, wait, model)
+                HOME = runtimes.directory(SESSION)
+                ACTIVE = HOME/"active"
+                if gpu=="auto" and SESSION!="cogpu":
+                    gpu = cards[SESSION]
+                if SESSION not in cards and cards:
+                    print(f"保留已有显卡，单独申请 {gpu}。多台机器会分别计费。",file=sys.stderr)
+                folder, proc = register(gpu, wait, drive, model, context, wait_minutes)
+            break
+        except ServiceClosing:
+            if wait != "yes":
+                raise
+            print("上一个请求正在退出，等待完成后重新核对显卡。Ctrl+C 取消等待。", file=sys.stderr)
+            # Release both locks so the previous client can finish cleanup.
+            while True:
+                with gate():
+                    previous = active()
+                    if not previous or not (previous/"closing").exists():
+                        break
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("旧请求尚未结束，已停止等待。请运行 cogpu status。")
+                time.sleep(.5)
     if proc == "legacy":
         raise RuntimeError("旧连接无法确认模型，请先退出旧窗口。")
     try:
@@ -365,7 +399,7 @@ if __name__ == "__main__":
                 if folder:
                     (folder/"closing").touch()
                     (folder/"stopping").touch()
-                    if not (folder/"ready").exists():
+                    if os.name != "nt" and not (folder/"ready").exists():
                         with contextlib.suppress(ProcessLookupError):
                             os.killpg(int((folder/"pid").read_text()),signal.SIGTERM)
             sys.exit(0)

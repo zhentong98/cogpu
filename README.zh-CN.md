@@ -2,7 +2,7 @@
 
 # cogpu
 
-**在 Mac 上打开 Claude Code，让 Colab 显卡运行 Qwen4。**
+**在 macOS 或 Windows 原生上打开 Claude Code，让 Colab 显卡运行 Qwen4。**
 
 [![npm](https://img.shields.io/npm/v/%40chentong98%2Fcogpu?color=cb3837)](https://www.npmjs.com/package/@chentong98/cogpu) &nbsp; [![CI](https://github.com/zhentong98/cogpu/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/zhentong98/cogpu/actions/workflows/test.yml) &nbsp; [![MIT](https://img.shields.io/badge/license-MIT-2563eb)](LICENSE) &nbsp; ![macOS](https://img.shields.io/badge/macOS-beta-555)
 
@@ -10,14 +10,28 @@
 
 </div>
 
-**macOS 测试版** · 安装后，在项目目录运行 `cogpu`。Claude Code 在本机工作，提示词、工具定义和它读取的项目内容可能通过 SSH 发往 Colab。
+**macOS 测试版 · Windows 原生实验版** · 安装后，在项目目录运行 `cogpu`。Claude Code 在本机工作，提示词、工具定义和它读取的项目内容可能通过 SSH 发往 Colab。
 
 > [!WARNING]
 > **拿到显卡就开始计费。** 安装、下载和空闲时间也会消耗计算单位。免费 Colab 对远程控制有限制，使用前请查看 [Google 的使用限制](https://research.google.com/colaboratory/faq.html)并核对付费方案和余额。
 
 ## 快速开始
 
-准备好 [Colab CLI](https://github.com/googlecolab/google-colab-cli)、[Claude Code](https://code.claude.com/docs/en/setup)、Git、Python 3.10 以上版本、Bash、curl 和 OpenSSH。下面的命令只安装启动器和检查账号，不申请显卡。
+macOS 用户请准备好 [Colab CLI](https://github.com/googlecolab/google-colab-cli)、[Claude Code](https://code.claude.com/docs/en/setup)、Git、Python 3.10 以上版本、Bash、curl 和 OpenSSH。下面的命令只安装启动器和检查账号，不申请显卡。
+
+### Windows 原生安装（实验版）
+
+无需 WSL。准备好 Node.js、Python 3.13 和 Windows OpenSSH 客户端。在这份源码根目录运行以下命令。请保留源码目录，已发布的旧版本仅支持 macOS。
+
+```powershell
+npm.cmd install -g .
+cogpu.cmd setup
+cogpu.cmd doctor
+cogpu.cmd login
+cogpu.cmd --status
+```
+
+缺少 Colab CLI 或 Claude Code 时，聊天会在申请 GPU 之前停止。setup 会逐项询问是否安装，doctor 只检查本机。login 通过 Google 授权查询用量。详见 [Windows 指南](docs/zh-CN/getting-started.md#windows)。下方安装步骤适用于 macOS。
 
 ### 用 npm 安装
 
@@ -55,7 +69,7 @@ cogpu --status
 | 等卡上限 | 启用等待后默认 60 分钟 | `--wait 90` |
 
 > [!WARNING]
-> YOLO 会跳过大部分权限确认，Claude Code 可直接在 Mac 上执行命令和修改文件。仅在隔离环境中使用。详见[个人设置](docs/zh-CN/usage.md#个人设置)。
+> YOLO 会跳过大部分权限确认，Claude Code 可直接在本机执行命令和修改文件。仅在隔离环境中使用。详见[个人设置](docs/zh-CN/usage.md#个人设置)。
 
 ### 第一次聊天
 

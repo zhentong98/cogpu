@@ -1,4 +1,6 @@
 """Manage a single localhost-only SSH forward for the current Colab runtime."""
+from contextlib import contextmanager
+import threading
 import http.client
 import os
 from pathlib import Path
@@ -10,6 +12,11 @@ import subprocess
 import sys
 import time
 
+
+if __package__:
+    from . import ssh_recovery
+else:
+    import ssh_recovery
 
 GONE = object()
 DELAYS = (2, 4, 8, 16, 30)
@@ -35,20 +42,25 @@ def command(session, key, local, remote):
                         "--identity", str(key) + ".pub"])
     hosts = key.parent / "hosts"
     policy = "yes" if hosts.exists() and hosts.stat().st_size else "accept-new"
+    if os.name == "nt":
+        proxy = subprocess.list2cmdline(["colab.exe", "ssh", "--proxy-mode", "-s",
+                                        session, "--identity", key.as_posix() + ".pub"])
+        hosts = '"' + hosts.as_posix() + '"'
+
     return [
-        "ssh", "-F", "/dev/null", "-N", "-T",
+        "ssh", "-F", os.devnull, "-N", "-T",
         "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none",
         "-o", "ExitOnForwardFailure=yes", "-o", "ConnectTimeout=25",
         "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
         "-o", f"StrictHostKeyChecking={policy}",
         "-o", "UserKnownHostsFile=" + str(hosts),
-        "-o", "GlobalKnownHostsFile=/dev/null",
+        "-o", "GlobalKnownHostsFile=" + os.devnull,
         "-o", "ProxyCommand=" + proxy, "-i", str(key),
         "-L", f"127.0.0.1:{local}:127.0.0.1:{remote}", "root@colab-runtime",
     ]
 
 
-def main(folder, session, expected, remote, owner):
+def initialize(folder, session, remote):
     if not (1 <= remote <= 65535 and re.fullmatch(r"[a-zA-Z0-9_-]+", session)):
         raise ValueError("Invalid session or port")
     key = folder / "identity"
@@ -58,7 +70,26 @@ def main(folder, session, expected, remote, owner):
         sock.bind(("127.0.0.1", 0))
         local = sock.getsockname()[1]
     (folder / "port").write_text(str(local))
+    return local
+
+
+def main(folder, session, expected, remote, owner):
+    local = initialize(folder, session, remote)
     return supervise(folder, session, expected, local, remote, lambda: os.getppid() == owner)
+
+
+@contextmanager
+def tunnel(folder, session, expected, remote):
+    local = initialize(folder, session, remote)
+    closing = threading.Event()
+    worker = threading.Thread(target=supervise, daemon=True,
+        args=(folder, session, expected, local, remote, lambda: not closing.is_set()))
+    worker.start()
+    try:
+        yield local, worker
+    finally:
+        closing.set()
+        worker.join(30)
 
 
 def write_state(folder, message):
@@ -94,13 +125,13 @@ def wait_retry(seconds, active):
     return False
 
 
-def connect(folder, session, local, remote, active):
+def connect(folder, session, local, remote, active, ownership=None):
     args = command(session, folder / "identity", local, remote)
     log_path = folder / "ssh.log"
     connected = None
     with log_path.open("w") as log:
         proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=log,
-                                stderr=log, start_new_session=True)
+                                stderr=log, start_new_session=os.name != "nt")
         try:
             # A wedged ProxyCommand must not block the next attempt forever.
             started = time.monotonic()
@@ -110,6 +141,8 @@ def connect(folder, session, local, remote, active):
                     if reachable(local):
                         connected = time.monotonic()
                         write_state(folder, "SSH 已连接")
+                        if ownership is not None:
+                            ownership[:] = [ssh_recovery.identify(session, local, remote)]
                     elif time.monotonic() - started >= 60:
                         break
                     next_probe = time.monotonic() + 2
@@ -132,6 +165,7 @@ def connect(folder, session, local, remote, active):
 def supervise(folder, session, expected, local, remote, active):
     """Keep one client port for the lifetime of the original owner."""
     failures = 0
+    ownership = [] if os.name == "nt" else None
     while active():
         current = endpoint(session)
         if not active():
@@ -143,7 +177,7 @@ def supervise(folder, session, expected, local, remote, active):
         if current == expected:
             write_state(folder, f"SSH 正在连接（第 {failures + 1} 次）")
             try:
-                stable, tail = connect(folder, session, local, remote, active)
+                stable, tail = connect(folder, session, local, remote, active, ownership)
             except OSError:
                 stable, tail = False, b""
             if not active():
@@ -156,6 +190,14 @@ def supervise(folder, session, expected, local, remote, active):
             reason = "连接中断"
             if b"http 429" in tail or b"already-active ssh" in tail:
                 reason = "Colab 仍有 SSH 连接占用（429）"
+                # Only recover a known forward after its local SSH process exited.
+                # A different runtime, unknown owner or busy port must fail closed.
+                if (ownership and ownership[0] and b"already-active ssh" in tail
+                        and endpoint(session) == expected and active()
+                        and ssh_recovery.release(session, local, remote, ownership[0])):
+                    ownership.clear()
+                    failures = 0
+                    reason = "已清理本次会话的失效连接"
             elif b"address already in use" in tail:
                 reason = "本机端口被占用"
         delay = DELAYS[min(failures, len(DELAYS) - 1)]
@@ -172,6 +214,7 @@ def stop(*_):
 
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, stop)
-    signal.signal(signal.SIGHUP, stop)
+    if hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, stop)
     raise SystemExit(main(Path(sys.argv[1]), sys.argv[2], sys.argv[3],
                           int(sys.argv[4]), int(sys.argv[5])))

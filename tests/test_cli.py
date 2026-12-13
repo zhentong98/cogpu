@@ -53,12 +53,12 @@ class LauncherTests(unittest.TestCase):
         package, = json.loads(npm("pack", "--json", "--pack-destination", str(self.home)))
         self.assertEqual(package["name"], "@chentong98/cogpu")
         files = {entry["path"] for entry in package["files"]}
-        self.assertEqual({f for f in files if f.startswith("lib/")},
-                         {f"lib/{module}.py" for module in ("chats","metrics","monitor","preferences","runtimes","ssh_bridge")})
-        self.assertTrue({"bin/cogpu","LICENSE","package.json"} <= files)
+        self.assertEqual({f for f in files if f.startswith("lib/") and f.count("/")==1},
+                         {f"lib/{module}.py" for module in ("chats","metrics","monitor","preferences","runtimes","ssh_bridge","ssh_recovery","windows","doctor","progress","drive")})
+        self.assertTrue({"bin/cogpu", "bin/cli.cjs", "bin/help.txt", "bin/gpu.txt", "LICENSE", "package.json"} <= files)
         self.assertFalse(any(f.startswith(("tests/",".github/")) for f in files))
         npm("install", "-g", "--prefix", str(prefix), str(self.home/package["filename"]))
-        self.env["PATH"] = str(prefix/"bin") + ":" + self.env["PATH"]
+        self.env["PATH"] = os.pathsep.join([str(prefix/"bin"), self.env["PATH"], str(Path(shutil.which("node")).parent)])
         self.assertEqual(shutil.which("cogpu", path=self.env["PATH"]), str(prefix/"bin/cogpu"))
         self.assertEqual(self.invoke("--version").stdout.strip(), "cogpu " + package["version"])
         self.assertIn("--atomic", self.invoke("--help").stdout)
@@ -158,6 +158,14 @@ esac
 [[ $ANTHROPIC_CUSTOM_HEADERS == X-CC-Session:* ]]
 echo OK
 """)
+    def test_status_alias_and_unknown_commands_never_allocate(self):
+        self.fake_runtime()
+        for cmd in ("status", "--status"):
+            self.assertIn("off", self.invoke(cmd).stdout)
+        for cmd in ("stats", "stauts", "--stats"):
+            self.assertNotEqual(self.invoke(cmd).returncode, 0)
+        self.assertEqual(set(self.log.read_text().splitlines()), {"sessions", "usage"})
+
     def test_launch_and_stop(self):
         self.fake_runtime()
         for _ in range(2):

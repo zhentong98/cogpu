@@ -2,7 +2,7 @@
 
 # Security
 
-Use [private vulnerability reporting](https://github.com/zhentong98/cogpu/security/advisories/new) for security issues. Never post raw logs, SSH keys, authorization links, session headers or conversation data. Only use trusted runtimes. Model inputs leave your Mac and Drive authorization may grant the VM access to unrelated files. Check all sessions before shutting down. The launcher manages the reserved names listed in the [README](README.md).
+Use [private vulnerability reporting](https://github.com/zhentong98/cogpu/security/advisories/new) for security issues. Never post raw logs, SSH keys, authorization links, session headers or conversation data. Only use trusted runtimes. Model inputs leave your computer and Drive authorization may grant the VM access to unrelated files. Check all sessions before shutting down. The launcher manages the reserved names listed in the [README](README.md).
 
 ## Local permissions
 

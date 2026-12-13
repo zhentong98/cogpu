@@ -13,6 +13,7 @@
 !/SECURITY.md
 !/lib/
 !/lib/ssh_bridge.py
+!/lib/ssh_recovery.py
 !/lib/metrics.py
 !/lib/monitor.py
 !/lib/chats.py
@@ -27,3 +28,14 @@
 !/docs/zh-CN/*.md
 !/package.json
 !/lib/preferences.py
+!/.gitattributes
+!/bin/cli.cjs
+!/bin/help.txt
+!/bin/gpu.txt
+!/tests/windows.test.cjs
+!/lib/windows.py
+!/lib/doctor.py
+!/lib/drive.py
+!/lib/progress.py
+!/lib/remote/
+!/lib/remote/*.py

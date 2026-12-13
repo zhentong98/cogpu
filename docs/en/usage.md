@@ -39,12 +39,12 @@ Open `cogpu settings` in your terminal. Choose **1** for the model, **2** for co
 | `cogpu config wait 90` | Wait up to 90 minutes when `--wait` is used |
 | `cogpu config reset` | Restore normal, auto, bypass off and 60 minutes |
 
-Settings apply to new clients, including resumed chats, across projects for this user. Source and npm installations share `~/.local/share/cogpu/settings.json`. Until the first save, an existing `default-model` file is honored. These commands never allocate a GPU or change standalone Claude settings.
+Settings apply to new clients, including resumed chats, across projects for this user. Source and npm installations share `~/.local/share/cogpu/settings.json`. On native Windows, the file is `%USERPROFILE%\.local\share\cogpu\settings.json`. WSL uses the Linux home directory. Until the first save, an existing `default-model` file is honored. These commands never allocate a GPU or change standalone Claude settings.
 
 **Per-chat overrides** take precedence. Choose `--atomic`, `--normal` or `--model` for the model. Use `--bypass` (alias `--yolo`) to skip most local prompts or `--safe` (alias `--no-bypass`) for manual permissions. Native Claude permission flags override saved defaults. Do not combine them with these shortcuts.
 
 > [!WARNING]
-> Your Mac executes tools even when inference runs on Colab. YOLO can change files and run commands without asking. Use an isolated environment. It cannot remove managed restrictions, change model refusals or fix API errors.
+> Your computer executes tools even when inference runs on Colab. YOLO can change files and run commands without asking. Use an isolated environment. It cannot remove managed restrictions, change model refusals or fix API errors.
 
 ## Model and context
 

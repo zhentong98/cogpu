@@ -1,10 +1,15 @@
-name: macOS tests
+name: cogpu tests
 on: [push, pull_request]
 permissions:
   contents: read
 jobs:
-  test:
-    runs-on: macos-latest
+  unix:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -15,6 +20,42 @@ jobs:
           /bin/bash -n bin/cogpu
           /bin/bash -n install.sh
           bin/cogpu --help
-          npm --version
+          node --test tests/windows.test.cjs
       - name: Run offline tests
         run: python3 -B -m unittest discover -s tests -v
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Check Windows launcher
+        run: node --test tests/windows.test.cjs
+      - name: Test native Windows behavior and SSH recovery
+        env:
+          PYTHONUTF8: "1"
+        run: >-
+          python -B -m unittest -v tests.test_progress tests.test_windows
+          tests.test_join tests.test_context tests.test_preferences
+          tests.test_ssh_bridge tests.test_ssh_recovery tests.test_vllm tests.test_docs
+      - name: Install npm archive offline and simulate a full chat without GPU access
+        env:
+          PYTHONUTF8: "1"
+        run: python -B -m unittest -v tests.test_windows_e2e
+
+  # Branch protection requires this exact check name, including for matrix runs.
+  test:
+    name: test
+    needs: [unix, windows]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require every platform to pass
+        env:
+          UNIX_RESULT: ${{ needs.unix.result }}
+          WINDOWS_RESULT: ${{ needs.windows.result }}
+        run: |
+          echo "macOS and Ubuntu = $UNIX_RESULT, Windows = $WINDOWS_RESULT"
+          test "$UNIX_RESULT" = success && test "$WINDOWS_RESULT" = success
