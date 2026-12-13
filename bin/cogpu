@@ -3,6 +3,7 @@ set -eo pipefail
 umask 077
 gpu=auto
 wait_mode=no
+wait_minutes=
 drive_cache=
 model=
 normal=no
@@ -23,7 +24,7 @@ args=()
 fail() { explained=yes; if [[ -n ${phase:-} ]]; then end_progress; fi; echo "cogpu: $*" >&2; exit 1; }
 usage() {
   cat <<'HELP'
-cogpu 0.1.0-beta.5   Run Qwen4 on Colab from Claude Code on macOS
+cogpu 0.1.0-beta.6   Run Qwen4 on Colab from Claude Code on macOS
 
   cogpu                     Use your preferred model (initially Qwen4 AWQ)
   cogpu settings            Edit local defaults without requesting a GPU
@@ -37,7 +38,9 @@ cogpu 0.1.0-beta.5   Run Qwen4 on Colab from Claude Code on macOS
   cogpu --context SIZE      auto, 64k, 128k, 192k or 256k. Above 64k selects A100 and requires AtomicChat
   cogpu --atomic            Use AtomicChat GGUF with image support
   cogpu --gpu A100 --wait   Wait for A100 only
-  cogpu --wait              Try G4 and A100 for up to 30 minutes
+  cogpu --wait              Try G4 and A100 (default limit: 60 minutes)
+  cogpu --wait 90           Override the wait limit for this run, in minutes
+  cogpu config wait 90      Save the limit without enabling automatic waiting
   cogpu --gpu               List GPU choices without allocating
   cogpu --drive             Opt into Google Drive caching on a new runtime
   cogpu --no-drive          Download directly (default, 45.5 GB or 36.3 GB)
@@ -85,7 +88,7 @@ case ${1:-} in
          esac ;;
       2) exec python3 -I "$lib/preferences.py" set "$@" ;;
     esac
-    fail "Usage: cogpu settings | cogpu config [model|context|bypass VALUE] | cogpu config reset" ;;
+    fail "Usage: cogpu settings | cogpu config [model|context|bypass|wait VALUE] | cogpu config reset" ;;
 esac
 while (($#)); do
   case "$1" in
@@ -102,7 +105,7 @@ while (($#)); do
     --context) [[ -n ${2:-} && $2 != -* ]] || fail "--context 缺少大小，例如 --context 256k"
       context=$2; context_set=yes; shift ;;
     --context=*) context=${1#*=}; context_set=yes ;;
-    --version) echo "cogpu 0.1.0-beta.5"; exit 0 ;;
+    --version) echo "cogpu 0.1.0-beta.6"; exit 0 ;;
     --backend|--backend=*) fail "默认使用 vLLM，AtomicChat 请用 --atomic" ;;
     --gpu)
       if [[ -z ${2:-} || $2 == -* ]]; then gpu_help; exit 0; fi
@@ -112,7 +115,19 @@ while (($#)); do
     --gpu=*) gpu=${1#*=} ;;
     --model=) fail "请指定模型名" ;;
     --model=*) model=${1#*=} ;;
-    --wait) wait_mode=yes ;;
+    --wait|--wait=*)
+      wait_mode=yes
+      if [[ $1 == --wait=* ]]; then
+        wait_minutes=${1#*=}
+      elif (($# > 1)) && [[ $2 != -* || $2 =~ ^-[0-9] ]]; then
+        wait_minutes=$2
+        shift
+      else
+        shift
+        continue
+      fi
+      [[ $wait_minutes =~ ^[1-9][0-9]{0,5}$ ]] || fail "--wait 请输入正整数分钟，例如 --wait 90。提示词请放在 -- 后面。"
+      ;;
     --drive|--no-drive)
       choice=no
       if [[ $1 == --drive ]]; then choice=yes; fi
@@ -144,7 +159,8 @@ fi
 saved_context=auto
 if [[ $action == run && $monitor == no && -z ${COGPU_SERVICE:-} ]]; then
   defaults=$(python3 -I "$lib/preferences.py" resolve) || exit 1
-  read -r saved_model saved_context saved_bypass <<< "$defaults"
+  read -r saved_model saved_context saved_bypass saved_wait <<< "$defaults"
+  wait_minutes=${wait_minutes:-$saved_wait}
   if [[ -z $model && $saved_model == atomic ]]; then model=qwen4-atomic; fi
   native_mode=no
   for arg in "${args[@]}"; do
@@ -290,7 +306,7 @@ for tool in python3 curl claude ssh ssh-keygen; do command -v "$tool" >/dev/null
 chats="$(dirname "$bridge")/chats.py"
 [[ -r $chats ]] || fail "找不到多窗口模块，请检查 lib/chats.py"
 if [[ -z ${COGPU_SERVICE:-} ]]; then
-  exec python3 "$chats" "$gpu" "$wait_mode" "$drive_cache" "$model" "$context" "${args[@]}"
+  exec python3 "$chats" "$gpu" "$wait_mode" "$drive_cache" "$model" "$context" "$wait_minutes" "${args[@]}"
 fi
 service=$COGPU_SERVICE
 unset COGPU_SERVICE
@@ -299,6 +315,7 @@ tmp=$(mktemp -d /tmp/cogpu.XXXXXXXX) || fail '无法创建临时目录'
 # every frame, so a prompt, signal or phase change can clear the panel safely.
 ticker=
 origin=$SECONDS
+wait_minutes=${wait_minutes:-60}
 phase=
 detail=
 phase_start=$origin
@@ -335,7 +352,9 @@ render() {
   if [[ -n ${retry_at:-} ]]; then
     local left=$((retry_at-now))
     if ((left<0)); then left=0; fi
-    detail="${left} 秒后再试 · Ctrl+C 取消"
+    local remaining=$((deadline-now))
+    if ((remaining<0)); then remaining=0; fi
+    detail="${left} 秒后再试 · 还可等 $(clock_text "$remaining") · Ctrl+C 取消"
   fi
   if [[ -n $percent ]]; then
     local filled=$((percent/5)) bar='' i remain='估算中' caption='本步还需' age=$((now-last_change))
@@ -468,7 +487,7 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 if [[ $wait_mode == yes ]]; then
   if [[ $gpu == auto ]]; then cards=(G4 A100); else cards=("$gpu"); fi
-  echo "只等 ${cards[*]}。每轮间隔 60 秒，最多等 30 分钟。按 Ctrl+C 取消。" >&2
+  echo "只等 ${cards[*]}。通常每轮间隔 60 秒，最多等 ${wait_minutes} 分钟。按 Ctrl+C 取消。" >&2
 fi
 progress "查看有没有能继续用的显卡"
 current=$(state) || { end_progress; fail "$login_hint"; }
@@ -496,11 +515,15 @@ allocate() {
   else
     cards=("$gpu")
   fi
-  local deadline=$((origin+1800)) round=0 denied retry_at
+  local deadline=$((origin+wait_minutes*60)) round=0 denied retry_at
+  local cooldown=60 delay limited retry_hint
+  local retry_pattern='[Rr]etry-[Aa]fter:[[:space:]]*([0-9]+)'
   while :; do
     round=$((round+1))
     attempt=0
     denied=0
+    limited=no
+    delay=60
     if [[ $wait_mode == yes ]]; then echo "第 ${round} 轮，按顺序尝试：${cards[*]}" >&2; fi
     for card in "${cards[@]}"; do
       if [[ $wait_mode == yes ]] && ((SECONDS >= deadline)); then break; fi
@@ -518,6 +541,21 @@ allocate() {
       fi
       end_progress
       case $result in
+        *"HTTP 429"*|*"HTTP Error 429"*|*"Too Many Requests"*|*"too many requests"*)
+          # Stop this round immediately. Never switch cards to dodge a throttle.
+          managed=no
+          [[ $wait_mode == yes ]] || fail "Google 暂时限制申请频率（429），请稍后再试。"
+          limited=yes
+          if ((cooldown < 600)); then cooldown=$((cooldown*2)); fi
+          if ((cooldown > 600)); then cooldown=600; fi
+          delay=$cooldown
+          if [[ $result =~ $retry_pattern ]]; then
+            retry_hint=${BASH_REMATCH[1]}
+            if (( ${#retry_hint} > 9 )); then fail "Google 要求的暂停时间超过本次等卡上限。"; fi
+            if ((10#$retry_hint > delay)); then delay=$((10#$retry_hint)); fi
+          fi
+          echo "[$card] Google 暂时限制申请频率（429），本轮不再尝试其他显卡。" >&2
+          break ;;
         *"HTTP 503"*|*"Service Unavailable"*) reason="Google 暂时分配不了这张卡（503）" ;;
         *"HTTP 502"*|*"HTTP 504"*) reason="暂时连不上 Google" ;;
         *"Backend rejected accelerator"*) denied=$((denied+1)); reason="账号暂时不能用这张卡，可能是权限或额度限制" ;;
@@ -538,19 +576,24 @@ allocate() {
     [[ $wait_mode == yes ]] || fail "这次没拿到显卡（${cards[*]}），请稍后再试。"
     ((denied < ${#cards[@]})) || fail "账号暂时不能使用所选显卡，请检查权限或额度。"
     ((SECONDS < deadline)) || break
-    retry_at=$((SECONDS+60))
+    retry_at=$((SECONDS+delay))
     if ((retry_at >= deadline)); then
-      fail "剩余时间不足一轮 60 秒等待，已停止申请。"
+      fail "剩余等卡时间不足 ${delay} 秒，已停止申请（上限 ${wait_minutes} 分钟）。"
     fi
-    progress "这轮没有空卡"
-    sleep 60
+    if [[ $limited == yes ]]; then
+      progress "Google 限流，暂停申请"
+    else
+      cooldown=60
+      progress "这轮没有空卡"
+    fi
+    sleep "$delay"
     end_progress
     retry_at=
     ((SECONDS < deadline)) || break
     current=$(state) || fail "无法确认显卡状态，已停止申请。$login_hint"
     if [[ $current != off ]]; then return 0; fi
   done
-  fail "已到 30 分钟等待上限，停止申请。"
+  fail "已到 ${wait_minutes} 分钟等待上限，停止申请。"
 }
 check_wait_gpu() {
   [[ $wait_mode == yes ]] || return 0
