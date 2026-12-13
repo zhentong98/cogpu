@@ -51,13 +51,14 @@ Sign in to Google when the Colab CLI prompts you. The checks above do not reques
 
 ### Personal defaults
 
-Run `cogpu settings` to choose a model, context size and permission mode without starting a GPU. Press **S** to save, **Q** to discard or **R** then **S** to reset. Run `cogpu config` to see the saved values.
+Run `cogpu settings` to choose a model, context size, permission mode and GPU wait limit without starting a GPU. Press **S** to save, **Q** to discard or **R** then **S** to reset. Run `cogpu config` to see the saved values.
 
 | Setting | Fresh install | One chat only |
 | --- | --- | --- |
 | Model | Normal (vLLM) | `--atomic` or `--normal` |
 | Context | Auto | `--context 128k` with AtomicChat on A100 |
 | YOLO | Off | `--bypass` or `--safe` |
+| GPU wait limit | 60 minutes when waiting | `--wait 90` |
 
 > [!WARNING]
 > YOLO lets Claude Code run commands and change files on your Mac without most prompts. Only use it in an isolated environment. See [settings and overrides](docs/en/usage.md#personal-defaults).
@@ -95,8 +96,9 @@ A new A100 running AtomicChat defaults to **256K per chat** with two slots. Othe
 | Command | Behavior |
 | --- | --- |
 | `cogpu --gpu` | List GPU options locally |
-| `cogpu --wait` | Try G4 then A100 in rounds for up to 30 minutes |
+| `cogpu --wait` | Try G4 then A100 for up to 60 minutes by default |
 | `cogpu --drive` | Opt into Google Drive caching on a new runtime |
+| `cogpu config wait 90` | Save a 90-minute limit for future `--wait` requests |
 | `cogpu --gpu G4 --wait` | Wait for G4 while keeping an existing A100. Each GPU bills separately |
 | `cogpu --monitor --gpu A100` | Show load and aggregate throughput |
 | `cogpu --status` | List managed GPUs and account usage |
