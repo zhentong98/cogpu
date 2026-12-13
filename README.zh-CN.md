@@ -19,6 +19,20 @@
 
 准备好 [Colab CLI](https://github.com/googlecolab/google-colab-cli)、[Claude Code](https://code.claude.com/docs/en/setup)、Git、Python 3.10 以上版本、Bash、curl 和 OpenSSH。下面的命令只安装启动器和检查账号，不申请显卡。
 
+### 用 npm 安装
+
+已安装 Node.js、npm 和 Git 的用户可直接从公开仓库安装。
+
+```sh
+npm install -g github:zhentong98/cogpu
+cogpu --version
+cogpu --help
+```
+
+npm 会安装启动器和配套的 Python 模块。仍需自行安装 Colab CLI、Claude Code 和 Python 3.10 以上版本。安装过程不申请显卡。已经用源码安装的用户可用 `type -a cogpu` 检查终端优先使用哪个版本。
+
+### 从源码安装
+
 ```sh
 git clone https://github.com/zhentong98/cogpu.git
 cd cogpu

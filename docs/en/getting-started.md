@@ -17,7 +17,23 @@ colab usage
 
 Look for `--proxy-mode` and `--identity`. Sign in through Google's own prompt. Never paste login codes into issues. Review the [Colab FAQ](https://research.google.com/colaboratory/faq.html) for remote-access restrictions and plan eligibility.
 
-## 2 · Install from source
+## 2 · Choose one installation method
+
+### Install with npm
+
+With Node.js, npm and Git installed, run the following to install directly from the public GitHub repository.
+
+```sh
+npm install -g github:zhentong98/cogpu
+cogpu --version
+cogpu --help
+```
+
+This installs the launcher and its Python modules. You still need the Colab CLI, Claude Code and Python 3.10+. No GPU is requested at install time. If you already installed from source, use `type -a cogpu` to check which copy your shell finds first.
+
+### Install from source
+
+Keep the checkout in place. The launcher in `~/bin` points to it.
 
 ```sh
 git clone https://github.com/zhentong98/cogpu.git
@@ -54,7 +70,9 @@ colab sessions
 
 ## Update or uninstall
 
-Run `git status` before updating. For a clean main checkout, use `git pull --ff-only`. Rerun the installer if the checkout moves. Existing processes keep their prior configuration.
+**npm** · Repeat the npm install command to update. To remove the package, run `npm uninstall -g cogpu`. This leaves local preferences and any source checkout intact. Stop your active runtimes before removing the command.
+
+**Source** · Run `git status` before updating. For a clean main checkout, use `git pull --ff-only`. Rerun the installer if the checkout moves. Existing processes keep their prior configuration.
 
 Before uninstalling, stop the runtimes you own and verify the account. Inspect `readlink ~/bin/cogpu` before removing the symlink and its launcher directory. Keep the PATH entry if other scripts use it. Removing the launcher leaves Google Drive files and account logins intact.
 
