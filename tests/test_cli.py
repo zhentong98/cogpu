@@ -210,12 +210,16 @@ echo OK
         self.fake_runtime()
         (self.home/"cogpu.card").write_text("A100")
         monitor = self.home/".local/share/cogpu/monitor"
-        with tempfile.TemporaryDirectory(prefix="cogpu.",dir="/tmp") as folder:
-            (Path(folder)/"ssh-state").write_text("SSH retry 429\n")
-            monitor.write_text(f"mock-cogpu {folder}")
-            self.assertIn("SSH retry 429",self.invoke("--status").stdout)
-            monitor.write_text(f"previous {folder}")
-            self.assertNotIn("SSH retry 429",self.invoke("--status").stdout)
+        # Use the launcher's exact path format. Python tempfile names can contain
+        # underscores, which the bridge intentionally rejects.
+        folder = subprocess.check_output(["mktemp", "-d", "/tmp/cogpu.XXXXXXXX"], text=True).strip()
+        self.addCleanup(Path(folder).rmdir)
+        self.addCleanup((Path(folder)/"ssh-state").unlink, missing_ok=True)
+        (Path(folder)/"ssh-state").write_text("SSH retry 429\n")
+        monitor.write_text(f"mock-cogpu {folder}")
+        self.assertIn("SSH retry 429",self.invoke("--status").stdout)
+        monitor.write_text(f"previous {folder}")
+        self.assertNotIn("SSH retry 429",self.invoke("--status").stdout)
 
     def test_settings_are_local_and_resettable(self):
         self.stub("colab", 'touch "$HOME/events"; exit 1')
