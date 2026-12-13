@@ -17,7 +17,7 @@ args=()
 fail() { explained=yes; if [[ -n ${phase:-} ]]; then end_progress; fi; echo "cogpu: $*" >&2; exit 1; }
 usage() {
   cat <<'HELP'
-cogpu 0.1.0-beta.2   Run Qwen4 on Colab from Claude Code on macOS
+cogpu 0.1.0-beta.3   Run Qwen4 on Colab from Claude Code on macOS
 
   cogpu                     Use your preferred model (initially Qwen4 AWQ)
   cogpu --normal            Use Qwen4 AWQ with vLLM
@@ -73,7 +73,7 @@ while (($#)); do
     --context) [[ -n ${2:-} && $2 != -* ]] || fail "--context 缺少大小，例如 --context 256k"
       context=$2; shift ;;
     --context=*) context=${1#*=} ;;
-    --version) echo "cogpu 0.1.0-beta.2"; exit 0 ;;
+    --version) echo "cogpu 0.1.0-beta.3"; exit 0 ;;
     --backend|--backend=*) fail "默认使用 vLLM，AtomicChat 请用 --atomic" ;;
     --gpu)
       if [[ -z ${2:-} || $2 == -* ]]; then gpu_help; exit 0; fi
