@@ -51,6 +51,7 @@ class LauncherTests(unittest.TestCase):
             return result.stdout
 
         package, = json.loads(npm("pack", "--json", "--pack-destination", str(self.home)))
+        self.assertEqual(package["name"], "@chentong98/cogpu")
         files = {entry["path"] for entry in package["files"]}
         self.assertEqual({f for f in files if f.startswith("lib/")},
                          {f"lib/{module}.py" for module in ("chats","metrics","monitor","runtimes","ssh_bridge")})
@@ -68,7 +69,7 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("OK", result.stdout)
         self.assertEqual(self.invoke("--stop").returncode, 0)
-        npm("uninstall", "-g", "--prefix", str(prefix), "cogpu")
+        npm("uninstall", "-g", "--prefix", str(prefix), package["name"])
         self.assertFalse((prefix/"bin/cogpu").is_symlink())
         self.assertTrue((self.home/"bin/cogpu").is_symlink())
 
