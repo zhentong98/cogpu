@@ -52,6 +52,7 @@ cogpu --status
 | 模型 | 普通版（vLLM） | `--atomic` 或 `--normal` |
 | 上下文 | 自动 | A100 上的 AtomicChat 可用 `--context 128k` |
 | YOLO | 关闭 | `--bypass` 或 `--safe` |
+| 等卡上限 | 启用等待后默认 60 分钟 | `--wait 90` |
 
 > [!WARNING]
 > YOLO 会跳过大部分权限确认，Claude Code 可直接在 Mac 上执行命令和修改文件。仅在隔离环境中使用。详见[个人设置](docs/zh-CN/usage.md#个人设置)。
@@ -87,8 +88,9 @@ cogpu --status
 | 想做什么 | 命令 |
 | --- | --- |
 | 本地查看支持的显卡 | `cogpu --gpu` |
-| 等待 G4 或 A100，最多约 30 分钟 | `cogpu --wait` |
+| 等待 G4 或 A100，默认最多 60 分钟 | `cogpu --wait` |
 | 在新机器上启用云盘缓存 | `cogpu --drive` |
+| 保存以后等卡的上限为 90 分钟 | `cogpu config wait 90` |
 | 保留 A100，另等一张 G4，分别计费 | `cogpu --gpu G4 --wait` |
 | 查看 A100 负载 | `cogpu --monitor --gpu A100` |
 | 看所有受管机器和账号用量 | `cogpu --status` |

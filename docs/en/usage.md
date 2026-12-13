@@ -9,17 +9,25 @@
 | Explore safely | `cogpu --help` or `cogpu --gpu` | Local help only |
 | Start or reconnect | `cogpu` | Prefer a matching model and reuse the current runtime |
 | Choose a GPU | `cogpu --gpu A100` | Request this model of GPU if unavailable locally |
-| Wait for capacity | `cogpu --wait` | Try G4 then A100, with 60 seconds between rounds |
+| Wait for capacity | `cogpu --wait` | Try G4 then A100 for up to 60 minutes by default |
 | Wait for one type | `cogpu --gpu G4 --wait` | Only request G4 |
 | Use the alternative model | `cogpu --atomic` | Select AtomicChat with llama.cpp |
 | Restore a chat | `cogpu --resume` | Open the local history picker in the current project |
 | Forward Claude arguments | `cogpu -- -p 'Hello'` | Pass arguments after the separator unchanged |
 
-The default new allocation tries G4, A100, H100 and L4, prioritizing the last successful type. Waiting ignores this preference. A pending API call may run past the 30-minute retry window. Unknown options can reach Claude after allocation. Use `claude --help` for Claude's flags.
+The default new allocation tries G4, A100, H100 and L4, prioritizing the last successful type. Waiting ignores this preference. An in-flight request may finish after the deadline. Unknown options can reach Claude after allocation. Use `claude --help` for Claude's flags.
+
+## Waiting for a GPU
+
+`cogpu --wait` uses the saved limit, initially 60 minutes. Set a positive whole number of minutes for one run with `cogpu --gpu G4 --wait 90` or `--wait=90`. Put a positional Claude prompt after `--`. To save a limit, run `cogpu config wait 90` or use option **4** in `cogpu settings`. This does not enable waiting by itself. Joining an existing request keeps its original deadline.
+
+Ordinary rounds pause for 60 seconds after trying the selected cards. Each card may involve several API calls. [Colab limits vary](https://research.google.com/colaboratory/faq.html). No fixed hourly allocation allowance is assumed. If the allocation command reports HTTP 429, the current round stops. In wait mode, consecutive throttles pause for 2, 4, 8 and then 10 minutes, or longer if the CLI exposes a larger numeric Retry-After value. A 503 can indicate temporary capacity problems. SSH 429 errors are handled separately.
+
+No new round starts if the next delay would reach the deadline. Ctrl+C cancels waiting. After allocation the GPU bills during setup. The wait limit does not cap usage time or change the idle shutdown timer.
 
 ## Personal defaults
 
-Open `cogpu settings` in your terminal. Choose **1** for the model, **2** for context or **3** for permission prompts. Use the number or name of a value. Save with **S** or discard with **Q**. **R** restores the original values after you save. Enabling YOLO in the menu requires typing `YOLO` at the confirmation prompt.
+Open `cogpu settings` in your terminal. Choose **1** for the model, **2** for context, **3** for permission prompts or **4** for wait minutes. Use the number or name of a value. Save with **S** or discard with **Q**. **R** restores the original values after you save. Enabling YOLO in the menu requires typing `YOLO` at the confirmation prompt.
 
 | Command | Effect |
 | --- | --- |
@@ -28,7 +36,8 @@ Open `cogpu settings` in your terminal. Choose **1** for the model, **2** for co
 | `cogpu config context 128k` | Prefer 128K on A100 AtomicChat. Use `auto` to follow the runtime |
 | `cogpu config bypass on` | Enable YOLO immediately for future chats |
 | `cogpu config bypass off` | Stop requesting bypass mode |
-| `cogpu config reset` | Immediately restore normal, auto and off |
+| `cogpu config wait 90` | Wait up to 90 minutes when `--wait` is used |
+| `cogpu config reset` | Restore normal, auto, bypass off and 60 minutes |
 
 Settings apply to new clients, including resumed chats, across projects for this user. Source and npm installations share `~/.local/share/cogpu/settings.json`. Until the first save, an existing `default-model` file is honored. These commands never allocate a GPU or change standalone Claude settings.
 
