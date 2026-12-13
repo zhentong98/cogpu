@@ -23,7 +23,7 @@ args=()
 fail() { explained=yes; if [[ -n ${phase:-} ]]; then end_progress; fi; echo "cogpu: $*" >&2; exit 1; }
 usage() {
   cat <<'HELP'
-cogpu 0.1.0-beta.4   Run Qwen4 on Colab from Claude Code on macOS
+cogpu 0.1.0-beta.5   Run Qwen4 on Colab from Claude Code on macOS
 
   cogpu                     Use your preferred model (initially Qwen4 AWQ)
   cogpu settings            Edit local defaults without requesting a GPU
@@ -102,7 +102,7 @@ while (($#)); do
     --context) [[ -n ${2:-} && $2 != -* ]] || fail "--context 缺少大小，例如 --context 256k"
       context=$2; context_set=yes; shift ;;
     --context=*) context=${1#*=}; context_set=yes ;;
-    --version) echo "cogpu 0.1.0-beta.4"; exit 0 ;;
+    --version) echo "cogpu 0.1.0-beta.5"; exit 0 ;;
     --backend|--backend=*) fail "默认使用 vLLM，AtomicChat 请用 --atomic" ;;
     --gpu)
       if [[ -z ${2:-} || $2 == -* ]]; then gpu_help; exit 0; fi
@@ -264,6 +264,13 @@ if [[ $action == --stop || $action == --status ]]; then
       if [[ $current != off ]]; then stop_vm || rc=1; fi
     else
       if [[ $current == off ]]; then echo "[$runtime] 等待分配或正在退出"; else echo "$current"; fi
+      if [[ $current != off && -r $cache_dir/monitor ]]; then
+        read -r ssh_endpoint ssh_folder < "$cache_dir/monitor" || true
+        if [[ $current == "[${runtime}] $ssh_endpoint "* && $ssh_folder =~ ^/tmp/cogpu\.[A-Za-z0-9]+$ &&
+              -O $ssh_folder && ! -L $ssh_folder && -f $ssh_folder/ssh-state && ! -L $ssh_folder/ssh-state ]]; then
+          head -n 1 "$ssh_folder/ssh-state" || true
+        fi
+      fi
       if [[ $current != off && -r $cache_dir/save-status ]]; then
         read -r saved_endpoint stamp saved < "$cache_dir/save-status" || true
         if [[ $current == "[${runtime}] $saved_endpoint "* ]]; then
@@ -447,7 +454,7 @@ cleanup() {
   if [[ -r $cache_dir/monitor ]] && [[ $(cat "$cache_dir/monitor") == "$endpoint $tmp" ]]; then
     rm -f "$cache_dir/monitor"
   fi
-  rm -f "$tmp/bridge.log" "$tmp/port" "$tmp/tags" "$tmp/header" "$tmp/notified" \
+  rm -f "$tmp/ssh-state" "$tmp/ssh-state.new" "$tmp/bridge.log" "$tmp/port" "$tmp/tags" "$tmp/header" "$tmp/notified" \
         "$tmp/identity" "$tmp/identity.pub" "$tmp/hosts" "$tmp/hosts.old" "$tmp/ssh.log"
   rmdir "$tmp"
   if [[ $managed == yes ]]; then stop_vm || rc=1; fi
@@ -1386,7 +1393,12 @@ url="http://127.0.0.1:$(cat "$tmp/port")"
 verified=no
 for ((i=0;i<60;i++)); do
   kill -0 "$bridge_pid" 2>/dev/null || fail "SSH 连接失败，未启动 Claude"
-  progress "正在用 SSH 检查模型" "$((i+1))/60"
+  ssh_progress="正在用 SSH 检查模型"
+  if [[ -s $tmp/ssh-state ]]; then
+    read -r ssh_note < "$tmp/ssh-state" || true
+    if [[ $ssh_note != "SSH 已连接" ]]; then ssh_progress=$ssh_note; fi
+  fi
+  progress "$ssh_progress" "$((i+1))/60"
   if curl -q --noproxy '*' -fs -H "@$tmp/header" --max-time 8 "$url/v1/models" -o "$tmp/tags" &&
      python3 -c 'import sys,json
 sys.exit(not any(x["id"]==sys.argv[1] for x in json.load(sys.stdin).get("data",[])))' "$model" < "$tmp/tags"; then

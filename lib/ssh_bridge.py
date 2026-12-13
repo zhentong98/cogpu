@@ -1,4 +1,5 @@
 """Manage a single localhost-only SSH forward for the current Colab runtime."""
+import http.client
 import os
 from pathlib import Path
 import re
@@ -10,14 +11,21 @@ import sys
 import time
 
 
+GONE = object()
+DELAYS = (2, 4, 8, 16, 30)
+
+
 def endpoint(session):
+    """None means unknown. Only a definite missing session is terminal."""
     try:
         result = subprocess.run(
             ["colab", "status", "-s", session], capture_output=True, text=True,
             stdin=subprocess.DEVNULL, timeout=20,
         )
-    except subprocess.TimeoutExpired:
+    except (OSError, subprocess.TimeoutExpired):
         return None
+    if result.returncode and f"Session '{session}' not found." in result.stderr + result.stdout:
+        return GONE
     found = re.search(r"^\[" + re.escape(session) + r"\] (\S+) ", result.stdout, re.M)
     return found.group(1) if found and not result.returncode else None
 
@@ -25,13 +33,15 @@ def endpoint(session):
 def command(session, key, local, remote):
     proxy = shlex.join(["colab", "ssh", "--proxy-mode", "-s", session,
                         "--identity", str(key) + ".pub"])
+    hosts = key.parent / "hosts"
+    policy = "yes" if hosts.exists() and hosts.stat().st_size else "accept-new"
     return [
         "ssh", "-F", "/dev/null", "-N", "-T",
         "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none",
         "-o", "ExitOnForwardFailure=yes", "-o", "ConnectTimeout=25",
         "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
-        "-o", "StrictHostKeyChecking=accept-new",
-        "-o", "UserKnownHostsFile=" + str(key.parent / "hosts"),
+        "-o", f"StrictHostKeyChecking={policy}",
+        "-o", "UserKnownHostsFile=" + str(hosts),
         "-o", "GlobalKnownHostsFile=/dev/null",
         "-o", "ProxyCommand=" + proxy, "-i", str(key),
         "-L", f"127.0.0.1:{local}:127.0.0.1:{remote}", "root@colab-runtime",
@@ -47,35 +57,112 @@ def main(folder, session, expected, remote, owner):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         local = sock.getsockname()[1]
-    args = command(session, key, local, remote)
     (folder / "port").write_text(str(local))
-    retries = 0
-    while os.getppid() == owner:
-        if endpoint(session) != expected:
-            print("无法确认原来的 Colab 会话，已停止 SSH 连接。", file=sys.stderr)
+    return supervise(folder, session, expected, local, remote, lambda: os.getppid() == owner)
+
+
+def write_state(folder, message):
+    # Status contains no endpoint, key, URL or raw stderr.
+    try:
+        pending = folder / "ssh-state.new"
+        pending.write_text(message + "\n")
+        pending.replace(folder / "ssh-state")
+    except OSError:
+        pass  # A closing owner may already have removed its temporary files.
+
+
+def reachable(local):
+    # The gateway rejects unauthenticated probes. Never send credentials or a
+    # previous request to a port that may still be coming up.
+    conn = http.client.HTTPConnection("127.0.0.1", local, timeout=2)
+    try:
+        conn.request("GET", "/v1/models")
+        return conn.getresponse().status == 403
+    except (OSError, http.client.HTTPException):
+        return False
+    finally:
+        conn.close()
+
+
+def wait_retry(seconds, active):
+    until = time.monotonic() + seconds
+    while active():
+        left = until - time.monotonic()
+        if left <= 0:
+            return True
+        time.sleep(min(0.5, left))
+    return False
+
+
+def connect(folder, session, local, remote, active):
+    args = command(session, folder / "identity", local, remote)
+    log_path = folder / "ssh.log"
+    connected = None
+    with log_path.open("w") as log:
+        proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=log,
+                                stderr=log, start_new_session=True)
+        try:
+            # A wedged ProxyCommand must not block the next attempt forever.
+            started = time.monotonic()
+            next_probe = started + 0.5
+            while proc.poll() is None and active():
+                if connected is None and time.monotonic() >= next_probe:
+                    if reachable(local):
+                        connected = time.monotonic()
+                        write_state(folder, "SSH 已连接")
+                    elif time.monotonic() - started >= 60:
+                        break
+                    next_probe = time.monotonic() + 2
+                time.sleep(0.5)
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+    with log_path.open("rb") as log:
+        log.seek(max(0, os.fstat(log.fileno()).st_size - 8192))
+        tail = log.read().lower()
+    stable = connected is not None and time.monotonic() - connected >= 60
+    return stable, tail
+
+
+def supervise(folder, session, expected, local, remote, active):
+    """Keep one client port for the lifetime of the original owner."""
+    failures = 0
+    while active():
+        current = endpoint(session)
+        if not active():
+            break
+        if current is GONE or (current is not None and current != expected):
+            write_state(folder, "SSH 已停止：原运行时已关闭或更换")
             return 1
-        started = time.monotonic()
-        with (folder / "ssh.log").open("a") as log:
-            proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=log,
-                                    stderr=log, start_new_session=True)
+        reason = "暂时无法核对原运行时"
+        if current == expected:
+            write_state(folder, f"SSH 正在连接（第 {failures + 1} 次）")
             try:
-                while proc.poll() is None and os.getppid() == owner:
-                    time.sleep(0.5)
-            finally:
-                if proc.poll() is None:
-                    proc.terminate()
-                    try:
-                        proc.wait(5)
-                    except subprocess.TimeoutExpired:
-                        proc.kill()
-                        proc.wait()
-        if time.monotonic() - started > 60:
-            retries = 0
-        retries += 1
-        if retries > 3:
-            print("SSH 多次连接失败，请检查网络及 Colab CLI 版本。", file=sys.stderr)
-            return 1
-        time.sleep(2 * retries)
+                stable, tail = connect(folder, session, local, remote, active)
+            except OSError:
+                stable, tail = False, b""
+            if not active():
+                break
+            if b"host key verification failed" in tail or b"remote host identification has changed" in tail:
+                write_state(folder, "SSH 已停止：主机密钥校验失败，请核对原运行时")
+                return 1
+            if stable:
+                failures = 0
+            reason = "连接中断"
+            if b"http 429" in tail or b"already-active ssh" in tail:
+                reason = "Colab 仍有 SSH 连接占用（429）"
+            elif b"address already in use" in tail:
+                reason = "本机端口被占用"
+        delay = DELAYS[min(failures, len(DELAYS) - 1)]
+        failures += 1
+        write_state(folder, f"SSH {reason}，{delay} 秒后重试（已失败 {failures} 次）")
+        if not wait_retry(delay, active):
+            break
     return 0
 
 
