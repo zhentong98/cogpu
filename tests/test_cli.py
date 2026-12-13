@@ -198,6 +198,17 @@ echo OK
         self.assertIn("CC_DRIVE=no", self.log.read_text())
         self.assertNotIn("drivemount", self.log.read_text())
 
+    def test_status_shows_only_matching_bridge_state(self):
+        self.fake_runtime()
+        (self.home/"cogpu.card").write_text("A100")
+        monitor = self.home/".local/share/cogpu/monitor"
+        with tempfile.TemporaryDirectory(prefix="cogpu.",dir="/tmp") as folder:
+            (Path(folder)/"ssh-state").write_text("SSH retry 429\n")
+            monitor.write_text(f"mock-cogpu {folder}")
+            self.assertIn("SSH retry 429",self.invoke("--status").stdout)
+            monitor.write_text(f"previous {folder}")
+            self.assertNotIn("SSH retry 429",self.invoke("--status").stdout)
+
     def test_settings_are_local_and_resettable(self):
         self.stub("colab", 'touch "$HOME/events"; exit 1')
         self.assertIn("OFF", self.invoke("settings").stdout)
