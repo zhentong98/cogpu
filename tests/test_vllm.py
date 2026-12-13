@@ -79,6 +79,34 @@ class WorkerTests(unittest.TestCase):
             body = ns["low_budget"](dict(messages=messages,**extra))
             self.assertEqual(body, dict(messages=messages,**extra))
 
+    def test_atomic_tool_reference_history(self):
+        ns = extract()
+        ref = {"type":"tool_reference","tool_name":"Demo"}
+        text = {"type":"text","text":"Tool reference: Demo"}
+        payload = dict(tools=[dict(name="Demo",input_schema={"type":"object"})], messages=[
+            dict(role="assistant",content=[dict(type="tool_use",id="call",name="ToolSearch",input=ref)]),
+            dict(role="user",content=[
+                dict(type="tool_result",tool_use_id="call",content=[ref,{"type":"text","text":"ok"},
+                     {"type":"image","source":{"type":"base64","data":"fixture"}}]),
+                ref,dict(type="tool_result",tool_use_id="other",content="plain text")]),
+            dict(role="user",content="follow-up")])
+        for extra in ({},{"stream":True,"max_tokens":1024},{"stream":False,"max_tokens":8192}):
+            source = json.loads(json.dumps(dict(payload,**extra)))
+            ns["atomic"] = True
+            result = ns["low_budget"](source)
+            expected = json.loads(json.dumps(dict(payload,**extra)))
+            parts = expected["messages"][1]["content"]
+            parts[0]["content"][0] = text
+            parts[1] = text
+            self.assertEqual(result,expected)
+            self.assertEqual(ns["low_budget"](result),expected)
+        ns["atomic"] = False
+        normal = ns["low_budget"](json.loads(json.dumps(payload)))
+        self.assertEqual(normal["messages"],payload["messages"])
+        ns["atomic"] = True
+        with self.assertRaises(ValueError):
+            ns["low_budget"]({"messages":[{"content":[{"type":"tool_reference"}]}]})
+
     def test_restore_legacy_drive_adds_only_projector(self):
         ns = extract()
         vision = next(n for n in ns["gguf"] if n.startswith("mmproj-"))
