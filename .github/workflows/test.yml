@@ -28,20 +28,16 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Test Windows npm shims without allocating a GPU
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $PSNativeCommandUseErrorActionPreference = $true
-          node --test tests/windows.test.cjs
-          $env:PYTHONUTF8 = "1"
-          python -B -m unittest tests.test_progress tests.test_windows tests.test_windows_e2e tests.test_join tests.test_context tests.test_preferences tests.test_ssh_bridge tests.test_vllm
-          $prefix = Join-Path $env:RUNNER_TEMP 'cogpu with spaces'
-          $package = npm.cmd pack --offline --silent --pack-destination $env:RUNNER_TEMP
-          npm.cmd install --offline --ignore-scripts --no-audit --no-fund -g --prefix $prefix (Join-Path $env:RUNNER_TEMP $package)
-          $cli = Join-Path $prefix 'cogpu.cmd'
-          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          if ((& $cli --version) -ne "cogpu $version") { throw 'Version mismatch' }
-          if ((& $cli --help | Out-String) -notmatch '--atomic') { throw 'Missing help' }
-          if ((& $cli --gpu | Out-String) -notmatch '--gpu L4') { throw 'Missing GPU list' }
-          & $cli config
+      - name: Check Windows launcher
+        run: node --test tests/windows.test.cjs
+      - name: Test native Windows behavior and SSH recovery
+        env:
+          PYTHONUTF8: "1"
+        run: >-
+          python -B -m unittest -v tests.test_progress tests.test_windows
+          tests.test_join tests.test_context tests.test_preferences
+          tests.test_ssh_bridge tests.test_ssh_recovery tests.test_vllm tests.test_docs
+      - name: Install npm archive offline and simulate a full chat without GPU access
+        env:
+          PYTHONUTF8: "1"
+        run: python -B -m unittest -v tests.test_windows_e2e

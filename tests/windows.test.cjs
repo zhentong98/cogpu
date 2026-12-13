@@ -1,5 +1,7 @@
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { command } = require('../bin/cli.cjs');
@@ -19,11 +21,16 @@ test('Unix keeps the Bash launcher', () => {
   assert.deepEqual(command(args, 'darwin'), ['/bin/bash', path.resolve(__dirname, '../bin/cogpu'), ...args]);
 });
 
-test('WSL bootstrap preserves cwd, argv and exit code', {skip: process.platform === 'win32'}, () => {
+test('WSL bootstrap preserves cwd, argv and exit code', {skip: process.platform === 'win32'}, t => {
   const bootstrap = command([], 'win32', env, '/')[6];
   const shim = 'wslpath() { printf "%s" "$3"; }\n';
+  // Node pipes can be sockets on Linux. Bash cannot reopen them via /dev/stdin.
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cogpu launcher '));
+  t.after(() => fs.rmSync(tmp, {recursive: true, force: true}));
+  const script = path.join(tmp, 'fake launcher');
+  fs.writeFileSync(script, 'printf "%s\\0" "$PWD" "$@"; exit 17');
   const run = dir => spawnSync('/bin/bash', ['-c', shim + bootstrap, 'cogpu',
-    '/dev/stdin', dir, ...args], {encoding:'utf8', input:'printf "%s\\0" "$PWD" "$@"; exit 17'});
+    script, dir, ...args], {encoding: 'utf8'});
   const result = run(__dirname);
   assert.equal(result.status, 17, result.stderr);
   assert.deepEqual(result.stdout.split('\0'), [__dirname, ...args, '']);

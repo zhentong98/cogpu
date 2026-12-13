@@ -1,4 +1,5 @@
 """Exercise the native owner, client and CLI using only temporary Windows executables."""
+import json
 import os
 from pathlib import Path
 import shutil
@@ -52,16 +53,63 @@ print("FAKE_CLAUDE_OK")
 
 @unittest.skipUnless(os.name == "nt", "Requires Windows executables")
 class WindowsEndToEnd(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Install the exact archive users get, with no registry or install scripts.
+        temp = tempfile.TemporaryDirectory(prefix="cogpu clean install ")
+        cls.addClassCleanup(temp.cleanup)
+        cls.base = Path(temp.name)
+        cls.node = shutil.which("node")
+        npm = shutil.which("npm.cmd")
+        if not npm or not cls.node:
+            raise RuntimeError("These tests require Node.js and npm")
+        archive = subprocess.check_output(
+            [npm, "pack", "--offline", "--silent", "--ignore-scripts", "--pack-destination", str(cls.base)],
+            cwd=ROOT, text=True, timeout=60).strip()
+        prefix = cls.base/"prefix"
+        subprocess.run([npm, "install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund",
+                        "-g", "--prefix", str(prefix), str(cls.base/archive)],
+                       cwd=cls.base, check=True, timeout=60)
+        cls.cli = prefix/"cogpu.cmd"
+        cls.package = prefix/"node_modules/@chentong98/cogpu"
+
+    def test_installed_cli_with_empty_profile(self):
+        profile = self.base/"new user"
+        profile.mkdir()
+        env = dict(os.environ, USERPROFILE=str(profile), HOME=str(profile),
+                   LOCALAPPDATA=str(profile/"AppData/Local"), APPDATA=str(profile/"AppData/Roaming"),
+                   COGPU_WINDOWS_BACKEND="native", COGPU_PYTHON=str(profile/"missing.exe"),
+                   PATH=os.pathsep.join([str(Path(self.node).parent), str(Path(os.environ["SystemRoot"])/"System32")]))
+        def run(*args, expected=0):
+            result = subprocess.run([str(self.cli), *args], cwd=self.base, env=env, timeout=30,
+                                    capture_output=True, encoding="utf8")
+            self.assertEqual(result.returncode, expected, result.stderr)
+            return result.stdout if not expected else result.stderr
+
+        version = json.loads((ROOT/"package.json").read_text(encoding="utf8"))["version"]
+        self.assertEqual(run("--version").strip(), "cogpu "+version)
+        self.assertIn("--atomic", run("--help"))
+        self.assertIn("--gpu L4", run("--gpu"))
+        self.assertIn("Python 3.10+", run("config", expected=1))
+        env["COGPU_PYTHON"] = sys.executable
+        self.assertIn("Normal", run("config"))
+        self.assertFalse((profile/".local/share/cogpu/settings.json").exists())
+        missing = run("doctor", expected=1)
+        for tool in ("colab:", "claude:", "No GPU requested"):
+            self.assertIn(tool, missing)
+        run("config", "model", "atomic")
+        self.assertIn("AtomicChat", run("config"))
+        run("config", "reset")
+        self.assertIn("Normal", run("config"))
+
     def test_offline_chat_lifecycle(self):
         from pip._vendor.distlib.scripts import ScriptMaker
-        node = shutil.which("node")
-        self.assertTrue(node)
         with tempfile.TemporaryDirectory(prefix="cogpu user ") as directory:
             root = Path(directory)
             # Use a private package copy to isolate the network boundary.
             # A real ssh.exe must never be started by this test.
-            shutil.copytree(ROOT/"lib", root/"lib")
-            shutil.copytree(ROOT/"bin", root/"bin")
+            shutil.copytree(self.package/"lib", root/"lib")
+            shutil.copytree(self.package/"bin", root/"bin")
             entry = root/"lib/windows.py"
             entry.rename(root/"lib/implementation.py")
             entry.write_text("""
@@ -88,7 +136,7 @@ sys.exit(app.main(sys.argv[1:]))
             env.pop("COGPU_RUNTIME", None)
 
             def invoke(*args):
-                res = subprocess.run([node, str(root/"bin/cli.cjs"), *args], cwd=root,
+                res = subprocess.run([self.node, str(root/"bin/cli.cjs"), *args], cwd=root,
                                      env=env, capture_output=True, encoding="utf8", timeout=90)
                 self.assertEqual(res.returncode, 0, res.stderr)
                 if "L4" in args:
