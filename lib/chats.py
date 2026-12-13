@@ -352,7 +352,7 @@ def chat(gpu, wait, drive, model, context, *args):
         if selected != [model]:
             raise RuntimeError("无法核对当前模型，请检查原窗口。")
         print(f"已连接 {actual}，正在打开 Claude Code。",file=sys.stderr)
-        return run_client(tmp, model, args, context)
+        return run_client(tmp, model, args, context if actual == "A100" else "auto")
     finally:
         leave(folder, proc)
 

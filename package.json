@@ -1,6 +1,6 @@
 {
   "name": "@chentong98/cogpu",
-  "version": "0.1.0-beta.3",
+  "version": "0.1.0-beta.4",
   "description": "Run Qwen4 on Google Colab GPUs from Claude Code on macOS over SSH",
   "license": "MIT",
   "repository": {
@@ -19,6 +19,7 @@
     "bin/cogpu",
     "lib/chats.py",
     "lib/metrics.py",
+    "lib/preferences.py",
     "lib/monitor.py",
     "lib/runtimes.py",
     "lib/ssh_bridge.py",
