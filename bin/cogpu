@@ -8,7 +8,13 @@ model=
 normal=no
 atomic_mode=no
 context=auto
-preference="$HOME/.local/share/cogpu/default-model"
+context_set=no
+permission=
+# npm links bin/cogpu into the prefix. Keep the caller's project as cwd.
+command -v python3 >/dev/null || fail "Python 3.10+ is required"
+lib=$(python3 -I -c 'from pathlib import Path
+import sys
+print(Path(sys.argv[1]).resolve().parents[1] / "lib")' "$0")
 action=run
 all_cards=no
 monitor=no
@@ -17,9 +23,16 @@ args=()
 fail() { explained=yes; if [[ -n ${phase:-} ]]; then end_progress; fi; echo "cogpu: $*" >&2; exit 1; }
 usage() {
   cat <<'HELP'
-cogpu 0.1.0-beta.3   Run Qwen4 on Colab from Claude Code on macOS
+cogpu 0.1.0-beta.4   Run Qwen4 on Colab from Claude Code on macOS
 
   cogpu                     Use your preferred model (initially Qwen4 AWQ)
+  cogpu settings            Edit local defaults without requesting a GPU
+  cogpu config              Show defaults. Use cogpu config reset to restore them
+  cogpu config model VALUE  normal or atomic
+  cogpu config context SIZE auto, 64k, 128k, 192k or 256k
+  cogpu config bypass MODE  off (default) or on. YOLO can change local files
+  cogpu --bypass            Skip most permission prompts for one chat (--yolo)
+  cogpu --safe              Require manual permissions for one chat (--no-bypass)
   cogpu --normal            Use Qwen4 AWQ with vLLM
   cogpu --context SIZE      auto, 64k, 128k, 192k or 256k. Above 64k selects A100 and requires AtomicChat
   cogpu --atomic            Use AtomicChat GGUF with image support
@@ -41,13 +54,7 @@ cogpu 0.1.0-beta.3   Run Qwen4 on Colab from Claude Code on macOS
 Each GPU bills separately. The last chat leaves its GPU running for 15 minutes
 (up to 40 during an upload). Verify shutdown with cogpu --status.
 HELP
-  if [[ -f $preference ]]; then
-    case "$(cat "$preference")" in
-      atomic) echo "Local default: AtomicChat (256K per chat on a new A100)" ;;
-      normal) echo "Local default: Qwen4 AWQ (vLLM)" ;;
-      *) echo "Invalid local default-model setting" ;;
-    esac
-  fi
+  python3 -I "$lib/preferences.py" summary || true
 }
 gpu_help() {
   cat <<'HELP'
@@ -65,15 +72,37 @@ Supported GPU choices (availability depends on your account and capacity)
 Requesting a different GPU can incur additional charges. T4 is unsupported.
 HELP
 }
+case ${1:-} in
+  settings|--settings|config|--config)
+    mode=menu
+    if [[ $1 == config || $1 == --config ]]; then mode=show; fi
+    shift
+    case $# in
+      0) exec python3 -I "$lib/preferences.py" "$mode" ;;
+      1) case $1 in
+           show|reset) exec python3 -I "$lib/preferences.py" "$1" ;;
+           -h|--help) usage; exit 0 ;;
+         esac ;;
+      2) exec python3 -I "$lib/preferences.py" set "$@" ;;
+    esac
+    fail "Usage: cogpu settings | cogpu config [model|context|bypass VALUE] | cogpu config reset" ;;
+esac
 while (($#)); do
   case "$1" in
     --help|-h) usage; exit 0 ;;
     --normal) normal=yes ;;
+    --bypass|--yolo|--safe|--no-bypass)
+      choice=off
+      if [[ $1 == --bypass || $1 == --yolo ]]; then choice=on; fi
+      [[ -z $permission || $permission == "$choice" ]] || fail "Choose either --bypass or --safe"
+      permission=$choice ;;
+    --settings|--config|--bypass=*|--yolo=*|--safe=*|--no-bypass=*)
+      fail "Use cogpu settings or pass --bypass / --safe without a value" ;;
     --atomic) atomic_mode=yes ;;
     --context) [[ -n ${2:-} && $2 != -* ]] || fail "--context 缺少大小，例如 --context 256k"
-      context=$2; shift ;;
-    --context=*) context=${1#*=} ;;
-    --version) echo "cogpu 0.1.0-beta.3"; exit 0 ;;
+      context=$2; context_set=yes; shift ;;
+    --context=*) context=${1#*=}; context_set=yes ;;
+    --version) echo "cogpu 0.1.0-beta.4"; exit 0 ;;
     --backend|--backend=*) fail "默认使用 vLLM，AtomicChat 请用 --atomic" ;;
     --gpu)
       if [[ -z ${2:-} || $2 == -* ]]; then gpu_help; exit 0; fi
@@ -112,12 +141,29 @@ if [[ $atomic_mode == yes ]]; then
   [[ -z $model || $model == qwen4-atomic ]] || fail "--atomic 不能和其他模型一起使用"
   model=qwen4-atomic
 fi
-if [[ -z $model && $action == run && $monitor == no && -f $preference ]]; then
-  case "$(cat "$preference")" in
-    atomic) model=qwen4-atomic ;;
-    normal) model=qwen4:35b-a3b ;;
-    *) fail "Invalid default-model. Choose atomic or normal, or pass --atomic or --normal." ;;
-  esac
+saved_context=auto
+if [[ $action == run && $monitor == no && -z ${COGPU_SERVICE:-} ]]; then
+  defaults=$(python3 -I "$lib/preferences.py" resolve) || exit 1
+  read -r saved_model saved_context saved_bypass <<< "$defaults"
+  if [[ -z $model && $saved_model == atomic ]]; then model=qwen4-atomic; fi
+  native_mode=no
+  for arg in "${args[@]}"; do
+    case "$arg" in
+      --) break ;;
+      --permission-mode|--permission-mode=*|--dangerously-skip-permissions|--allow-dangerously-skip-permissions)
+        native_mode=yes ;;
+    esac
+  done
+  if [[ $native_mode == yes ]]; then
+    [[ -z $permission ]] || fail "Do not combine --bypass or --safe with Claude permission flags"
+  elif [[ $permission == off ]]; then
+    args=(--permission-mode manual "${args[@]}")
+  elif [[ ${permission:-$saved_bypass} == on ]]; then
+    echo "YOLO ON · Claude Code 可以直接执行本机命令和改写文件。用 --safe 恢复确认。" >&2
+    args=(--dangerously-skip-permissions "${args[@]}")
+  fi
+elif [[ -n $permission ]]; then
+  fail "Permission options apply only to chats"
 fi
 model=${model:-qwen4:35b-a3b}
 case $model in
@@ -125,6 +171,10 @@ case $model in
   qwen4:35b-a3b) engine='原版 Qwen4 · vLLM'; resume_cmd='cogpu --normal' ;;
   *) fail "未知模型。默认使用 vLLM，AtomicChat 请用 --atomic" ;;
 esac
+# A saved size must never change which GPU we request or select.
+if [[ $context_set == no && $model == qwen4-atomic && ( $gpu == auto || $gpu == A100 ) ]]; then
+  context=$saved_context
+fi
 case "$context" in
   auto) ;;
   64[kK]|65536) context=65536 ;;
@@ -135,7 +185,7 @@ case "$context" in
 esac
 if [[ $context != auto ]]; then
   [[ $action == run && $monitor == no ]] || fail "--context 只用于启动聊天"
-  if [[ $context != 65536 ]]; then
+  if [[ $context != 65536 && $context_set == yes && -z ${COGPU_SERVICE:-} ]]; then
     [[ $model == qwen4-atomic && ( $gpu == auto || $gpu == A100 ) ]] || fail "超过 64K 只支持 A100 的 AtomicChat"
     gpu=A100
   fi
@@ -144,11 +194,6 @@ fi
 if [[ $action == --stop ]]; then
   [[ ${#args[@]} == 0 && $wait_mode == no && $normal == no && $atomic_mode == no ]] || fail "关机请用 --stop --gpu 型号 或 --stop --all"
 fi
-# npm links bin/cogpu into the prefix. Keep the caller's project as cwd.
-command -v python3 >/dev/null || fail "Python 3.10+ is required"
-lib=$(python3 -I -c 'from pathlib import Path
-import sys
-print(Path(sys.argv[1]).resolve().parents[1] / "lib")' "$0")
 runtime=${COGPU_RUNTIME:-cogpu}
 case $runtime in cogpu|cogpu-g4|cogpu-a100|cogpu-h100|cogpu-l4) ;; *) fail "运行时名称不正确" ;; esac
 command -v colab >/dev/null || fail "未安装 colab"
@@ -527,6 +572,7 @@ case ${actual_gpu:-} in
   A100|G4|H100|L4) echo "使用 $engine · 最多 1024 个思考 token" >&2 ;;
   *) managed=no; fail "当前会话的显卡不受支持，已保留原会话。请先用 cogpu --stop 释放，再用 --wait。" ;;
 esac
+if [[ $actual_gpu != A100 && $context != 65536 ]]; then context=auto; fi
 printf '%s\n' "$actual_gpu" > "$service/hardware.new"
 mv "$service/hardware.new" "$service/hardware"
 reuse=no

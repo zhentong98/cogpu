@@ -3,7 +3,7 @@ set -eu
 main="$(cd "$(dirname "$0")" && pwd -P)/bin/cogpu"
 test -x "$main" || { echo "找不到可执行文件 $main" >&2; exit 1; }
 test -r "$(dirname "$main")/../lib/ssh_bridge.py" || { echo "缺少 lib/ssh_bridge.py，请使用完整仓库" >&2; exit 1; }
-for module in monitor metrics chats runtimes; do
+for module in monitor metrics chats runtimes preferences; do
   test -r "$(dirname "$main")/../lib/$module.py" || { echo "缺少 lib/$module.py，请使用完整仓库" >&2; exit 1; }
 done
 mkdir -p "$HOME/bin" "$HOME/.local/share/cogpu"

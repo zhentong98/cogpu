@@ -54,7 +54,7 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(package["name"], "@chentong98/cogpu")
         files = {entry["path"] for entry in package["files"]}
         self.assertEqual({f for f in files if f.startswith("lib/")},
-                         {f"lib/{module}.py" for module in ("chats","metrics","monitor","runtimes","ssh_bridge")})
+                         {f"lib/{module}.py" for module in ("chats","metrics","monitor","preferences","runtimes","ssh_bridge")})
         self.assertTrue({"bin/cogpu","LICENSE","package.json"} <= files)
         self.assertFalse(any(f.startswith(("tests/",".github/")) for f in files))
         npm("install", "-g", "--prefix", str(prefix), str(self.home/package["filename"]))
@@ -62,6 +62,7 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(shutil.which("cogpu", path=self.env["PATH"]), str(prefix/"bin/cogpu"))
         self.assertEqual(self.invoke("--version").stdout.strip(), "cogpu " + package["version"])
         self.assertIn("--atomic", self.invoke("--help").stdout)
+        self.assertIn("OFF", self.invoke("config").stdout)
         self.fake_runtime()
         self.assertIn("off", self.invoke("--status").stdout)
         self.assertIn("没有 cogpu 会话", self.invoke("--monitor","--once").stdout)
@@ -196,6 +197,65 @@ echo OK
         self.assertIn("CC_MODEL=qwen4-atomic", self.log.read_text())
         self.assertIn("CC_DRIVE=no", self.log.read_text())
         self.assertNotIn("drivemount", self.log.read_text())
+
+    def test_settings_are_local_and_resettable(self):
+        self.stub("colab", 'touch "$HOME/events"; exit 1')
+        self.assertIn("OFF", self.invoke("settings").stdout)
+        self.assertIn("Normal", self.invoke("--config").stdout)
+        self.assertIn("AUTO", self.invoke("config").stdout)
+        settings = self.home/".local/share/cogpu/settings.json"
+        self.assertFalse(settings.exists())
+        for key, value in [("model","atomic"), ("context","128K"), ("bypass","on")]:
+            result = self.invoke("config", key, value)
+            self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(settings.stat().st_mode & 0o777,0o600)
+        expected = {"model":"atomic","context":"128k","bypass":"on"}
+        self.assertEqual(json.loads(settings.read_text()),expected)
+        for args in [("config","bypass","maybe"), ("config","model","bad"),
+                     ("config","context","512k"), ("--bypass","--safe"),
+                     ("--safe","--","--dangerously-skip-permissions"), ("--bypass","--stop")]:
+            self.assertNotEqual(self.invoke(*args).returncode,0)
+        self.assertEqual(json.loads(settings.read_text()),expected)
+        self.install()
+        self.assertIn("YOLO on",self.invoke("--help").stdout)
+        settings.write_text("broken")
+        self.assertNotEqual(self.invoke().returncode,0)
+        self.assertEqual(self.invoke("config","reset").returncode,0)
+        self.assertEqual(json.loads(settings.read_text()),{"model":"normal","context":"auto","bypass":"off"})
+        self.assertFalse(self.log.exists())
+
+    def test_permissions_and_context_do_not_leak_between_chats(self):
+        self.fake_runtime()
+        self.stub("claude", 'echo "$@"')
+        for key,value in [("model","atomic"),("context","128k"),("bypass","on")]:
+            self.assertEqual(self.invoke("config",key,value).returncode,0)
+        result = self.invoke("--gpu","A100","--resume","abc")
+        self.assertEqual(result.stdout.strip(),"--model qwen4-atomic --dangerously-skip-permissions --resume abc",result.stderr)
+        self.assertIn("CC_CONTEXT=131072",self.log.read_text())
+        self.assertNotIn("dangerously-skip-permissions",self.log.read_text())
+        result = self.invoke("--safe","--context","auto")
+        self.assertEqual(result.stdout.strip(),"--model qwen4-atomic --permission-mode manual",result.stderr)
+        self.assertIn("CC_CONTEXT=auto",self.log.read_text())
+        result = self.invoke("--","--permission-mode","plan")
+        self.assertEqual(result.stdout.strip(),"--model qwen4-atomic --permission-mode plan",result.stderr)
+        self.assertIn("YOLO on",self.invoke("--help").stdout)
+        self.assertEqual(self.invoke("config","bypass","off").returncode,0)
+        self.assertEqual(self.invoke("--yolo").stdout.strip(),"--model qwen4-atomic --dangerously-skip-permissions")
+        self.assertEqual(self.invoke().stdout.strip(),"--model qwen4-atomic")
+
+    def test_saved_context_never_forces_a_second_gpu(self):
+        self.fake_runtime()
+        self.stub("claude", 'echo "$@"')
+        self.assertEqual(self.invoke("config","context","256k").returncode,0)
+        result = self.invoke("--atomic")
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn("new -s cogpu --gpu G4",self.log.read_text())
+        self.assertIn("CC_CONTEXT=auto",self.log.read_text())
+        self.assertNotIn("new -s cogpu-a100",self.log.read_text())
+        self.assertEqual(self.invoke("--stop").returncode,0)
+        self.log.unlink()
+        self.assertEqual(self.invoke("--normal","--gpu","L4").returncode,0)
+        self.assertIn("CC_CONTEXT=auto",self.log.read_text())
 
     def test_local_preference_and_override(self):
         self.fake_runtime()
