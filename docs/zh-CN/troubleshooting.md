@@ -70,6 +70,12 @@ Claude Code 会附带工具定义、系统指令和其他上下文。短问候�
 
 启动器仅为 Claude 子进程声明 64K 至 256K 的上下文、8,192 token 单次输出上限。自动压缩还取决于用户设置、模型用量回报和单次新增输入量；一次读入过大的文件仍可能超限。把大文件分段处理。参考 [Claude Code 自定义模型窗口](https://code.claude.com/docs/en/model-config) 和 [对话回退](https://code.claude.com/docs/en/checkpointing)。
 
+## AtomicChat 在工具调用后报 500
+
+如果错误含有 `Unexpected content part type tool_reference`，之前的工具结果会随历史一起发送，简短追问也可能失败。新版转发服务在计算输入长度和生成回答时，把工具引用转换成带名称的文本，保留已有的工具定义和图片，不改本机聊天记录。
+
+若仍连接旧转发服务，请更新启动器，正常退出这张卡上的所有聊天，再在保留期内用 `cogpu --atomic --resume` 续聊。多卡时请指定同一张卡。此修复不提供云端托管工具。
+
 ---
 
 [← 实测数据](../../docs/zh-CN/benchmarks.md) &nbsp; · &nbsp; [工作原理 →](../../docs/zh-CN/architecture.md)
