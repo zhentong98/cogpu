@@ -4,7 +4,18 @@
 
 ## Windows
 
-Follow the [PowerShell instructions](../../README.md). If Python is missing, run `winget install Python.Python.3.13` and restart PowerShell. Native `cogpu setup` asks before installing Colab CLI into `%USERPROFILE%\AppData\Local\cogpu\venv` or installing Claude Code via WinGet. Existing tools are reused. Run `cogpu doctor` and then `cogpu login` to authorize Google. You can still stop a session without Claude Code.
+Install Node.js, Python 3.13 and the OpenSSH Client optional feature. In PowerShell, run `npm.cmd install -g @chentong98/cogpu` and check `cogpu.cmd --version` (at least `0.1.0-beta.7`). If Python is missing, run `winget install Python.Python.3.13` and restart PowerShell. Native `cogpu setup` asks before installing Colab CLI into `%USERPROFILE%\AppData\Local\cogpu\venv` or installing Claude Code via WinGet. Existing tools are reused. Run `cogpu doctor` and then `cogpu login` to authorize Google. You can still stop a session without Claude Code.
+
+Run these checks in PowerShell. They do not allocate a GPU.
+
+```powershell
+cogpu.cmd setup
+cogpu.cmd doctor
+cogpu.cmd login
+cogpu.cmd --status
+```
+
+To update, repeat the npm install command. To uninstall, first verify your runtimes have stopped, then run `npm.cmd uninstall -g @chentong98/cogpu`. If PowerShell blocks scripts, use `cogpu.cmd` for all examples.
 
 ### Optional WSL 2 mode
 
@@ -30,7 +41,7 @@ cogpu.cmd --status
 
 Settings and sessions live in the selected Linux user account. Keep using the same distribution to monitor and stop GPUs. If WSL is inaccessible, check active sessions in Colab directly. Run chats from an empty folder. Skip the macOS installation steps below.
 
-## 1 · Check your Mac
+## macOS · Check dependencies
 
 Install Git, curl, OpenSSH, Python 3.10 or later, [Claude Code](https://code.claude.com/docs/en/setup) and the [Google Colab CLI](https://github.com/googlecolab/google-colab-cli). Use zsh for the automatic PATH setup. Run these checks before spending compute units.
 
@@ -45,7 +56,7 @@ colab usage
 
 Look for `--proxy-mode` and `--identity`. Sign in through Google's own prompt. Never paste login codes into issues. Review the [Colab FAQ](https://research.google.com/colaboratory/faq.html) for remote-access restrictions and plan eligibility.
 
-## 2 · Choose one installation method
+## macOS · Choose one installation method
 
 ### Install with npm
 
@@ -79,13 +90,13 @@ cogpu --status
 | `~/.zshrc` | PATH check, added once unless ZDOTDIR selects another file |
 | Source checkout | Executable code. Keep it mounted and only install trusted changes |
 
-## 3 · Try a short conversation
+## First chat on Windows or macOS
 
 > [!WARNING]
-> This step can incur charges. A new runtime downloads about 45.5 GB for the default build. Even a short greeting can include project instructions and tool definitions.
+> Open an empty folder in PowerShell or Terminal. This step can incur charges. A new runtime downloads about 45.5 GB for the default build. Even a short greeting can include project instructions and tool definitions.
 
 ```sh
-cd "$(mktemp -d)" && cogpu --gpu A100 --wait
+cogpu --gpu A100 --wait
 ```
 
 Ask for a greeting. Enter `/exit` in Claude Code. Wait for disconnection, then run these in the shell to stop the GPU immediately.
@@ -100,7 +111,7 @@ colab sessions
 
 **npm** · Repeat the npm install command to update. To remove the package, run `npm uninstall -g @chentong98/cogpu`. This leaves local preferences and any source checkout intact. Stop your active runtimes before removing the command.
 
-**Source** · Run `git status` before updating. For a clean main checkout, use `git pull --ff-only`. Rerun the installer if the checkout moves. Existing processes keep their prior configuration.
+**macOS source install** · Run `git status` before updating. For a clean main checkout, use `git pull --ff-only`. Rerun the installer if the checkout moves. Existing processes keep their prior configuration.
 
 Before uninstalling, stop the runtimes you own and verify the account. Inspect `readlink ~/bin/cogpu` before removing the symlink and its launcher directory. Keep the PATH entry if other scripts use it. Removing the launcher leaves Google Drive files and account logins intact.
 

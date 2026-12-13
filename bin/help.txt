@@ -1,4 +1,4 @@
-cogpu 0.1.0-beta.6   Run Qwen4 on Colab from Claude Code on macOS or Windows
+cogpu 0.1.0-beta.7   Run Qwen4 on Colab from Claude Code on macOS or Windows
 
   cogpu                     Use your preferred model (initially Qwen4 AWQ)
   cogpu doctor              Check dependencies without allocating a GPU

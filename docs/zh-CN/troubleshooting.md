@@ -20,10 +20,12 @@ colab usage
 
 | 现象 | 处理办法 |
 | --- | --- |
-| `command not found` | 在仓库根目录运行 `./install.sh`，新开终端；用 `type -a cogpu` 检查是否存在其他同名程序。 |
+| Windows 找不到命令 | 用 `Get-Command cogpu.cmd -All` 查看路径，确认 `npm.cmd prefix -g` 显示的目录已加入 PATH，重新打开 PowerShell。 |
+| Windows 缺少依赖 | 运行 `cogpu.cmd doctor` 和 `cogpu.cmd setup`，重新打开 PowerShell 后运行 `cogpu.cmd login`。 |
+| macOS 源码安装后提示 `command not found` | 在仓库根目录运行 `./install.sh`，新开终端；用 `type -a cogpu` 检查是否存在其他同名程序。 |
 | 提示「Reconnect the drive」 | 连接硬盘，检查仓库路径与执行权限。若移动过目录，重跑安装器。 |
 | `--help` 居然开始申请显卡 | 旧版会透传帮助参数。准备期间按一次 Ctrl+C，确认已关机。核对当前分支、命令路径和版本。新版 `--help` 和单独的 `--gpu` 都只在本机显示说明。 |
-| 登录或状态失败 | 单独运行 `colab usage`，按提示授权。确认网络和钥匙串可用，检查 `colab version`。不要手动复制他人的凭据。 |
+| 登录或状态失败 | Windows 运行 `cogpu.cmd login`，macOS 运行 `colab usage`，按提示授权。确认网络和钥匙串可用，检查 `colab version`。不要手动复制他人的凭据。 |
 | 模型不支持 | 默认 `cogpu` 使用 vLLM，AtomicChat 用 `cogpu --atomic`。重连要选原来运行的版本。 |
 
 ## 一直等不到显卡
