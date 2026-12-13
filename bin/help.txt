@@ -1,0 +1,33 @@
+cogpu 0.1.0-beta.6   Run Qwen4 on Colab from Claude Code on macOS or Windows
+
+  cogpu                     Use your preferred model (initially Qwen4 AWQ)
+  cogpu doctor              Check dependencies without allocating a GPU
+  cogpu settings            Edit local defaults without requesting a GPU
+  cogpu config              Show defaults. Use cogpu config reset to restore them
+  cogpu config model VALUE  normal or atomic
+  cogpu config context SIZE auto, 64k, 128k, 192k or 256k
+  cogpu config bypass MODE  off (default) or on. YOLO can change local files
+  cogpu --bypass            Skip most permission prompts for one chat (--yolo)
+  cogpu --safe              Require manual permissions for one chat (--no-bypass)
+  cogpu --normal            Use Qwen4 AWQ with vLLM
+  cogpu --context SIZE      auto, 64k, 128k, 192k or 256k. Above 64k selects A100 and requires AtomicChat
+  cogpu --atomic            Use AtomicChat GGUF with image support
+  cogpu --gpu A100 --wait   Wait for A100 only
+  cogpu --wait              Try G4 and A100 (default limit: 60 minutes)
+  cogpu --wait 90           Override the wait limit for this run, in minutes
+  cogpu config wait 90      Save the limit without enabling automatic waiting
+  cogpu --gpu               List GPU choices without allocating
+  cogpu --drive             Opt into Google Drive caching on a new runtime
+  cogpu --no-drive          Download directly (default, 45.5 GB or 36.3 GB)
+  cogpu --resume            Select a local conversation in this project
+  cogpu --monitor [--once]  Show load without starting a runtime
+  cogpu status, --status    Show managed runtimes and account usage without allocating
+  cogpu --stop --gpu G4     Stop only G4, including unfinished uploads
+  cogpu --stop              Stop the sole managed runtime
+  cogpu --stop --all        Stop every managed runtime
+  cogpu --version           Print version
+  cogpu --help              Print this help
+  cogpu -- ARGS             Pass remaining arguments to Claude Code
+
+Each GPU bills separately. The last chat leaves its GPU running for 15 minutes
+(up to 40 during an upload). Verify shutdown with cogpu --status.

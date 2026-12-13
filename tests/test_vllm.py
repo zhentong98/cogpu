@@ -1,5 +1,6 @@
 """Offline checks of the exact Python worker sent to Colab by bin/cogpu."""
 import ast
+import os
 import hashlib
 import json
 import pathlib
@@ -10,7 +11,8 @@ import unittest
 from pathlib import Path
 
 
-SCRIPT = (Path(__file__).resolve().parents[1] / "bin/cogpu").read_text()
+REMOTE = Path(__file__).resolve().parents[1] / "lib/remote"
+SCRIPT = (REMOTE/"launch.py").read_text()
 WORKER = SCRIPT.split('worker = r"""', 1)[1].split('"""', 1)[0]
 
 
@@ -31,7 +33,7 @@ def extract():
 class WorkerTests(unittest.TestCase):
     def test_remote_code_compiles(self):
         compile(WORKER, "worker.py", "exec")
-        blocks = re.findall(r"<<'PY'[^\n]*\n(.*?)\nPY\n", SCRIPT, re.S)
+        blocks = [p.read_text() for p in REMOTE.glob("*.py")]
         self.assertEqual(len(blocks), 4)
         for block in blocks:
             compile(block, "remote.py", "exec")
@@ -175,6 +177,7 @@ class WorkerTests(unittest.TestCase):
             self.assertFalse((bad/marker).exists())
 
 
+    @unittest.skipIf(os.name == "nt", "Linux /proc, symlink and flock simulation")
     def test_parked_resize_guards_and_recovery(self):
         import os
         from unittest.mock import Mock, patch
@@ -239,13 +242,13 @@ class WorkerTests(unittest.TestCase):
                 stream.truncate(899283104)
             (root/"llama-server").touch()
             source = WORKER.split("\ntry:\n    prepare()")[0]
-            source = source.replace("/tmp/cogpu-atomic",tmp).replace("root = pathlib.Path.cwd()",f"root = pathlib.Path({tmp!r})")
+            source = source.replace("/tmp/cogpu-atomic",root.as_posix()).replace("root = pathlib.Path.cwd()",f"root = pathlib.Path({tmp!r})")
             ns = {}
             exec(source, ns)
             ns.update(report=Mock(),serve_gateway=Mock())
             with patch.dict(os.environ,CC_MODEL="qwen4-atomic",CC_CONTEXT="auto",CC_REUSE="no",CC_DRIVE="no",CC_STATS="0"), \
                     patch("subprocess.check_output",return_value="NVIDIA A100, 40960 MiB"), \
-                    patch("os.sysconf",return_value=2**20), patch("subprocess.run") as install, \
+                    patch("os.sysconf",return_value=2**20,create=True), patch("subprocess.run") as install, \
                     patch("subprocess.Popen") as launch, patch("urllib.request.urlopen") as request:
                 launch.return_value.poll.return_value = None
                 response = request.return_value.__enter__.return_value

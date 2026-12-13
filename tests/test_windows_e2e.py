@@ -1,0 +1,109 @@
+"""Exercise the native owner, client and CLI using only temporary Windows executables."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+COLAB = r'''
+import sys
+from pathlib import Path
+root = Path.home()
+card = root/"gpu"
+action = sys.argv[1]
+with (root/"events").open("a") as log:
+    print(action, file=log)
+state = "[cogpu-l4] test-endpoint | Hardware: L4 | Status: IDLE"
+if action == "sessions":
+    print(state if card.exists() else "No active sessions found on server.")
+elif action == "status":
+    if not card.exists():
+        print("Session 'cogpu-l4' not found.", file=sys.stderr)
+        sys.exit(1)
+    print(state)
+elif action == "new":
+    assert sys.argv[2:] == ["-s", "cogpu-l4", "--gpu", "L4"]
+    card.touch()
+elif action == "exec":
+    code = sys.stdin.read()
+    if "CC_STARTED" in code:
+        print("CC_STARTED")
+    elif "CC_ARMED" in code:
+        print("CC_ARMED")
+    else:
+        print("CC_READY=43123:"+"a"*64)
+elif action == "stop":
+    card.unlink()
+elif action != "usage":
+    sys.exit(3)
+'''
+CLAUDE = r'''
+import os, sys
+assert os.environ["ANTHROPIC_BASE_URL"].startswith("http://127.0.0.1:")
+assert os.environ["ANTHROPIC_CUSTOM_HEADERS"] == "X-CC-Session: "+"a"*64
+assert sys.argv[1:] == ["--model","qwen4:35b-a3b","-p","two words & more"]
+print("FAKE_CLAUDE_OK")
+'''
+
+
+@unittest.skipUnless(os.name == "nt", "Requires Windows executables")
+class WindowsEndToEnd(unittest.TestCase):
+    def test_offline_chat_lifecycle(self):
+        from pip._vendor.distlib.scripts import ScriptMaker
+        node = shutil.which("node")
+        self.assertTrue(node)
+        with tempfile.TemporaryDirectory(prefix="cogpu user ") as directory:
+            root = Path(directory)
+            # Use a private package copy to isolate the network boundary.
+            # A real ssh.exe must never be started by this test.
+            shutil.copytree(ROOT/"lib", root/"lib")
+            shutil.copytree(ROOT/"bin", root/"bin")
+            entry = root/"lib/windows.py"
+            entry.rename(root/"lib/implementation.py")
+            entry.write_text("""
+import sys
+import implementation as app
+import progress
+progress.sync_status = lambda *args: "NONE"
+def fake_supervisor(directory, session, endpoint, local, remote, active):
+    app.ssh_bridge.wait_retry(30, active)
+app.ssh_bridge.supervise = fake_supervisor
+app.chats.model_info = lambda *a: {"id": app.NORMAL}
+sys.exit(app.main(sys.argv[1:]))
+""", encoding="utf8")
+            src = root/"src"
+            src.mkdir()
+            maker = ScriptMaker(str(src), directory)
+            maker.executable = sys.executable
+            for name, body in (("colab", COLAB), ("ssh", "pass"), ("ssh-keygen", "pass"), ("claude", CLAUDE)):
+                (src/name).write_text("#!python\n"+body, encoding="utf8")
+                maker.make(name)
+                self.assertTrue((root/(name+".exe")).exists())
+            env = dict(os.environ, USERPROFILE=directory, PATH=directory, COGPU_PYTHON=sys.executable,
+                       COGPU_WINDOWS_BACKEND="native", PYTHONUTF8="1")
+            env.pop("COGPU_RUNTIME", None)
+
+            def invoke(*args):
+                res = subprocess.run([node, str(root/"bin/cli.cjs"), *args], cwd=root,
+                                     env=env, capture_output=True, encoding="utf8", timeout=90)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                if "L4" in args:
+                    for phrase in ("正在申请 L4（第 1/1 张）", "已拿到 L4", "正在建立 SSH 连接", "模型已准备好", "显卡保留 15 分钟"):
+                        self.assertIn(phrase, res.stderr)
+                    self.assertNotIn("Requesting", res.stderr)
+                return res.stdout
+
+            self.assertIn("off", invoke("status"))
+            self.assertEqual((root/"events").read_text().splitlines(), ["sessions", "usage"])
+            self.assertIn("FAKE_CLAUDE_OK", invoke("--gpu", "L4", "--", "-p", "two words & more"))
+            self.assertIn("test-endpoint", invoke("--status"))
+            invoke("--stop")
+            self.assertFalse((root/"gpu").exists())
+            log = (root/"events").read_text().splitlines()
+            self.assertEqual(log.count("new"), 1)
+            self.assertEqual(log.count("stop"), 1)
+            self.assertEqual(log.count("exec"), 3)

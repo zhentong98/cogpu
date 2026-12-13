@@ -1,5 +1,6 @@
 """Run the SSH lifecycle against simulated Colab and SSH processes."""
 from pathlib import Path
+import sys
 import subprocess
 import tempfile
 import unittest
@@ -111,11 +112,12 @@ class ReconnectTests(unittest.TestCase):
 
     def test_real_subprocess_retries_and_log_is_per_attempt(self):
         fake = self.folder/"fake-ssh"
-        fake.write_text('#!/bin/sh\necho "$@" >> "$0.attempts"\necho "HTTP 429" >&2\nexit 1\n')
+        fake.write_text('import sys\nwith open(__file__+".attempts","a") as f: print(sys.argv, file=f)\n'
+                        'print("HTTP 429",file=sys.stderr)\nsys.exit(1)\n')
         fake.chmod(0o700)
         attempts = self.folder/"fake-ssh.attempts"
         args = bridge.command("cogpu", self.folder/"identity",53452,33701)
-        args[0] = str(fake)
+        args[:1] = [sys.executable, str(fake)]
         with patch.object(bridge,"command",return_value=args), \
              patch.object(bridge,"endpoint",side_effect=["original"]*5+[bridge.GONE]), \
              patch.object(bridge,"wait_retry",return_value=True):

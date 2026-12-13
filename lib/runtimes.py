@@ -1,6 +1,7 @@
 """Select a cogpu runtime without targeting unrelated Colab sessions."""
 from contextlib import contextmanager
-import fcntl
+import errno
+import time
 import os
 from pathlib import Path
 import re
@@ -18,12 +19,54 @@ def directory(name):
     return BASE if name == "cogpu" else BASE/name
 
 
+def process_alive(pid):
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        # os.kill(pid, 0) would terminate the process on Windows.
+        import ctypes
+        from ctypes import wintypes
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        handle = kernel.OpenProcess(0x100000, False, pid)
+        if not handle:
+            return ctypes.get_last_error() == 5
+        try:
+            return kernel.WaitForSingleObject(wintypes.HANDLE(handle), 0) == 258
+        finally:
+            kernel.CloseHandle(wintypes.HANDLE(handle))
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+
+
+@contextmanager
+def exclusive(path):
+    with path.open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            while True:
+                try:
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError as exc:
+                    if exc.errno != errno.EACCES:
+                        raise
+                    time.sleep(.05)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield  # closing the handle releases either lock
+
+
 @contextmanager
 def routing():
     # Serialize choosing a name and publishing its owner, never inference.
     BASE.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with (BASE/"routing.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with exclusive(BASE/"routing.lock"):
         yield
 
 
@@ -33,7 +76,8 @@ def pending(name):
         hub = root/(root/"active").read_text().strip()
         if hub.parent != root or (hub/"done").exists():
             return None
-        os.kill(int((hub/"pid").read_text()), 0)
+        if not process_alive(int((hub/"pid").read_text())):
+            return None
         if (hub/"hardware").exists():
             return (hub/"hardware").read_text().strip()
         if (hub/"ready").exists():

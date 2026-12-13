@@ -10,7 +10,7 @@ FILE = ROOT/"settings.json"
 DEFAULTS = {"model": "normal", "context": "auto", "bypass": "off", "wait": "60"}
 OPTIONS = {"model": ("normal", "atomic"), "context": ("auto", "64k", "128k", "192k", "256k"),
            "bypass": ("off", "on")}
-WARNING = ("YOLO skips most Claude Code permission prompts. Commands and file changes run on your Mac.\n"
+WARNING = ("YOLO skips most Claude Code permission prompts. Commands and file changes run on your computer.\n"
            "YOLO 会跳过大部分权限确认，可直接执行本机命令和改写文件。仅在隔离环境中使用。")
 
 

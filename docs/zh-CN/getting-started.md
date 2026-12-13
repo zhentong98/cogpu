@@ -2,6 +2,34 @@
 
 # 从安装到第一次回答
 
+## Windows
+
+先按 [PowerShell 安装步骤](../../README.zh-CN.md) 安装本地版本。缺少 Python 时运行 `winget install Python.Python.3.13`，然后重新打开 PowerShell。Windows 原生模式下，`cogpu setup` 经确认后在用户目录 `%USERPROFILE%\AppData\Local\cogpu\venv` 安装 Colab CLI，或通过 WinGet 安装 Claude Code。已有工具会保留。安装后运行 `cogpu doctor`，首次使用运行 `cogpu login` 完成 Google 授权。即使没有 Claude Code，仍可用 `cogpu --stop` 关停现有会话。
+
+### 可选的 WSL 2 模式
+
+如需使用 Ubuntu，在 PowerShell 设置 `$env:COGPU_WINDOWS_BACKEND = 'wsl'`。在 Ubuntu 终端补齐以下依赖。
+
+```bash
+sudo apt update
+sudo apt install -y git curl openssh-client python3 pipx procps
+export PATH="$HOME/.local/bin:$PATH"
+pipx install google-colab-cli
+curl -fsSL https://claude.ai/install.sh | bash
+claude --version
+colab ssh --help
+colab usage
+```
+
+确认支持 `--proxy-mode` 和 `--identity`，按提示登录。回到 PowerShell，运行以下命令检查配置和连接，不会申请 GPU。
+
+```powershell
+cogpu.cmd config
+cogpu.cmd --status
+```
+
+设置和会话保存在该 Linux 用户目录中。监控和关停 GPU 时请使用同一个发行版。如果 WSL 无法访问，请直接到 Colab 核对并关停运行时。首次聊天请在空目录中运行。Windows 用户可跳过下方 macOS 安装步骤。
+
 ## 1. 确认本机环境
 
 在 Mac 终端执行。下面的命令只检查环境和账号，不分配新显卡。

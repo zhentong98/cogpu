@@ -1,0 +1,12 @@
+Supported GPU choices (availability depends on your account and capacity)
+  auto   Reuse an existing runtime or request G4, A100, H100 or L4
+  A100   Tested with Claude Code
+  L4     Tested with vLLM and CPU offload
+  G4     Inference not yet verified
+  H100   Inference not yet verified
+
+  cogpu --gpu L4
+  cogpu --gpu A100 --wait
+  cogpu --gpu G4 --wait --drive
+
+Requesting a different GPU can incur additional charges. T4 is unsupported.

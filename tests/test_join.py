@@ -37,6 +37,7 @@ class JoinTests(unittest.TestCase):
                 self.assertEqual(chats.hold(hub,"/tmp/mock","A100"),0)
             self.assertEqual((hub/"ready").read_text().split(),["/tmp/mock","A100"])
 
+    @unittest.skipIf(os.name == "nt", "Legacy macOS connection under /tmp")
     def test_legacy_ready_probes_live_model_without_rewriting(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(chats.http.client,"HTTPConnection") as http:
             hub = Path(tmp)

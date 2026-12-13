@@ -8,7 +8,8 @@ import re
 import signal
 import subprocess as sp
 import sys
-import termios
+if os.name != "nt":
+    import termios
 import threading
 import time
 
@@ -105,11 +106,16 @@ def local_connection(endpoint):
         target = target/SESSION
     target = target/"monitor"
     try:
-        name, folder = target.read_text().strip().split()
+        name, folder = target.read_text().strip().split(maxsplit=1)
         directory = Path(folder)
-        if name != endpoint or not re.fullmatch(r"/tmp/cogpu\.[A-Za-z0-9]+", folder):
+        if name != endpoint:
             return None
-        if directory.is_symlink() or directory.stat().st_uid != os.getuid():
+        if os.name == "nt":
+            if directory.parent.parent != target.parent or directory.name != "tunnel" or directory.resolve() != directory:
+                return None
+        elif not re.fullmatch(r"/tmp/cogpu\.[A-Za-z0-9]+", folder):
+            return None
+        if directory.is_symlink() or (os.name != "nt" and directory.stat().st_uid != os.getuid()):
             return None
         port = int((directory / "port").read_text())
         header = (directory / "header").read_text().strip()
@@ -163,7 +169,7 @@ def screen(terminal):
         return
     # Alternate-screen wheel events can arrive as arrow-key input. Keep
     # ISIG enabled for Ctrl+C and discard pending keys before returning.
-    fd = sys.stdin.fileno() if sys.stdin.isatty() else None
+    fd = sys.stdin.fileno() if os.name != "nt" and sys.stdin.isatty() else None
     original = termios.tcgetattr(fd) if fd is not None else None
     try:
         if original is not None:
@@ -237,7 +243,8 @@ def stop(*_):
 
 
 def main():
-    signal.signal(signal.SIGHUP, stop)
+    if hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, stop)
     signal.signal(signal.SIGTERM, stop)
     once = sys.argv[1:] == ["--once"]
     with screen(sys.stdout.isatty() and not once):

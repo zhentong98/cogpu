@@ -1,4 +1,6 @@
 """Manage a single localhost-only SSH forward for the current Colab runtime."""
+from contextlib import contextmanager
+import threading
 import http.client
 import os
 from pathlib import Path
@@ -35,20 +37,25 @@ def command(session, key, local, remote):
                         "--identity", str(key) + ".pub"])
     hosts = key.parent / "hosts"
     policy = "yes" if hosts.exists() and hosts.stat().st_size else "accept-new"
+    if os.name == "nt":
+        proxy = subprocess.list2cmdline(["colab.exe", "ssh", "--proxy-mode", "-s",
+                                        session, "--identity", key.as_posix() + ".pub"])
+        hosts = '"' + hosts.as_posix() + '"'
+
     return [
-        "ssh", "-F", "/dev/null", "-N", "-T",
+        "ssh", "-F", os.devnull, "-N", "-T",
         "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none",
         "-o", "ExitOnForwardFailure=yes", "-o", "ConnectTimeout=25",
         "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
         "-o", f"StrictHostKeyChecking={policy}",
         "-o", "UserKnownHostsFile=" + str(hosts),
-        "-o", "GlobalKnownHostsFile=/dev/null",
+        "-o", "GlobalKnownHostsFile=" + os.devnull,
         "-o", "ProxyCommand=" + proxy, "-i", str(key),
         "-L", f"127.0.0.1:{local}:127.0.0.1:{remote}", "root@colab-runtime",
     ]
 
 
-def main(folder, session, expected, remote, owner):
+def initialize(folder, session, remote):
     if not (1 <= remote <= 65535 and re.fullmatch(r"[a-zA-Z0-9_-]+", session)):
         raise ValueError("Invalid session or port")
     key = folder / "identity"
@@ -58,7 +65,26 @@ def main(folder, session, expected, remote, owner):
         sock.bind(("127.0.0.1", 0))
         local = sock.getsockname()[1]
     (folder / "port").write_text(str(local))
+    return local
+
+
+def main(folder, session, expected, remote, owner):
+    local = initialize(folder, session, remote)
     return supervise(folder, session, expected, local, remote, lambda: os.getppid() == owner)
+
+
+@contextmanager
+def tunnel(folder, session, expected, remote):
+    local = initialize(folder, session, remote)
+    closing = threading.Event()
+    worker = threading.Thread(target=supervise, daemon=True,
+        args=(folder, session, expected, local, remote, lambda: not closing.is_set()))
+    worker.start()
+    try:
+        yield local, worker
+    finally:
+        closing.set()
+        worker.join(30)
 
 
 def write_state(folder, message):
@@ -100,7 +126,7 @@ def connect(folder, session, local, remote, active):
     connected = None
     with log_path.open("w") as log:
         proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=log,
-                                stderr=log, start_new_session=True)
+                                stderr=log, start_new_session=os.name != "nt")
         try:
             # A wedged ProxyCommand must not block the next attempt forever.
             started = time.monotonic()
@@ -172,6 +198,7 @@ def stop(*_):
 
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, stop)
-    signal.signal(signal.SIGHUP, stop)
+    if hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, stop)
     raise SystemExit(main(Path(sys.argv[1]), sys.argv[2], sys.argv[3],
                           int(sys.argv[4]), int(sys.argv[5])))

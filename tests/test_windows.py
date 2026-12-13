@@ -1,0 +1,218 @@
+"""Offline Windows tests. Never call the real Colab or Claude binaries."""
+from contextlib import contextmanager, redirect_stderr
+from io import StringIO
+import os
+from pathlib import Path
+import subprocess as sp
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch, Mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"lib"))
+import windows as win
+sys.path.pop(0)
+
+
+class NativeTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="cogpu test ")
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.folder = self.root/"hub-test"
+        self.folder.mkdir()
+        defaults = patch.object(win.preferences, "load", return_value=win.preferences.DEFAULTS.copy())
+        defaults.start()
+        self.addCleanup(defaults.stop)
+        session = patch.object(win.chats, "SESSION", "cogpu")
+        session.start()
+        self.addCleanup(session.stop)
+
+    def test_no_install_or_allocation_on_missing_dependencies(self):
+        for missing in (["colab"], ["claude"], ["colab", "claude"]):
+            def find(name):
+                return None if name.split(".")[0] in missing else name
+            with patch.object(win.doctor.shutil, "which", side_effect=find), \
+                    patch.object(win.sp, "run") as run, patch.object(win.chats, "chat") as chat:
+                with self.assertRaises(RuntimeError) as error:
+                    win.main(["--gpu", "A100"])
+                for tool in missing:
+                    self.assertIn(tool, str(error.exception))
+                run.assert_not_called()
+                chat.assert_not_called()
+
+    def test_setup_requires_consent(self):
+        with patch.object(win.doctor.shutil, "which", side_effect=lambda x: x if x == "winget.exe" else None), \
+                patch.object(sys.stdin, "isatty", return_value=True), \
+                patch("builtins.input", return_value="n"), patch.object(win.sp, "run") as run:
+            with self.assertRaises(RuntimeError):
+                win.main(["setup"])
+            run.assert_not_called()
+
+    def test_management_does_not_require_claude(self):
+        with patch.object(win.doctor.shutil, "which", side_effect=lambda x: x if x.startswith("colab") else None), \
+                patch.object(win.runtimes, "inventory", return_value={}), \
+                patch.object(win.sp, "call", return_value=0) as call:
+            self.assertEqual(win.main(["--status"]), 0)
+            call.assert_called_once_with(["colab", "usage"])
+
+    def test_status_alias_and_unknown_commands_never_allocate(self):
+        with patch.object(win.doctor, "check"), patch.object(win.chats, "chat") as chat, \
+                patch.object(win.runtimes, "inventory", return_value={}), \
+                patch.object(win.sp, "call", return_value=0) as usage:
+            for args in (["status"], ["--status"], ["status", "--gpu", "G4"]):
+                self.assertEqual(win.main(args), 0)
+                usage.assert_called_with(["colab", "usage"])
+            for typo in ("stats", "stauts", "Status", "--stats", "-status"):
+                with self.assertRaises(ValueError):
+                    win.main([typo])
+            chat.assert_not_called()
+
+    def test_context_and_permissions(self):
+        args = win.options(["--atomic", "--context", "128k", "--safe", "--", "-p", "a & b"])
+        self.assertEqual((args.gpu, args.context), ("A100", "131072"))
+        self.assertEqual(args.args, ["--permission-mode", "manual", "-p", "a & b"])
+        for args in (["--context", "128k"], ["--stop", "--all", "--gpu", "L4"],
+                     ["--safe", "--bypass"], ["--wait", "0"], ["--gpu", "T4"]):
+            with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
+                win.options(args)
+
+    def test_wait_rechecks_after_prior_owner_exits(self):
+        chats = win.chats
+        (self.folder/"closing").touch()
+        with patch.object(chats.runtimes, "BASE", self.root), \
+                patch.object(chats, "HOME", self.root), patch.object(chats, "ACTIVE", self.root/"active"), \
+                patch.object(chats, "SESSION", "cogpu"), \
+                patch.object(chats.runtimes, "inventory", return_value={}) as inventory, \
+                patch.object(chats, "register", side_effect=[chats.ServiceClosing(), RuntimeError("retried")]), \
+                patch.object(chats, "active", side_effect=[self.folder, None]), \
+                patch.object(chats.time, "sleep") as sleep, self.assertRaisesRegex(RuntimeError, "retried"):
+            try:
+                chats.chat("auto", "yes", "no", win.NORMAL, "auto", "60")
+            finally:
+                self.assertEqual(inventory.call_count, 2)
+                sleep.assert_called_once_with(.5)
+
+    def test_cancel_during_503_never_requests_next_card(self):
+        def fake(*args, **kwargs):
+            if args[0] == "new":
+                (self.folder/"closing").touch()
+                return sp.CompletedProcess([], 1, "", "HTTP 503")
+            return sp.CompletedProcess([], 0, "No active sessions found on server.", "")
+        with patch.object(win, "colab", side_effect=fake) as call:
+            with self.assertRaisesRegex(RuntimeError, "已取消"):
+                win.allocate(self.folder, "cogpu", "auto", "yes", "60")
+            self.assertEqual([c.args[0] for c in call.call_args_list], ["new", "sessions"])
+
+    def test_assignment_retry_policy(self):
+        with patch.dict(os.environ, COLAB_CLI_ASSIGN_RETRIES="7"):
+            for gpu, wait, expected in (("auto", "no", "0"), ("G4", "yes", "0"), ("L4", "no", "7")):
+                with patch.object(win, "colab", return_value=sp.CompletedProcess([], 0)) as request:
+                    win.allocate(self.folder, "cogpu", gpu, wait, "60", Mock())
+                    self.assertEqual(request.call_args.kwargs["COLAB_CLI_ASSIGN_RETRIES"], expected)
+
+    def test_rate_limit_retry_after_and_reuse(self):
+        with patch.object(win, "colab", return_value=sp.CompletedProcess([], 1, "", "HTTP 429 Retry-After: 180")) as call, \
+                patch.object(win, "pause") as pause, patch.object(win, "state", return_value=("ep", "A100", "")):
+            self.assertEqual(win.allocate(self.folder, "cogpu", "auto", "yes", "60", Mock())[0], "ep")
+            pause.assert_called_once_with(self.folder, 180)
+            self.assertEqual(call.call_count, 1)
+
+    def test_lost_poll_never_relaunches_missing_or_replaced_job(self):
+        for reply, current, error in ((["CC_MISSING"], ("ep", "A100", ""), "找不到"),
+                                      ([], ("changed", "A100", ""), "换了"),
+                                      ([], None, "收回")):
+            with patch.object(win, "rpc", side_effect=[["CC_STARTED"], reply]) as rpc, \
+                    patch.object(win, "state", return_value=current), patch.object(win, "pause"), \
+                    self.assertRaisesRegex(RuntimeError, error):
+                try:
+                    win.prepare(self.folder, "cogpu", "job", Mock(), "ep")
+                finally:
+                    self.assertEqual([c.args[2] for c in rpc.call_args_list], ["launch", "poll"])
+
+    def test_transient_failure_resumes_same_poll(self):
+        with patch.object(win, "rpc", side_effect=[["CC_STARTED"], sp.TimeoutExpired("colab", 45),
+                ["CC_READY=8888:"+"a"*64]]) as rpc, patch.object(win, "pause"), \
+                patch.object(win, "state", side_effect=[RuntimeError(), ("ep", "L4", "")]):
+            self.assertEqual(win.prepare(self.folder, "cogpu", "job", Mock(), "ep")[0], 8888)
+            self.assertEqual([c.args[2] for c in rpc.call_args_list], ["launch", "poll", "poll"])
+
+    def test_drive_prompt_split_before_newline(self):
+        from lib import drive
+        lines = []
+        stream = Mock()
+        stream.read1.side_effect = [b"https://example.org/auth\r\nPress Enter after ",
+                                    b"you have granted access... ", b"Credentials propagated\n", b""]
+        drive.translate(stream, lines.append)
+        self.assertIn("https://example.org/auth", lines)
+        self.assertEqual(sum("Enter" in line for line in lines), 1)
+        self.assertIn("已获得授权", lines[-1])
+
+    @unittest.skipUnless(os.name == "nt", "Windows notifications")
+    def test_disabled_toast_is_nonfatal(self):
+        with patch.object(win.sp, "run", side_effect=sp.TimeoutExpired("powershell", 5)) as notify:
+            win.notify_gpu("invalid")
+            notify.assert_not_called()
+            win.notify_gpu("A100")
+            self.assertEqual(notify.call_args.kwargs["env"]["COGPU_CARD"], "A100")
+
+    def test_429_does_not_change_cards(self):
+        with patch.object(win, "colab", return_value=sp.CompletedProcess([], 1, "", "HTTP 429")) as call:
+            with self.assertRaisesRegex(RuntimeError, "429"):
+                win.allocate(self.folder, "cogpu", "auto", "no", "60")
+            self.assertEqual(call.call_count, 1)
+
+    def test_no_shutdown_of_replacement(self):
+        with patch.object(win, "state", return_value=("new", "A100", "")), \
+                patch.object(win, "colab") as call, self.assertRaisesRegex(RuntimeError, "已更换"):
+            win.stop("cogpu", "old")
+        call.assert_not_called()
+
+    def test_service_lifecycle(self):
+        @contextmanager
+        def tunnel(directory, *args):
+            self.assertTrue((directory/"header").is_file())
+            yield 1234, Mock(is_alive=lambda: True)
+
+        for reuse, fail in ((False, False), (True, False), (False, True), (True, True)):
+            state = ("ep", "A100", "")
+            replies = [["CC_STARTED"], ["CC_ERROR=mock" if fail else "CC_READY=2222:"+"0"*64]]
+            if reuse:
+                replies.append(["CC_RESUMED"])
+            replies.append(["CC_ARMED"])
+            with patch.object(win, "state", side_effect=[state if reuse else None, state, state]), \
+                    patch.object(win, "rpc", side_effect=replies) as rpc, \
+                    patch("progress.sync_status", return_value="NONE"), patch.object(win, "pause"), patch.object(win, "stop") as stop, \
+                    patch.object(win, "allocate", return_value=None) as allocate, \
+                    patch.object(win.ssh_bridge, "tunnel", tunnel), \
+                    patch.object(win.chats, "model_info", return_value={"id":win.NORMAL}), \
+                    patch.object(win.chats, "hold", return_value=0) as hold:
+                args = (self.folder, "A100", "no", "no", win.NORMAL, "auto", "60")
+                if fail:
+                    with self.assertRaisesRegex(RuntimeError, "mock"):
+                        win.service(*args)
+                    self.assertEqual(stop.called, not reuse)
+                    hold.assert_not_called()
+                else:
+                    win.service(*args)
+                    hold.assert_called_once()
+                    stop.assert_not_called()
+                    self.assertEqual(rpc.call_args.args[2], "idle")
+                self.assertEqual(allocate.called, not reuse)
+                self.assertFalse((self.folder/"tunnel").exists())
+
+    def test_process_liveness_and_lock(self):
+        with win.runtimes.exclusive(self.root/"lock"):
+            self.assertTrue(win.runtimes.process_alive(os.getpid()))
+        child = sp.Popen([sys.executable, "-c", "pass"])
+        child.wait()
+        self.assertFalse(win.runtimes.process_alive(child.pid))
+
+    def test_claude_uses_local_tunnel(self):
+        (self.folder/"header").write_text("X-CC-Session: "+"a"*64)
+        (self.folder/"port").write_text("12345")
+        with patch.object(win.chats.sp, "Popen") as spawn:
+            spawn.return_value.wait.return_value = 0
+            self.assertEqual(win.chats.run_client(self.folder, win.NORMAL, ["-p", "你好"]), 0)
+            self.assertEqual(spawn.call_args.args[0], ["claude", "--model", win.NORMAL, "-p", "你好"])
+            self.assertEqual(spawn.call_args.kwargs["env"]["ANTHROPIC_BASE_URL"], "http://127.0.0.1:12345")
