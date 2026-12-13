@@ -17,7 +17,7 @@ args=()
 fail() { explained=yes; if [[ -n ${phase:-} ]]; then end_progress; fi; echo "cogpu: $*" >&2; exit 1; }
 usage() {
   cat <<'HELP'
-cogpu 0.1.0-beta.1   Run Qwen4 on Colab from Claude Code on macOS
+cogpu 0.1.0-beta.2   Run Qwen4 on Colab from Claude Code on macOS
 
   cogpu                     Use your preferred model (initially Qwen4 AWQ)
   cogpu --normal            Use Qwen4 AWQ with vLLM
@@ -73,7 +73,7 @@ while (($#)); do
     --context) [[ -n ${2:-} && $2 != -* ]] || fail "--context 缺少大小，例如 --context 256k"
       context=$2; shift ;;
     --context=*) context=${1#*=} ;;
-    --version) echo "cogpu 0.1.0-beta.1"; exit 0 ;;
+    --version) echo "cogpu 0.1.0-beta.2"; exit 0 ;;
     --backend|--backend=*) fail "默认使用 vLLM，AtomicChat 请用 --atomic" ;;
     --gpu)
       if [[ -z ${2:-} || $2 == -* ]]; then gpu_help; exit 0; fi
@@ -144,7 +144,11 @@ fi
 if [[ $action == --stop ]]; then
   [[ ${#args[@]} == 0 && $wait_mode == no && $normal == no && $atomic_mode == no ]] || fail "关机请用 --stop --gpu 型号 或 --stop --all"
 fi
-lib="$(cd "$(dirname "$0")/../lib" && pwd -P)"
+# npm links bin/cogpu into the prefix. Keep the caller's project as cwd.
+command -v python3 >/dev/null || fail "Python 3.10+ is required"
+lib=$(python3 -I -c 'from pathlib import Path
+import sys
+print(Path(sys.argv[1]).resolve().parents[1] / "lib")' "$0")
 runtime=${COGPU_RUNTIME:-cogpu}
 case $runtime in cogpu|cogpu-g4|cogpu-a100|cogpu-h100|cogpu-l4) ;; *) fail "运行时名称不正确" ;; esac
 command -v colab >/dev/null || fail "未安装 colab"
@@ -226,7 +230,7 @@ if [[ $action == --stop || $action == --status ]]; then
   if [[ $action == --status ]]; then colab usage </dev/null || fail "查询计算单位失败。$login_hint"; fi
   exit "$rc"
 fi
-bridge="$(cd "$(dirname "$0")/.." && pwd -P)/lib/ssh_bridge.py"
+bridge="$lib/ssh_bridge.py"
 sampler="$(dirname "$bridge")/metrics.py"
 [[ -r $sampler ]] || fail "找不到监控模块，请检查 lib/metrics.py"
 [[ -r $bridge ]] || fail "找不到 SSH 连接脚本，请重新安装完整仓库"

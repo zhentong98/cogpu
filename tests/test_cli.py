@@ -1,5 +1,6 @@
 """Exercise the installed command with a temporary HOME and no network."""
 import os
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -37,6 +38,39 @@ class LauncherTests(unittest.TestCase):
         path = self.home / "bin" / name
         path.write_text("#!/bin/bash\nset -eu\n" + script)
         path.chmod(0o755)
+
+    @unittest.skipUnless(shutil.which("npm"), "npm is required to verify package installation")
+    def test_npm_package_install_and_launch(self):
+        prefix = self.home / "npm prefix"
+        env = dict(os.environ, HOME=str(self.home), npm_config_cache=str(self.home/"cache"))
+        def npm(*args):
+            result = subprocess.run(["npm", "--offline", "--ignore-scripts", "--no-audit",
+                                     "--no-fund", *args], cwd=ROOT, env=env, text=True,
+                                    capture_output=True, timeout=45)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout
+
+        package, = json.loads(npm("pack", "--json", "--pack-destination", str(self.home)))
+        files = {entry["path"] for entry in package["files"]}
+        self.assertEqual({f for f in files if f.startswith("lib/")},
+                         {f"lib/{module}.py" for module in ("chats","metrics","monitor","runtimes","ssh_bridge")})
+        self.assertTrue({"bin/cogpu","LICENSE","package.json"} <= files)
+        self.assertFalse(any(f.startswith(("tests/",".github/")) for f in files))
+        npm("install", "-g", "--prefix", str(prefix), str(self.home/package["filename"]))
+        self.env["PATH"] = str(prefix/"bin") + ":" + self.env["PATH"]
+        self.assertEqual(shutil.which("cogpu", path=self.env["PATH"]), str(prefix/"bin/cogpu"))
+        self.assertEqual(self.invoke("--version").stdout.strip(), "cogpu " + package["version"])
+        self.assertIn("--atomic", self.invoke("--help").stdout)
+        self.fake_runtime()
+        self.assertIn("off", self.invoke("--status").stdout)
+        self.assertIn("没有 cogpu 会话", self.invoke("--monitor","--once").stdout)
+        result = self.invoke("--normal", "--gpu", "L4", "-p", "a b")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("OK", result.stdout)
+        self.assertEqual(self.invoke("--stop").returncode, 0)
+        npm("uninstall", "-g", "--prefix", str(prefix), "cogpu")
+        self.assertFalse((prefix/"bin/cogpu").is_symlink())
+        self.assertTrue((self.home/"bin/cogpu").is_symlink())
 
     def test_install_and_unplug(self):
         self.install()
