@@ -14,14 +14,28 @@
 
 ## Before you start
 
-- Install Git, Bash, Python 3.10+, OpenSSH, curl, the [Google Colab CLI](https://github.com/googlecolab/google-colab-cli) and [Claude Code](https://code.claude.com/docs/en/setup). The installer configures zsh.
+- Install Git, Bash, Python 3.10+, OpenSSH, curl, the [Google Colab CLI](https://github.com/googlecolab/google-colab-cli) and [Claude Code](https://code.claude.com/docs/en/setup). The source installer configures zsh. The npm option also needs Node.js and npm.
 - Review [Colab resource restrictions](https://research.google.com/colaboratory/faq.html). Free runtimes restrict remote control. Use an eligible paid plan with a positive compute-unit balance. Availability varies.
 - **Billing starts when a GPU is allocated.** Downloads, startup and idle time count. After the last chat exits, the GPU stays allocated for 15 minutes, or up to 40 minutes during a Drive upload. Check shutdown even after an error.
 - Start in an empty folder. Your code, credentials and other context may be exposed to the runtime if Claude reads them. Do not use a project whose contents must stay local.
 
 ## Quick start
 
-Review the scripts before running them. Keep the checkout in place. The launcher in `~/bin` points to it.
+### Install with npm
+
+With Node.js, npm and Git installed, run the following to install directly from the public GitHub repository.
+
+```sh
+npm install -g github:zhentong98/cogpu
+cogpu --version
+cogpu --help
+```
+
+This installs the launcher and its Python modules. You still need the Colab CLI, Claude Code and Python 3.10+. No GPU is requested at install time. If you already installed from source, use `type -a cogpu` to check which copy your shell finds first.
+
+### Install from source
+
+Keep the checkout in place. The launcher in `~/bin` points to it.
 
 ```sh
 git clone https://github.com/zhentong98/cogpu.git
