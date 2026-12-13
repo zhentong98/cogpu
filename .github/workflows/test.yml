@@ -15,5 +15,6 @@ jobs:
           /bin/bash -n bin/cogpu
           /bin/bash -n install.sh
           bin/cogpu --help
+          npm --version
       - name: Run offline tests
         run: python3 -B -m unittest discover -s tests -v

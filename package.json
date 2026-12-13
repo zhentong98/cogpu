@@ -1,0 +1,30 @@
+{
+  "name": "cogpu",
+  "version": "0.1.0-beta.2",
+  "description": "Run Qwen4 on Google Colab GPUs from Claude Code on macOS over SSH",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zhentong98/cogpu.git"
+  },
+  "homepage": "https://github.com/zhentong98/cogpu#readme",
+  "bugs": "https://github.com/zhentong98/cogpu/issues",
+  "os": ["darwin"],
+  "bin": {
+    "cogpu": "bin/cogpu"
+  },
+  "files": [
+    "bin/cogpu",
+    "lib/chats.py",
+    "lib/metrics.py",
+    "lib/monitor.py",
+    "lib/runtimes.py",
+    "lib/ssh_bridge.py",
+    "SECURITY.md",
+    "README.zh-CN.md",
+    "CONTRIBUTING.md",
+    "docs/en/*.md",
+    "docs/zh-CN/*.md"
+  ],
+  "keywords": ["colab", "gpu", "qwen", "claude-code", "vllm", "llama.cpp"]
+}

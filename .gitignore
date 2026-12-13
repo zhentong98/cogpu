@@ -25,3 +25,4 @@
 !/docs/en/*.md
 !/docs/zh-CN/
 !/docs/zh-CN/*.md
+!/package.json
