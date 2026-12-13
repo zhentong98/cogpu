@@ -43,6 +43,19 @@ colab usage
 cogpu --status
 ```
 
+### 个人设置
+
+运行 `cogpu settings`，输入数字选择要修改的项目。按 **S** 保存，**Q** 放弃，**R** 后按 **S** 恢复默认。只想查看设置可运行 `cogpu config`。这些操作不会申请显卡。
+
+| 设置 | 首次安装 | 只改本次聊天 |
+| --- | --- | --- |
+| 模型 | 普通版（vLLM） | `--atomic` 或 `--normal` |
+| 上下文 | 自动 | A100 上的 AtomicChat 可用 `--context 128k` |
+| YOLO | 关闭 | `--bypass` 或 `--safe` |
+
+> [!WARNING]
+> YOLO 会跳过大部分权限确认，Claude Code 可直接在 Mac 上执行命令和修改文件。仅在隔离环境中使用。详见[个人设置](docs/zh-CN/usage.md#个人设置)。
+
 ### 第一次聊天
 
 建议先在空目录试用。下面这条命令会等待 A100，在新机器上直接下载模型，准备好后打开 Claude Code。

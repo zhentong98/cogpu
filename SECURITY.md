@@ -4,6 +4,10 @@
 
 Use [private vulnerability reporting](https://github.com/zhentong98/cogpu/security/advisories/new) for security issues. Never post raw logs, SSH keys, authorization links, session headers or conversation data. Only use trusted runtimes. Model inputs leave your Mac and Drive authorization may grant the VM access to unrelated files. Check all sessions before shutting down. The launcher manages the reserved names listed in the [README](README.md).
 
+## Local permissions
+
+The launcher leaves Claude Code permissions unchanged on a fresh install. Enabling YOLO can allow local command execution and file writes without most prompts across future projects. Use `cogpu --safe` for one manual session or `cogpu config bypass off` to disable the saved preference. Keep your settings file private.
+
 ## Trust boundaries
 
 | Boundary | What to review |
