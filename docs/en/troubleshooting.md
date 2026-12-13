@@ -16,6 +16,12 @@
 | Model mismatch | Check which model the original window runs | Use `--normal` or `--atomic` with the matching GPU |
 | SSH connection lost | `colab ssh --help` and `cogpu --status` | Check the CLI version and runtime identity. Keep host verification enabled |
 
+## Connection refused or SSH 429
+
+Keep the chat open and run `cogpu --status` in another terminal. A 429 can mean that Colab still considers the previous SSH connection active. The bridge retries on the original port at intervals up to 30 seconds without evicting another client or requesting a GPU. Initial startup has a separate timeout. A missing or replaced runtime or a host key mismatch stops reconnection.
+
+The GPU may still be billing. Check the previous action before retrying a message. The launcher never replays interrupted requests. To stop using the runtime, select the correct GPU with `cogpu --stop --gpu A100` and check `colab sessions`.
+
 ## Slow startup
 
 The clock includes allocation, download, integrity checks and runtime initialization. Drive restoration also transfers the entire model. For a fresh runtime, omit `--drive` to skip authorization and use a direct download. Changing flags does not cancel an upload already in progress.
