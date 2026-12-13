@@ -3,7 +3,8 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
-  test:
+  unix:
+    name: test (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -42,3 +43,19 @@ jobs:
         env:
           PYTHONUTF8: "1"
         run: python -B -m unittest -v tests.test_windows_e2e
+
+  # Branch protection requires this exact check name, including for matrix runs.
+  test:
+    name: test
+    needs: [unix, windows]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require every platform to pass
+        env:
+          UNIX_RESULT: ${{ needs.unix.result }}
+          WINDOWS_RESULT: ${{ needs.windows.result }}
+        run: |
+          echo "macOS and Ubuntu = $UNIX_RESULT, Windows = $WINDOWS_RESULT"
+          test "$UNIX_RESULT" = success && test "$WINDOWS_RESULT" = success

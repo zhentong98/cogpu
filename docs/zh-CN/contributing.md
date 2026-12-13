@@ -6,7 +6,8 @@
 
 | 文件 | 修改什么 |
 | --- | --- |
-| `bin/cogpu` | 命令、显卡分配、进度、内嵌 Colab Python 任务、推理转发和关机逻辑 |
+| `bin/cogpu` | 命令、显卡分配、进度、关机逻辑 |
+| `lib/windows.py`、`lib/remote/launch.py` | Windows 原生启动和共享的远端模型加载流程 |
 | `lib/chats.py` | 多个 Claude Code 窗口的登记、共享连接与退出 |
 | `lib/ssh_bridge.py` | 临时 SSH 身份、回环端口和重连 |
 | `lib/metrics.py`、`lib/monitor.py` | 远端采样、本机监控和已有会话回退 |
@@ -19,6 +20,15 @@
 `.gitignore` 默认忽略新文件，只放行列出的源代码和文档。添加新模块时显式更新允许列表。不要用强制添加绕过密钥、模型权重、日志或临时文件检查。
 
 ## 提交与测试
+
+[GitHub Actions](../../.github/workflows/test.yml) 在每次推送和 PR 时运行。macOS、Ubuntu 和 Windows 全部通过后，必需的 `test` 检查才通过。Windows 会在空白用户配置下安装 npm 压缩包，用模拟工具完成一次聊天。真实登录、显卡分配和长时间网络稳定性需要另行验证。
+
+在 PowerShell 中运行 Windows 离线测试。
+
+```powershell
+node --test tests/windows.test.cjs
+python -B -X utf8 -m unittest tests.test_windows_e2e tests.test_ssh_recovery
+```
 
 `main` 通过 PR 合并。使用小范围分支和英文提交信息。在工作树中运行下列命令，不会分配真实 GPU。测试需要本机可绑定临时回环端口。
 

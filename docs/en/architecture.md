@@ -4,7 +4,7 @@
 
 ```mermaid
 flowchart LR
-  subgraph Mac
+  subgraph Client
     A[Claude Code] --> B[Local SSH port]
   end
   subgraph Colab
@@ -17,8 +17,8 @@ flowchart LR
 ## Runtime lifecycle
 
 1. [Runtime selection](../../lib/runtimes.py) checks Colab assignments and local requests. A short lock protects registration. A second chat can reuse the model and SSH connection.
-2. [The launcher](../../bin/cogpu) prepares files on a new VM. It checks the existing model before reusing an older VM. Each job publishes progress independently of the polling connection.
-3. [SSH forwarding](../../lib/ssh_bridge.py) generates an ephemeral identity, binds a loopback port and checks the runtime identity on reconnect. The Mac verifies the model ID before opening Claude Code. During an established chat the bridge retries after 2, 4, 8, 16 and then 30 seconds, with no attempt limit. The delay resets after a minute of stable connectivity. Unknown identity only triggers further status checks. A confirmed missing or replaced VM or a failed host key check stops the bridge.
+2. The [Bash launcher](../../bin/cogpu) or [native Windows launcher](../../lib/windows.py) prepares files on a new VM. It checks the existing model before reusing an older VM. Each job publishes progress independently of the polling connection.
+3. [SSH forwarding](../../lib/ssh_bridge.py) generates an ephemeral identity, binds a loopback port and checks the runtime identity on reconnect. The client verifies the model ID before opening Claude Code. During an established chat the bridge retries after 2, 4, 8, 16 and then 30 seconds, with no attempt limit. The delay resets after a minute of stable connectivity. Unknown identity only triggers further status checks. A confirmed missing or replaced VM or a failed host key check stops the bridge.
 4. [Chat ownership](../../lib/chats.py) counts local clients per runtime. When the last client exits normally, a remote timer requests shutdown after the grace period. A verified reconnect cancels the timer.
 
 ## Pinned components

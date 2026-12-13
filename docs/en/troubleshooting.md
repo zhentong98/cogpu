@@ -20,6 +20,8 @@
 
 Keep the chat open and run `cogpu --status` in another terminal. A 429 can mean that Colab still considers the previous SSH connection active. The bridge retries on the original port at intervals up to 30 seconds without evicting another client or requesting a GPU. Initial startup has a separate timeout. A missing or replaced runtime or a host key mismatch stops reconnection.
 
+After an already-active SSH error, [Windows recovery](../../lib/ssh_recovery.py) can close a stale SSH forward it previously identified. It checks the runtime, local port and remote process before acting. If ownership is unclear, it keeps retrying. Avoid forcing a disconnect while another client may be active.
+
 The GPU may still be billing. Check the previous action before retrying a message. The launcher never replays interrupted requests. To stop using the runtime, select the correct GPU with `cogpu --stop --gpu A100` and check `colab sessions`.
 
 ## Slow startup
