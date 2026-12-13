@@ -22,15 +22,15 @@ Colab CLI 0.8.1 通过 `colab usage` 触发登录，凭据由系统钥匙串管�
 
 ### 用 npm 安装
 
-已安装 Node.js、npm 和 Git 的用户可直接从公开仓库安装。
+安装 Node.js 和 npm 后，运行以下命令。安装后的命令名仍是 `cogpu`。
 
 ```sh
-npm install -g github:zhentong98/cogpu
+npm install -g @chentong98/cogpu
 cogpu --version
 cogpu --help
 ```
 
-npm 会安装启动器和配套的 Python 模块。仍需自行安装 Colab CLI、Claude Code 和 Python 3.10 以上版本。安装过程不申请显卡。已经用源码安装的用户可用 `type -a cogpu` 检查终端优先使用哪个版本。
+也可改用 `npm install -g github:zhentong98/cogpu` 安装 GitHub 上的开发版。两种方式都会安装启动器和配套的 Python 模块。仍需自行安装 Colab CLI、Claude Code 和 Python 3.10 以上版本。安装过程不申请显卡。已经用源码安装的用户可用 `type -a cogpu` 检查终端优先使用哪个版本。
 
 ### 从源码安装
 
@@ -92,7 +92,7 @@ cogpu --wait -p '你好' --no-session-persistence
 
 ## 5. 更新、移动或卸载
 
-**npm 安装**可重复运行安装命令更新。卸载前请先关闭自己的运行时，再执行 `npm uninstall -g cogpu`。本机偏好和源码目录都会保留。
+**npm 安装**可重复运行安装命令更新。卸载前请先关闭自己的运行时，再执行 `npm uninstall -g @chentong98/cogpu`。本机偏好和源码目录都会保留。
 
 **源码安装**按下面的步骤处理。
 

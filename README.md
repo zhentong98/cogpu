@@ -4,7 +4,7 @@
 
 **Run Qwen4 on a Colab GPU from Claude Code on your Mac.**
 
-[![CI](https://github.com/zhentong98/cogpu/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/zhentong98/cogpu/actions/workflows/test.yml) &nbsp; [![MIT](https://img.shields.io/badge/license-MIT-2563eb)](LICENSE) &nbsp; ![macOS](https://img.shields.io/badge/macOS-beta-555)
+[![npm](https://img.shields.io/npm/v/%40chentong98%2Fcogpu?color=cb3837)](https://www.npmjs.com/package/@chentong98/cogpu) &nbsp; [![CI](https://github.com/zhentong98/cogpu/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/zhentong98/cogpu/actions/workflows/test.yml) &nbsp; [![MIT](https://img.shields.io/badge/license-MIT-2563eb)](LICENSE) &nbsp; ![macOS](https://img.shields.io/badge/macOS-beta-555)
 
 [Quick start](#quick-start) · [GPU choices](docs/en/hardware.md) · [Documentation](#documentation) · [简体中文](README.zh-CN.md)
 
@@ -23,15 +23,15 @@
 
 ### Install with npm
 
-With Node.js, npm and Git installed, run the following to install directly from the public GitHub repository.
+Install the public npm package with Node.js and npm. The command is `cogpu`.
 
 ```sh
-npm install -g github:zhentong98/cogpu
+npm install -g @chentong98/cogpu
 cogpu --version
 cogpu --help
 ```
 
-This installs the launcher and its Python modules. You still need the Colab CLI, Claude Code and Python 3.10+. No GPU is requested at install time. If you already installed from source, use `type -a cogpu` to check which copy your shell finds first.
+To install the development version directly from GitHub instead, use `npm install -g github:zhentong98/cogpu`. Both methods install the launcher and its Python modules. You still need the Colab CLI, Claude Code and Python 3.10+. No GPU is requested at install time. If you already installed from source, use `type -a cogpu` to check which copy your shell finds first.
 
 ### Install from source
 
