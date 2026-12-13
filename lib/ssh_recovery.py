@@ -65,8 +65,9 @@ def identify(session, local, remote):
 def release(session, local, remote, previous):
     if not previous:
         return False
+    # Windows may take just over two seconds to report WSAECONNREFUSED.
     try:
-        with socket.create_connection(("127.0.0.1", local), timeout=2):
+        with socket.create_connection(("127.0.0.1", local), timeout=6):
             return False
     except ConnectionRefusedError:
         return bool(inspect_remote(session, remote, previous))

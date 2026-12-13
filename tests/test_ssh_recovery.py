@@ -17,6 +17,7 @@ class RecoveryTests(unittest.TestCase):
             self.assertFalse(recovery.release("test", 1, 2, ""))
             inspect.assert_not_called()
             self.assertTrue(recovery.release("test", 1, 2, "token"))
+            self.assertGreater(connect.call_args.kwargs['timeout'], 2)
             inspect.assert_called_once_with("test", 2, "token")
 
     def test_remote_process_identity_and_activity(self):
