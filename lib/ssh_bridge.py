@@ -13,6 +13,11 @@ import sys
 import time
 
 
+if __package__:
+    from . import ssh_recovery
+else:
+    import ssh_recovery
+
 GONE = object()
 DELAYS = (2, 4, 8, 16, 30)
 
@@ -120,7 +125,7 @@ def wait_retry(seconds, active):
     return False
 
 
-def connect(folder, session, local, remote, active):
+def connect(folder, session, local, remote, active, ownership=None):
     args = command(session, folder / "identity", local, remote)
     log_path = folder / "ssh.log"
     connected = None
@@ -136,6 +141,8 @@ def connect(folder, session, local, remote, active):
                     if reachable(local):
                         connected = time.monotonic()
                         write_state(folder, "SSH 已连接")
+                        if ownership is not None:
+                            ownership[:] = [ssh_recovery.identify(session, local, remote)]
                     elif time.monotonic() - started >= 60:
                         break
                     next_probe = time.monotonic() + 2
@@ -158,6 +165,7 @@ def connect(folder, session, local, remote, active):
 def supervise(folder, session, expected, local, remote, active):
     """Keep one client port for the lifetime of the original owner."""
     failures = 0
+    ownership = [] if os.name == "nt" else None
     while active():
         current = endpoint(session)
         if not active():
@@ -169,7 +177,7 @@ def supervise(folder, session, expected, local, remote, active):
         if current == expected:
             write_state(folder, f"SSH 正在连接（第 {failures + 1} 次）")
             try:
-                stable, tail = connect(folder, session, local, remote, active)
+                stable, tail = connect(folder, session, local, remote, active, ownership)
             except OSError:
                 stable, tail = False, b""
             if not active():
@@ -182,6 +190,14 @@ def supervise(folder, session, expected, local, remote, active):
             reason = "连接中断"
             if b"http 429" in tail or b"already-active ssh" in tail:
                 reason = "Colab 仍有 SSH 连接占用（429）"
+                # Only recover a known forward after its local SSH process exited.
+                # A different runtime, unknown owner or busy port must fail closed.
+                if (ownership and ownership[0] and b"already-active ssh" in tail
+                        and endpoint(session) == expected and active()
+                        and ssh_recovery.release(session, local, remote, ownership[0])):
+                    ownership.clear()
+                    failures = 0
+                    reason = "已清理本次会话的失效连接"
             elif b"address already in use" in tail:
                 reason = "本机端口被占用"
         delay = DELAYS[min(failures, len(DELAYS) - 1)]

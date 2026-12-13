@@ -28,6 +28,7 @@
     "lib/monitor.py",
     "lib/runtimes.py",
     "lib/ssh_bridge.py",
+    "lib/ssh_recovery.py",
     "SECURITY.md",
     "README.zh-CN.md",
     "CONTRIBUTING.md",
