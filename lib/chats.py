@@ -194,7 +194,7 @@ def check_join(folder, gpu, wait, model):
         raise RuntimeError(f"其他窗口正在使用 {selected[0]}。请用 {hint} 加入，原窗口不受影响。")
 
 
-def register(gpu, wait, drive, model, context="auto"):
+def register(gpu, wait, drive, model, context="auto", wait_minutes="60"):
     with gate():
         folder = active()
         if folder is not None and (folder/"closing").exists():
@@ -209,7 +209,7 @@ def register(gpu, wait, drive, model, context="auto"):
             (folder/"request").write_text(f"{gpu} {wait} {model}")
             args = [str(LAUNCHER), "--gpu", gpu, "--model", model, "--context", context]
             if wait == "yes":
-                args.append("--wait")
+                args.extend(["--wait",wait_minutes])
             if drive == "yes":
                 args.append("--drive")
             with (folder/"startup").open("wb") as logs:
@@ -326,7 +326,7 @@ def select_session(cards, gpu, wait, model):
     return waiting or fallback
 
 
-def chat(gpu, wait, drive, model, context, *args):
+def chat(gpu, wait, drive, model, context, wait_minutes, *args):
     global SESSION, HOME, ACTIVE
     print("正在核对现有显卡…",file=sys.stderr)
     with runtimes.routing():
@@ -338,7 +338,7 @@ def chat(gpu, wait, drive, model, context, *args):
             gpu = cards[SESSION]
         if SESSION not in cards and cards:
             print(f"保留已有显卡，单独申请 {gpu}。多台机器会分别计费。",file=sys.stderr)
-        folder, proc = register(gpu, wait, drive, model, context)
+        folder, proc = register(gpu, wait, drive, model, context, wait_minutes)
     if proc == "legacy":
         raise RuntimeError("旧连接无法确认模型，请先退出旧窗口。")
     try:

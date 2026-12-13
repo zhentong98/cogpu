@@ -1,21 +1,28 @@
 """Local cogpu preferences. Never import the runtime client or start a GPU."""
 import json
+import re
 from pathlib import Path
 import sys
 import tempfile
 
 ROOT = Path.home()/".local/share/cogpu"
 FILE = ROOT/"settings.json"
-DEFAULTS = {"model": "normal", "context": "auto", "bypass": "off"}
+DEFAULTS = {"model": "normal", "context": "auto", "bypass": "off", "wait": "60"}
 OPTIONS = {"model": ("normal", "atomic"), "context": ("auto", "64k", "128k", "192k", "256k"),
            "bypass": ("off", "on")}
 WARNING = ("YOLO skips most Claude Code permission prompts. Commands and file changes run on your Mac.\n"
            "YOLO 会跳过大部分权限确认，可直接执行本机命令和改写文件。仅在隔离环境中使用。")
 
 
+def valid_minutes(value):
+    return isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,5}", value) is not None
+
+
 def validate(settings):
     if not isinstance(settings, dict) or set(settings) != set(DEFAULTS):
         raise ValueError("Invalid preferences. Run cogpu config reset to restore defaults.")
+    if not valid_minutes(settings["wait"]):
+        raise ValueError("Wait must be a positive whole number of minutes (1 to 999999).")
     for key, choices in OPTIONS.items():
         if settings[key] not in choices:
             raise ValueError(f"Invalid {key}. Choose {' / '.join(choices)} or use cogpu config reset.")
@@ -26,7 +33,11 @@ def load():
     if FILE.is_symlink():
         raise ValueError("Refusing a symlinked settings.json")
     if FILE.exists():
-        return validate(json.loads(FILE.read_text(encoding="utf-8")))
+        data = json.loads(FILE.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            # Settings saved before beta.6 have no wait field.
+            data.setdefault("wait", DEFAULTS["wait"])
+        return validate(data)
     legacy = ROOT/"default-model"
     data = DEFAULTS.copy()
     if legacy.is_file():
@@ -56,7 +67,8 @@ def show(settings):
     print("\n  cogpu  /  Settings · 本机设置\n")
     print(f"  1  Model     默认模型    {model}")
     print(f"  2  Context   上下文      {ctx}")
-    print(f"  3  YOLO      跳过确认    {settings['bypass'].upper()}\n")
+    print(f"  3  YOLO      跳过确认    {settings['bypass'].upper()}")
+    print(f"  4  Wait      等卡上限    {settings['wait']} min · 仅限 --wait\n")
     if settings["model"]=="atomic":
         print(f"  AtomicChat · A100 {limit}  /  其他显卡 64K · Other GPUs 64K")
     else:
@@ -87,6 +99,12 @@ def menu():
             save(draft)
             print("  Saved · 设置已保存，下次打开聊天生效。")
             return
+        elif choice=="4":
+            value = input("  Minutes for --wait / 等卡分钟数 [例如 90] > ").strip()
+            if valid_minutes(value):
+                draft["wait"] = value
+            elif value:
+                print("  请输入正整数分钟 / Enter 1 to 999999 minutes.")
         elif choice in ("1","2","3"):
             key = {"1":"model","2":"context","3":"bypass"}[choice]
             values = OPTIONS[key]
@@ -103,11 +121,11 @@ def menu():
 def main(args):
     if args==["resolve"]:
         data=load()
-        print(data["model"],data["context"],data["bypass"])
+        print(data["model"],data["context"],data["bypass"],data["wait"])
     elif args==["summary"]:
         data=load()
         label="AtomicChat" if data["model"]=="atomic" else "Qwen4 AWQ (vLLM)"
-        print(f"Local default: {label} | context {data['context']} | YOLO {data['bypass']}")
+        print(f"Local default: {label} | context {data['context']} | YOLO {data['bypass']} | wait {data['wait']} min")
     elif args==["menu"] and sys.stdin.isatty() and sys.stdout.isatty():
         menu()
     elif args in (["show"],["menu"]):
@@ -115,7 +133,7 @@ def main(args):
     elif args==["reset"]:
         save(DEFAULTS)
         show(DEFAULTS)
-    elif len(args)==3 and args[0]=="set" and args[1] in OPTIONS:
+    elif len(args)==3 and args[0]=="set" and args[1] in DEFAULTS:
         _,key,value=args
         data = load()
         data[key]=value.lower()
@@ -125,7 +143,7 @@ def main(args):
         save(data)
         show(data)
     else:
-        raise ValueError("Usage: cogpu settings | cogpu config [reset | model normal|atomic | context auto|64k|128k|192k|256k | bypass on|off]")
+        raise ValueError("Usage: cogpu settings | cogpu config [reset | model normal|atomic | context auto|64k|128k|192k|256k | bypass on|off | wait MINUTES]")
 
 
 if __name__=="__main__":

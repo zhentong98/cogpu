@@ -220,7 +220,7 @@ echo OK
             result = self.invoke("config", key, value)
             self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(settings.stat().st_mode & 0o777,0o600)
-        expected = {"model":"atomic","context":"128k","bypass":"on"}
+        expected = {"model":"atomic","context":"128k","bypass":"on","wait":"60"}
         self.assertEqual(json.loads(settings.read_text()),expected)
         for args in [("config","bypass","maybe"), ("config","model","bad"),
                      ("config","context","512k"), ("--bypass","--safe"),
@@ -232,7 +232,7 @@ echo OK
         settings.write_text("broken")
         self.assertNotEqual(self.invoke().returncode,0)
         self.assertEqual(self.invoke("config","reset").returncode,0)
-        self.assertEqual(json.loads(settings.read_text()),{"model":"normal","context":"auto","bypass":"off"})
+        self.assertEqual(json.loads(settings.read_text()),{"model":"normal","context":"auto","bypass":"off","wait":"60"})
         self.assertFalse(self.log.exists())
 
     def test_permissions_and_context_do_not_leak_between_chats(self):
@@ -297,6 +297,75 @@ echo OK
         self.assertIn("CC_CONTEXT=262144",events)
         self.assertIn("new -s cogpu-a100 --gpu A100",events)
         self.assertEqual(result.stdout.strip(),"--model qwen4-atomic --resume old-id")
+
+    def test_wait_override_and_legacy_settings(self):
+        self.fake_runtime()
+        self.stub("claude", 'echo "$@"')
+        path = self.home/".local/share/cogpu/settings.json"
+        old = {"model":"atomic","context":"128k","bypass":"on"}
+        path.write_text(json.dumps(old))
+        self.assertIn("60 min",self.invoke("config").stdout)
+        self.assertEqual(json.loads(path.read_text()),old)
+        self.assertEqual(self.invoke("config","wait","95").returncode,0)
+        self.assertEqual(json.loads(path.read_text()),dict(old,wait="95"))
+        self.assertFalse(self.log.exists())
+        for options,minutes in [(["--wait"],95),(["--wait","75"],75),(["--wait=120"],120)]:
+            result = self.invoke("--gpu","A100",*options,"--","-p","a b")
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertIn(f"最多等 {minutes} 分钟",result.stderr)
+            self.assertEqual(result.stdout.strip(),"--model qwen4-atomic --dangerously-skip-permissions -p a b")
+            self.assertIn("95 min",self.invoke("config").stdout)
+        result = self.invoke("--gpu","A100","--","--wait","70")
+        self.assertNotIn("最多等",result.stderr)
+        self.assertIn("--wait 70",result.stdout)
+
+    def test_bad_wait_values_never_call_colab(self):
+        self.stub("colab", 'touch "$HOME/events"; exit 1')
+        for value in ("0","-1","1.2","1h","","08","9999999999999","1+1"):
+            for options in (["--wait",value],["--wait="+value],["config","wait",value]):
+                self.assertNotEqual(self.invoke(*options).returncode,0,options)
+        self.assertFalse(self.log.exists())
+
+    def simulate_allocations(self, failures):
+        self.fake_runtime()
+        self.stub("claude", 'echo "$@"')
+        self.stub("sleep", 'if [[ "$1" -ge 60 ]] 2>/dev/null; then echo "pause $1" >> "$HOME/events"; fi; /bin/sleep .03')
+        script = self.home/"bin/colab"
+        lines = ["  new)", '    echo "retries=$COLAB_CLI_ASSIGN_RETRIES" >> "$HOME/events"',
+                 """    case $(grep -c '^new ' "$HOME/events") in"""]
+        for i,message in enumerate(failures,1):
+            lines.append(f'      {i}) echo "{message}" >&2; exit 1 ;;')
+        lines += ['    esac', '    echo "$5" > "$HOME/$3.card" ;;']
+        script.write_text(script.read_text().replace('  new) echo "$5" > "$HOME/$3.card" ;;', "\n".join(lines)))
+
+    def test_429_pauses_round_and_backs_off(self):
+        self.simulate_allocations(["Too Many Requests","HTTP 429 Retry-After: 300","HTTP 429","HTTP 429","HTTP 429"])
+        result = self.invoke("--wait")
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn("最多等 60 分钟",result.stderr)
+        lines=self.log.read_text().splitlines()
+        self.assertEqual([l for l in lines if l.startswith("pause ")],
+                         ["pause 120","pause 300","pause 480","pause 600","pause 600"])
+        self.assertEqual([l.split()[-1] for l in lines if l.startswith("new ")],["G4"]*6)
+        self.assertEqual(lines.count("retries=0"),6)
+        self.assertNotIn("stop -s",self.log.read_text())
+
+    def test_503_moves_to_next_card_then_waits_one_minute(self):
+        self.simulate_allocations(["HTTP 503","HTTP 503"])
+        result = self.invoke("--wait","90")
+        self.assertEqual(result.returncode,0,result.stderr)
+        lines=self.log.read_text().splitlines()
+        self.assertEqual([l for l in lines if l.startswith("pause ")],["pause 60"])
+        self.assertEqual([l.split()[-1] for l in lines if l.startswith("new ")],["G4","A100","G4"])
+
+    def test_short_deadline_does_not_retry_or_stop(self):
+        self.simulate_allocations(["HTTP 429 Retry-After: 300"])
+        result = self.invoke("--wait","2")
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn("上限 2 分钟",result.stderr)
+        lines=self.log.read_text().splitlines()
+        self.assertEqual(sum(l.startswith("new ") for l in lines),1)
+        self.assertFalse(any(l.startswith(("stop ","pause ")) for l in lines))
 
     def test_drive_requires_opt_in(self):
         self.fake_runtime()
