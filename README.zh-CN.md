@@ -1,12 +1,18 @@
 <div align="center">
 
+<img src="https://raw.githubusercontent.com/zhentong98/cogpu/main/docs/assets/cogpu.svg" width="76" alt="">
+
 # cogpu
 
-**在 Windows 或 macOS 上使用 Claude Code，让 Colab 显卡运行 Qwen4。**
+**本机用 Claude Code，Google Colab 跑 Qwen4。电脑无需独立显卡。**
 
 [![npm](https://img.shields.io/npm/v/%40chentong98%2Fcogpu?color=cb3837)](https://www.npmjs.com/package/@chentong98/cogpu) &nbsp; [![CI](https://github.com/zhentong98/cogpu/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/zhentong98/cogpu/actions/workflows/test.yml) &nbsp; [![MIT](https://img.shields.io/badge/license-MIT-2563eb)](LICENSE) &nbsp; ![Windows](https://img.shields.io/badge/Windows-experimental-0078d4) &nbsp; ![macOS](https://img.shields.io/badge/macOS-beta-555)
 
 [快速开始](#快速开始) · [显卡选择](docs/zh-CN/hardware.md) · [文档导航](#文档导航) · [English](README.md)
+
+需要符合条件的付费 Colab 方案和可用计算单位。下方演示的两条命令只检查本机环境并列出支持的显卡，不申请 GPU。
+
+<img src="https://raw.githubusercontent.com/zhentong98/cogpu/main/docs/assets/preview.gif" width="800" alt="本地命令演示，cogpu doctor 检查依赖，cogpu --gpu 列出显卡选项">
 
 </div>
 

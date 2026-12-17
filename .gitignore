@@ -39,3 +39,7 @@
 !/lib/progress.py
 !/lib/remote/
 !/lib/remote/*.py
+!/docs/assets/
+!/docs/assets/cogpu.svg
+!/docs/assets/preview.gif
+!/docs/assets/social.png
