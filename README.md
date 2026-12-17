@@ -1,16 +1,22 @@
 <div align="center">
 
+<img src="https://raw.githubusercontent.com/zhentong98/cogpu/main/docs/assets/cogpu.svg" width="76" alt="">
+
 # cogpu
 
-**Run Qwen4 on a Colab GPU from Claude Code on macOS or Windows.**
+**Use Claude Code on your computer. Run Qwen4 on Google Colab. No local GPU required.**
 
 [![npm](https://img.shields.io/npm/v/%40chentong98%2Fcogpu?color=cb3837)](https://www.npmjs.com/package/@chentong98/cogpu) &nbsp; [![CI](https://github.com/zhentong98/cogpu/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/zhentong98/cogpu/actions/workflows/test.yml) &nbsp; [![MIT](https://img.shields.io/badge/license-MIT-2563eb)](LICENSE) &nbsp; ![Windows](https://img.shields.io/badge/Windows-experimental-0078d4) &nbsp; ![macOS](https://img.shields.io/badge/macOS-beta-555)
 
 [Quick start](#quick-start) · [GPU choices](docs/en/hardware.md) · [Documentation](#documentation) · [简体中文](README.zh-CN.md)
 
+Running a model requires an eligible paid Colab plan with compute units. The two commands below check local dependencies and list supported GPUs without requesting one.
+
+<img src="https://raw.githubusercontent.com/zhentong98/cogpu/main/docs/assets/preview.gif" width="800" alt="Local demo of cogpu doctor checking dependencies and cogpu --gpu listing GPU options">
+
 </div>
 
-**macOS beta · native Windows (experimental).** The command help is in English. Most runtime messages are in Chinese. Both English and Chinese guides are available. This independent project uses third-party model builds.
+**macOS beta · native Windows (experimental).** cogpu requests a GPU, starts the model server and connects your local Claude Code session over SSH. The command help is in English. Most runtime messages are in Chinese. Both English and Chinese guides are available. This independent project uses third-party model builds.
 
 ## Before you start
 
