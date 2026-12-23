@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cogpu</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ffc233'/%3E%3Cpath d='M16 7v9M10.6 10.2a8 8 0 1 0 10.8 0' fill='none' stroke='%23182430' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<style nonce="NONCE">
+:root {
+  color-scheme: dark;
+  --wall: #121b24; --panel: #1b2732; --raised: #263542; --line: #344554;
+  --ink: #f3f6f8; --soft: #a9b8c4; --lamp: #ffc233; --lamp-ink: #241a00; --alert: #ff9d85;
+  --glow: 0;
+  font: 16px/1.55 "Avenir Next", "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", system-ui, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; }
+body { min-height: 100vh; background: var(--wall); color: var(--ink); display: grid; place-items: center; padding: 24px; }
+main { width: min(960px, 100%); display: grid; grid-template-columns: 1.05fr 1fr; gap: 16px; }
+section { background: var(--panel); border-radius: 24px; padding: 28px; min-width: 0; }
+button { font: inherit; color: inherit; border: 0; cursor: pointer; }
+button:disabled { cursor: default; }
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+[hidden] { display: none !important; }
+
+#machine { grid-row: span 2; min-height: 560px; display: flex; flex-direction: column; align-items: center; text-align: center; position: relative; overflow: hidden; }
+#machine::before { content: ""; position: absolute; inset: 0; background: radial-gradient(circle at 50% 222px, #ffc23352, transparent 62%); opacity: var(--glow); transition: opacity .9s; pointer-events: none; }
+#machine > * { position: relative; }
+#dial { width: 264px; height: 264px; margin: 28px 0 24px; display: grid; place-items: center; }
+#dial svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.track { fill: none; stroke: var(--raised); stroke-width: 14; }
+#arc { fill: none; stroke: var(--lamp); stroke-width: 14; stroke-linecap: round; transform: rotate(-90deg); transform-origin: center; stroke-dasharray: 0 100; transition: stroke-dasharray .6s; }
+.busy #arc { animation: turn 2.4s linear infinite; }
+@keyframes turn { to { transform: rotate(270deg); } }
+#power { width: 188px; height: 188px; border-radius: 50%; background: var(--raised); display: grid; place-content: center; justify-items: center; gap: 10px; font-size: 20px; font-weight: 600; box-shadow: inset 0 2px 0 #ffffff14, 0 14px 30px #0006; transition: background .5s, color .5s, transform .1s; }
+#power:active:not(:disabled) { transform: scale(.97); }
+#power svg { position: static; width: 46px; height: 46px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
+.lit #power { background: var(--lamp); color: var(--lamp-ink); }
+#power:disabled { opacity: .65; }
+h1 { font-size: 26px; line-height: 1.3; font-weight: 600; }
+h2 { font-size: 18px; font-weight: 600; }
+p { color: var(--soft); }
+#detail { text-wrap: balance; min-height: 3.1em; max-width: 40ch; margin-top: 6px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+#error { color: var(--alert); margin-top: 4px; max-width: 38ch; overflow-wrap: anywhere; }
+
+#choice { border: 0; padding: 0; margin-top: auto; padding-top: 20px; width: 100%; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+#choice label { position: relative; background: var(--raised); border-radius: 16px; padding: 12px 10px; cursor: pointer; }
+#choice input { position: absolute; opacity: 0; }
+#choice b { display: block; font-weight: 600; }
+#choice span { color: var(--soft); font-size: 14px; }
+#choice label:has(:checked) { background: var(--lamp); color: var(--lamp-ink); }
+#choice label:has(:checked) span { color: inherit; }
+#choice label:has(:focus-visible) { outline: 3px solid var(--ink); outline-offset: 3px; }
+
+#talk { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+#folder { color: var(--ink); overflow-wrap: anywhere; }
+#chat { margin-top: auto; width: 100%; padding: 15px 20px; border-radius: 16px; background: var(--ink); color: #14202b; font-weight: 600; font-size: 18px; }
+#chat:disabled { background: var(--raised); color: var(--soft); }
+dl { display: grid; grid-template-columns: 1fr auto; margin-top: 10px; }
+dt, dd { padding: 11px 0; border-top: 1px solid var(--line); }
+dt { color: var(--soft); }
+dd { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+dt:first-of-type, dd:first-of-type { border: 0; }
+#others { color: var(--lamp); margin-top: 8px; }
+
+dialog { margin: auto; width: min(400px, calc(100% - 48px)); border: 0; border-radius: 24px; padding: 28px; background: var(--raised); color: var(--ink); }
+dialog::backdrop { background: #060b10b3; }
+dialog p { margin: 8px 0 24px; }
+dialog form { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+dialog button { padding: 13px; border-radius: 14px; background: var(--line); font-weight: 600; }
+dialog button[value=yes] { background: var(--lamp); color: var(--lamp-ink); }
+@media (max-width: 760px) { body { padding: 12px; place-items: start center; } main { grid-template-columns: 1fr; } #machine { grid-row: auto; min-height: 0; } section { padding: 22px; } #chat { margin-top: 12px; } }
+@media (prefers-reduced-motion: reduce) { *, *::before { transition: none !important; } .busy #arc { animation-duration: 12s; } }
+</style>
+</head>
+<body>
+<main>
+  <section id="machine" aria-label="GPU">
+    <div id="dial">
+      <svg viewBox="0 0 264 264" aria-hidden="true"><circle class="track" cx="132" cy="132" r="122"/><circle id="arc" cx="132" cy="132" r="122" pathLength="100"/></svg>
+      <button id="power" type="button" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9M7 6.3a8 8 0 1 0 10 0"/></svg><span id="action"></span></button>
+    </div>
+    <div role="status"><h1 id="title"></h1><p id="detail"></p></div>
+    <p id="error" role="alert" hidden></p>
+    <fieldset id="choice"></fieldset>
+  </section>
+  <section id="talk">
+    <h2 data-t="talk"></h2>
+    <p id="about"></p>
+    <p id="folder"></p>
+    <p id="asks"></p>
+    <button id="chat" type="button" disabled data-t="chat"></button>
+  </section>
+  <section>
+    <h2 data-t="cost"></h2>
+    <dl><dt data-t="balance"></dt><dd id="balance"></dd><dt data-t="rate"></dt><dd id="rate"></dd><dt data-t="left"></dt><dd id="left"></dd></dl>
+    <p id="others" hidden></p>
+  </section>
+</main>
+<dialog id="ask"><h2 data-t="sure"></h2><p data-t="sureText"></p><form method="dialog"><button value="no" data-t="keep"></button><button value="yes" data-t="turnOff"></button></form></dialog>
+<script nonce="NONCE">
+const chinese = navigator.language.startsWith('zh');
+const T = chinese ? {
+  turnOn: '开机', turnOff: '关机', cancel: '取消', keep: '继续用', talk: '聊天', chat: '开始聊天', cost: '费用',
+  balance: '余额', rate: '现在每小时', left: '照这样还能用', units: n => `${n} 单位`, hours: n => `约 ${n} 小时`, none: '没有在扣费', soon: '正在更新',
+  sure: '现在关机？', sureText: '这张卡上正在进行的聊天都会结束。对话记录留在你的电脑上。',
+  checking: ['正在查看显卡', '通常几秒钟。'], off: ['显卡已关', '现在没有扣费。选一张显卡，按开机。'],
+  waiting: ['正在等空卡', '拿到显卡前不扣费。'], preparing: ['正在准备模型', '显卡已经开始计费。'],
+  ready: ['可以聊天了', n => `${n} 分钟没有聊天会自动关机。`], kept: ['显卡还开着', '正在计费。可以继续聊天，或关机。'],
+  stopping: ['正在关机', '等 Google 确认后才算关好。'], lost: ['控制页已断开', '终端里的 cogpu web 已停止。请重新运行它。'],
+  resume: '继续使用', about: m => `用 ${m} 在 OpenCode 网页里聊天，可以读写这个文件夹：`,
+  asks: '改文件或运行命令前会先问你。', free: '改文件和运行命令前不会问你。', others: n => `另外还有 ${n} 张显卡在计费。在终端运行 cogpu --status 查看。`,
+  cards: {A100: '较快，每小时约 9.6 单位', L4: '省钱，每小时约 2.7 单位'}
+} : {
+  turnOn: 'Turn on', turnOff: 'Turn off', cancel: 'Cancel', keep: 'Keep it on', talk: 'Chat', chat: 'Start chatting', cost: 'Cost',
+  balance: 'Balance', rate: 'Now, per hour', left: 'Lasts at this rate', units: n => `${n} units`, hours: n => `About ${n} hours`, none: 'Nothing is billing', soon: 'Updating',
+  sure: 'Turn off now?', sureText: 'Every chat on this GPU ends. Your conversations stay on this computer.',
+  checking: ['Looking for your GPU', 'This takes a few seconds.'], off: ['The GPU is off', 'Nothing is billing. Pick a GPU and turn it on.'],
+  waiting: ['Waiting for a free GPU', 'Billing starts once you get one.'], preparing: ['Preparing the model', 'The GPU is billing now.'],
+  ready: ['Ready to chat', n => `Turns off after ${n} minutes without a chat.`], kept: ['The GPU is still on', 'It is billing. Keep chatting or turn it off.'],
+  stopping: ['Turning off', 'Waiting for Google to confirm.'], lost: ['Disconnected', 'cogpu web has stopped in your terminal. Run it again.'],
+  resume: 'Use it again', about: m => `Chat with ${m} in OpenCode. It can read and write this folder:`,
+  asks: 'It asks before it changes files or runs commands.', free: 'It changes files and runs commands without asking.', others: n => `${n} more GPU billing. Run cogpu --status in a terminal.`,
+  cards: {A100: 'Faster, 9.6 units/hour', L4: 'Cheaper, 2.7 units/hour'}
+};
+const $ = id => document.getElementById(id);
+const put = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
+document.documentElement.lang = chinese ? 'zh-CN' : 'en';
+for (const node of document.querySelectorAll('[data-t]')) node.textContent = T[node.dataset.t];
+let now = {phase: 'checking', cards: []}, sending = false, misses = 0;
+
+function draw() {
+  const {phase} = now, busy = ['waiting', 'preparing', 'stopping', 'checking'].includes(phase);
+  const lit = ['preparing', 'ready', 'kept'].includes(phase);
+  const [title, detail] = T[phase];
+  $('machine').className = `${busy && now.percent == null ? 'busy' : ''} ${lit ? 'lit' : ''}`;
+  $('machine').style.setProperty('--glow', lit ? 1 : 0);
+  $('arc').style.opacity = busy || lit ? 1 : 0;  // A round cap draws a dot even at zero length.
+  $('arc').style.strokeDasharray = `${now.percent ?? (busy ? 18 : lit ? 100 : 0)} 100`;
+  put('title', now.card && lit ? (chinese ? `${title}（${now.card}）` : `${title} (${now.card})`) : title);
+  put('detail', phase === 'ready' ? detail(Math.ceil(now.idle / 60)) : chinese && now.text ? `${now.text}。${detail}` : now.percent != null ? `${now.percent}%. ${detail}` : detail);
+  put('error', now.error || ''); $('error').hidden = !now.error;
+  put('action', phase === 'waiting' ? T.cancel : lit || phase === 'stopping' ? T.turnOff : T.turnOn);
+  $('power').disabled = sending || ['checking', 'stopping', 'lost'].includes(phase);
+  $('choice').hidden = phase !== 'off';
+  $('chat').disabled = sending || !['ready', 'kept'].includes(phase);
+  put('chat', phase === 'kept' ? T.resume : T.chat);
+  if (now.folder) { put('about', T.about(now.model)); put('folder', now.folder); put('asks', now.asks ? T.asks : T.free); }
+  put('balance', now.balance == null ? '…' : T.units(now.balance.toFixed(1)));
+  put('rate', now.rate == null ? '…' : now.rate ? T.units(now.rate.toFixed(2)) : lit || phase === 'stopping' ? T.soon : T.none);
+  put('left', now.rate ? T.hours((now.balance / now.rate).toFixed(1)) : '–');
+  $('others').hidden = !(now.others > 0); put('others', now.others > 0 ? T.others(now.others) : '');
+  if (!$('choice').children.length && now.cards.length) for (const card of now.cards) {
+    const label = document.createElement('label'), input = document.createElement('input'), name = document.createElement('b'), note = document.createElement('span');
+    Object.assign(input, {type: 'radio', name: 'gpu', value: card, checked: card === (now.cards.includes(now.chosen) ? now.chosen : now.cards[0])});
+    name.textContent = card; note.textContent = T.cards[card] || '';
+    label.append(input, name, note); $('choice').append(label);
+  }
+}
+async function look() {
+  try {
+    const answer = await fetch('/state');
+    if (!answer.ok) throw 0;
+    now = await answer.json(); misses = 0;
+  } catch { if (++misses > 2) now = {...now, phase: 'lost', percent: null, text: '', error: ''}; }
+  draw();
+}
+async function send(path, body = {}) {
+  sending = true; draw();
+  try {
+    const answer = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    const data = await answer.json();
+    if (!answer.ok) throw new Error(data.error);
+    return data;
+  } finally { sending = false; await look(); }
+}
+const turnOn = () => send('/on', {gpu: document.querySelector('[name=gpu]:checked')?.value}).catch(show);
+const show = error => { now.error = error.message; draw(); };
+$('power').onclick = () => {
+  if (now.phase === 'off') turnOn();
+  else if (now.phase === 'waiting') send('/off').catch(show);
+  else $('ask').showModal();
+};
+$('ask').onclose = () => { if ($('ask').returnValue === 'yes') send('/off').catch(show); $('ask').returnValue = ''; };
+$('chat').onclick = async () => {
+  if (now.phase === 'kept') return turnOn();
+  const tab = window.open('', '_blank');  // Browsers block a tab that opens after the answer.
+  try { const {url} = await send('/chat'); if (tab) { tab.opener = null; tab.location = url; } else location = url; }
+  catch (error) { tab?.close(); show(error); }
+};
+draw(); look(); setInterval(look, 2000);
+</script>
+</body>
+</html>

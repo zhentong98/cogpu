@@ -265,7 +265,7 @@ def leave(folder, proc, seen):
         raise RuntimeError("连接服务没有正常结束，请用 cogpu --status 检查。")
 
 
-def run_client(tmp, model, args, context="auto", agent="claude", mode=None):
+def run_client(tmp, model, args, context="auto", agent="claude", mode=None, launch=None):
     port = int((Path(tmp)/"port").read_text())
     header = (Path(tmp)/"header").read_text().strip()
     if not 1 <= port <= 65535 or not re.fullmatch(r"X-CC-Session: [0-9a-f]{64}",header):
@@ -282,7 +282,7 @@ def run_client(tmp, model, args, context="auto", agent="claude", mode=None):
     for key in ["NO_PROXY","no_proxy"]:
         env[key]="127.0.0.1,localhost,"+env.get(key,"")
     start=time.monotonic()
-    child = sp.Popen([agents.WINDOWS and agents.find(agent) or agent, *args],env=env)
+    child = (launch or sp.Popen)([agents.WINDOWS and agents.find(agent) or agent, *args],env=env)
     while True:
         try:
             rc = child.wait()
@@ -319,7 +319,7 @@ def select_session(cards, gpu, wait, model):
     return waiting or fallback
 
 
-def chat(gpu, wait, drive, model, context, wait_minutes, *args, agent="claude", mode=None):
+def chat(gpu, wait, drive, model, context, wait_minutes, *args, agent="claude", mode=None, launch=None):
     print("正在核对现有显卡…",file=sys.stderr)
     requested = gpu
     deadline = time.monotonic() + min(130, int(wait_minutes)*60)
@@ -360,6 +360,6 @@ def chat(gpu, wait, drive, model, context, wait_minutes, *args, agent="claude", 
         if selected != model:
             raise RuntimeError("无法核对当前模型，请检查原窗口。")
         print(f"已连接 {actual}，正在打开 {agents.AGENTS[agent].title}。",file=sys.stderr)
-        return run_client(tmp, model, args, context if actual == "A100" else "auto", agent, mode)
+        return run_client(tmp, model, args, context if actual == "A100" else "auto", agent, mode, launch)
     finally:
         leave(folder, proc, seen)

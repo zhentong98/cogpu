@@ -127,7 +127,7 @@ progress.sync_status = lambda *args: "NONE"
 def fake_supervisor(directory, session, endpoint, local, remote, active):
     app.ssh_bridge.wait_retry(30, active)
 app.ssh_bridge.supervise = fake_supervisor
-app.chats.model_info = lambda *a: {"id": app.NORMAL}
+app.chats.model_info = lambda *a: {"id": app.models.NORMAL}
 if __name__ == "__main__":
     sys.exit(app.main(sys.argv[1:]))
 globals().update(vars(app))

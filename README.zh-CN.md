@@ -113,6 +113,7 @@ cogpu --status
 | 继续用现有显卡，没有就先试 A100，再试 L4 | `cogpu` |
 | 本地查看支持的显卡 | `cogpu --gpu` |
 | 改用 OpenCode 或 Codex 聊天 | `cogpu opencode`、`cogpu codex` |
+| 用网页开关显卡、看费用，在 OpenCode 里聊天 | `cogpu web` |
 | 等待 A100，默认最多 60 分钟 | `cogpu --wait` |
 | 在新机器上启用云盘缓存 | `cogpu --drive` |
 | 保存以后等卡的上限为 90 分钟 | `cogpu config wait 90` |

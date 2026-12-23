@@ -45,6 +45,8 @@ def opencode(url, key, model, limit, mode, flags, args):
     if mode == "off":
         config["permission"] = {"*": "ask"}
     # The shared background service would ignore this environment. Flags follow the subcommand.
+    if args and args[0] == "serve":  # Always a private server. It asks or not as the configuration says.
+        return list(args), {"OPENCODE_CONFIG_CONTENT": json.dumps(config)}
     split = 1 if args and not args[0].startswith("-") else 0
     return [*args[:split], "--standalone", *flags, *args[split:]], {"OPENCODE_CONFIG_CONTENT": json.dumps(config)}
 

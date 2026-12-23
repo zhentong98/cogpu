@@ -194,6 +194,15 @@ def main(argv):
             raise ValueError("请运行 cogpu check 作者/模型，例如 cogpu check unsloth/Qwen3.8-27B-GGUF")
         print(models.report(models.check(argv[1])))
         return 0
+    if command == "web":
+        opt = options(argv[1:], "opencode")
+        if opt.args or opt.action != "chat":
+            raise ValueError("cogpu web 只支持 --gpu、--model、--atomic、--normal、--wait、--drive、--safe 和 --bypass")
+        doctor.check(["opencode"])
+        if models.custom(opt.model):
+            use_model(opt)
+        import web
+        return web.main(opt)
     if command in ("settings", "--settings", "config", "--config"):
         return show_help() if argv[1:] in (["--help"], ["-h"]) else settings(command, argv[1:])
     if command in ("status", "monitor", "stop", "help", "version"):

@@ -23,6 +23,16 @@ The default new allocation tries A100 then L4, prioritizing the last successful 
 
 cogpu passes the model and connection for that chat only and does not change the tool's own settings. Without `--safe` or YOLO, each tool follows its own permission rules. OpenCode runs commands without asking by default. Use `cogpu opencode --safe` to approve each action. `cogpu codex --safe` starts in a read-only sandbox. Codex's web search needs OpenAI's servers and is off. Codex shows a warning about missing model metadata, which is expected.
 
+## Control page
+
+`cogpu web` opens a page in your browser with a switch for the GPU, your balance and a button that opens a chat in OpenCode. Run it in the folder you want to work in, and keep the terminal open. It needs [OpenCode](https://opencode.ai) 2 or later.
+
+Pick an A100 or L4 and turn it on. The page waits for a free GPU up to your saved limit, and you can cancel. **Start chatting** opens a chat in that folder. If you close it, the button returns to the same chat. OpenCode asks before it changes files or runs commands unless YOLO is on.
+
+**Turn off** releases the GPU and ends every chat on it. The page also turns the GPU off after 30 minutes in which the model wrote nothing, unless another window is using it. If you press Ctrl+C or close the terminal, the GPU stays on for 15 minutes, as after any other chat. Closing only the browser tab leaves everything running. Use the address in the terminal to open the page again.
+
+The page is only reachable from this computer and needs the key in that address, so do not share it. `--gpu`, `--model`, `--atomic`, `--wait 90`, `--drive`, `--safe` and `--bypass` work as they do in the terminal.
+
 ## Other models
 
 Any public GGUF model on Hugging Face can run with llama.cpp. Only the two built-in models have been tested. Check a model first:

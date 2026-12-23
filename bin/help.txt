@@ -3,6 +3,7 @@ cogpu 0.1.0   Run Qwen4 on Colab from Claude Code, OpenCode or Codex
   cogpu                     Use your preferred model (initially Qwen4 AWQ)
   cogpu opencode            Chat in OpenCode instead of Claude Code
   cogpu codex               Chat in Codex instead of Claude Code
+  cogpu web                 Open a page to switch the GPU on and off, see costs and chat in OpenCode
   cogpu doctor              Check dependencies without allocating a GPU
   cogpu settings            Edit local defaults without requesting a GPU
   cogpu config              Show defaults. Use cogpu config reset to restore them

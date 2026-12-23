@@ -25,6 +25,8 @@
     "lib/chats.py",
     "lib/metrics.py",
     "lib/models.py",
+    "lib/web.py",
+    "lib/web.html",
     "lib/preferences.py",
     "lib/monitor.py",
     "lib/runtimes.py",

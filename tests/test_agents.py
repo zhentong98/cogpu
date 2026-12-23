@@ -44,6 +44,11 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(provider["models"][MODEL]["limit"], {"context": 65536, "output": 8192})
         self.assertNotIn("permission", config)
 
+    def test_opencode_serve_takes_no_other_flags(self):
+        argv, env = self.launch("opencode", "serve", "--port", "1", mode="off")
+        self.assertEqual(argv, ["opencode", "serve", "--port", "1"])
+        self.assertEqual(json.loads(env["OPENCODE_CONFIG_CONTENT"])["permission"], {"*": "ask"})
+
     def test_opencode_permissions(self):
         self.assertEqual(self.launch("opencode", mode="on")[0], ["opencode", "--standalone", "--auto"])
         argv, env = self.launch("opencode", "--continue", mode="off")

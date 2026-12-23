@@ -1,13 +1,13 @@
 ---
 name: verify-cogpu
-description: Install cogpu into a disposable home and drive its CLI like a user, on this machine and in fresh Linux containers, without Google or a GPU. Use to prove a change to install, doctor, chat, --wait, settings, status or --stop, to reproduce a user-visible bug, or to check a release before publishing.
+description: Install cogpu into a disposable home and drive its CLI like a user, on this machine and in fresh Linux containers, without Google or a GPU. Use to prove a change to install, doctor, chat, web, --wait, settings, status or --stop, to reproduce a user-visible bug, or to check a release before publishing.
 ---
 
 # Verify cogpu
 
 cogpu is a short-lived CLI that starts a background owner process. `scripts/verify.py` packs the working tree, installs that archive with npm, and runs each feature in its own HOME. Uncommitted changes are included.
 
-Only the external boundary is replaced. `scripts/fakes/` stands in for `colab`, `ssh` and `claude`, and shortens pauses of 60 seconds or more. The launcher, Python modules, `ssh-keygen`, shells and pseudo-terminals are real. The stand-in `claude` sends a request through the forwarded port.
+Only the external boundary is replaced. `scripts/fakes/` stands in for `colab`, `ssh`, `claude`, `codex` and `opencode`, and shortens pauses of 60 seconds or more. The launcher, Python modules, `ssh-keygen`, shells and pseudo-terminals are real. The stand-in `claude` sends a request through the forwarded port.
 
 Run every command from the repo root.
 
