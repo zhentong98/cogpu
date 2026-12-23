@@ -55,3 +55,4 @@
 !/.claude/skills/verify-cogpu/
 !/.claude/skills/verify-cogpu/**
 !/.github/workflows/verify-windows.yml
+__pycache__/

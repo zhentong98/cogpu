@@ -55,7 +55,7 @@ class Box:
         if found and Path(found).parent != tools:
             raise SystemExit(f"Refusing to run: the real Colab CLI is reachable at {found}")
         self.env = dict(HOME=str(self.home), PATH=self.path, COGPU_FAKE=str(self.fake), TERM="xterm",
-                        LANG="C.UTF-8", PYTHONUTF8="1", PYTHONPATH=str(HERE / "fakes"), SHELL="/bin/zsh" if MAC else "/bin/bash",
+                        LANG="C.UTF-8", PYTHONUTF8="1", PYTHONPATH=str(HERE / "fakes"), PYTHONDONTWRITEBYTECODE="1", SHELL="/bin/zsh" if MAC else "/bin/bash",
                         npm_config_prefix=str(self.prefix), npm_config_cache=str(self.root / "cache"))
 
     def save(self, label, command, code, out, err=""):
