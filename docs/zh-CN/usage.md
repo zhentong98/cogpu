@@ -34,14 +34,20 @@ AtomicChat 缓存位于 `我的云端硬盘/cogpu/atomic/<模型版本>/`，原�
 | `--no-drive` | 兼容旧命令，效果与默认相同。不能与 `--drive` 同用 |
 | `--normal` | 选择默认的 vLLM |
 | `--atomic` | 选择 AtomicChat 社区修改版和 llama.cpp |
-| `--model` | 也可显式指定 `qwen4-atomic` 或 `qwen4:35b-a3b` |
+| `--model 作者/模型` | 使用 Hugging Face 上的其他 GGUF 模型，见下方[其他模型](#其他模型) |
+| `check 作者/模型` | 免费检查模型的格式和大小，不申请显卡 |
 | `--resume` | 在原项目目录选择聊天。原版用 `cogpu --normal --resume`。可在末尾加会话 ID |
 | `--monitor` | 另开终端实时看负载；加 `--once` 只输出一屏 |
 | `--status` | 显示当前会话、账号用量，以及可用时最近收到的保存进度 |
 | `--stop` | 只有一台时关闭，多台时提示指定型号 |
-| `--` | 停止解析启动器参数，其后参数原样传入 Claude Code |
+| `--` | 停止解析启动器参数，其后参数原样传入聊天工具 |
+| `opencode`、`codex` | 写在最前面，改用 OpenCode 或 Codex 聊天，见下方说明 |
 
-模型自动选择推理后端。不需要指定 `--backend`，传入它会在申请显卡前收到提示。未识别的选项会传给 Claude，**拼错启动器参数也可能触发申请**。要查看 Claude 本身的选项，直接运行 `claude --help`。
+`cogpu opencode` 和 `cogpu codex` 会打开对应的工具，其他 cogpu 参数用法不变，例如 `cogpu codex --gpu L4 --wait`。工具自己的参数写在 `--` 后面，例如 `cogpu opencode -- run '你好'` 或 `cogpu codex -- resume`。不同工具可以在各自的窗口里共用一张显卡。
+
+模型和连接设置只对这次聊天有效，不会改动工具自己的设置。没有加 `--safe` 或开启 YOLO 时，权限按工具自己的规则。**OpenCode 默认不询问就会执行命令**，需要逐项确认请用 `cogpu opencode --safe`。`cogpu codex --safe` 从只读沙盒开始。Codex 的网页搜索依赖 OpenAI 的服务器，所以已关闭。Codex 会提示缺少模型资料，属于正常现象。
+
+模型自动选择推理后端。不需要指定 `--backend`，传入它会在申请显卡前收到提示。未识别的选项会传给聊天工具，**拼错启动器参数也可能触发申请**。要查看聊天工具本身的选项，直接运行它的帮助，例如 `claude --help`。
 
 ```sh
 # 等待一张指定的卡
@@ -54,9 +60,48 @@ COGPU_STATS=1 cogpu --gpu L4
 cogpu --wait -- -p '你好' --no-session-persistence
 ```
 
+## 网页控制
+
+`cogpu web` 会在浏览器打开一个控制页，可以开关显卡、查看余额，再点一下就能在 OpenCode 里聊天。请在要处理的文件夹里运行它，并保持终端窗口打开。需要先安装 [OpenCode](https://opencode.ai) 2 或更新版本。
+
+选 A100 或 L4，按**开机**。没有空卡时会一直等到你保存的上限，中途可以取消。**开始聊天**会直接打开这个文件夹的对话，关掉后再点会回到同一个对话。没有开启 YOLO 时，OpenCode 改文件或运行命令前会先问你。
+
+**关机**会释放显卡，这张卡上的聊天都会结束。模型连续 30 分钟没有输出，又没有其他窗口在用时，页面也会自动关机。按 Ctrl+C 或关掉终端时，显卡和平时退出聊天一样保留 15 分钟。只关掉浏览器标签页不会影响任何东西，用终端里显示的网址可以重新打开。
+
+控制页只能从这台电脑访问，并且需要网址里的钥匙，请不要把网址发给别人。`--gpu`、`--model`、`--atomic`、`--wait 90`、`--drive`、`--safe` 和 `--bypass` 的用法与终端里相同。
+
+## 其他模型
+
+Hugging Face 上公开的 GGUF 模型都可以试，用 llama.cpp 运行。下面三个已在 L4 上用 Claude Code、OpenCode 和 Codex 各修好过一个小程序，可在 `cogpu settings` 里直接选，还没有在 A100 上测过。其他模型未测试。
+
+| 模型 | 版本 | 下载 |
+| --- | --- | ---: |
+| `unsloth/Qwen3.8-27B-GGUF` | `UD-Q4_K_M` | 17.5 GB |
+| `google/gemma-4-26B-A4B-it-qat-q4_0-gguf` | `Q4_0` | 15.6 GB |
+| `ggml-org/gpt-oss-20b-GGUF` | `MXFP4` | 12.1 GB |
+
+gpt-oss 开头常会写错格式，被 llama.cpp 拒绝。这时 cogpu 会自动重新请求，前后最多五次。
+
+先检查，再使用：
+
+```sh
+cogpu check unsloth/Qwen3.8-27B-GGUF
+cogpu --model unsloth/Qwen3.8-27B-GGUF:Q4_K_M --wait
+```
+
+`cogpu check` 只联系 Hugging Face，不联系 Colab。没有在冒号后写版本时，会选常见的 4-bit 版本。需要登录才能下载、上下文不到 64K 或不是 GGUF 格式的模型会被拒绝，并尽量给出可用的 GGUF 版本。装不装得下是按文件大小估算的。**偏紧**表示部分计算可能要放到 CPU，速度较慢。
+
+检查时会记住具体的文件，以后聊天都用同一份。想换成作者新上传的文件，再检查一次即可。每个聊天的上下文为 64K。加 `--drive` 时，每个版本分开缓存。要设为默认模型，运行 `cogpu config model unsloth/Qwen3.8-27B-GGUF`。改回 Qwen4 用 `cogpu config model normal`。
+
+### 在同一张卡上换模型
+
+先退出这张卡上的所有聊天，再在 15 分钟内用另一个模型启动，例如 `cogpu --model google/gemma-4-26B-A4B-it-qat-q4_0-gguf`。cogpu 会留着这张卡，删掉上面的旧模型，再下载新模型，不用重新等卡。准备期间照常计费。
+
+开始前会列出新旧两个模型，并等 5 秒。这时按 Ctrl+C，旧模型和原来的关机倒计时都不变。5 秒过后再取消，或准备失败，显卡会被释放。其他窗口正在用的模型不会被换掉。旧模型还没存完云盘时，会先等它存完。
+
 ## 在另一个终端看负载
 
-保留原来的 Claude 窗口，在第二个终端运行 `cogpu --monitor`。只想看一次就用 `cogpu --monitor --once`。两者都只查看已有会话，不申请显卡。Ctrl+C 只退出监控，不关闭 Claude 或显卡，也不会重置自动关机倒计时。需要关机时请单独运行 `cogpu --stop`。
+保留原来的聊天窗口，在第二个终端运行 `cogpu --monitor`。只想看一次就用 `cogpu --monitor --once`。两者都只查看已有会话，不申请显卡。Ctrl+C 只退出监控，不关闭聊天或显卡，也不会重置自动关机倒计时。需要关机时请单独运行 `cogpu --stop`。
 
 | 读数 | 怎么看 |
 | --- | --- |
@@ -71,7 +116,7 @@ cogpu --wait -- -p '你好' --no-session-persistence
 
 ## 同时开多台机器
 
-让现有 A100 继续工作，在另一终端运行 `cogpu --gpu G4 --wait`。如果 A100 运行原版，回到原版用 `cogpu --gpu A100 --normal`。同一型号的窗口复用一台，不能把多台机器的显存相加。若原窗口正在自动选卡且尚未拿到卡，先等它确定型号。
+让现有 A100 继续工作，在另一终端运行 `cogpu --gpu L4 --wait`。如果 A100 运行原版，回到原版用 `cogpu --gpu A100 --normal`。同一型号的窗口复用一台，不能把多台机器的显存相加。若原窗口正在自动选卡且尚未拿到卡，先等它确定型号。
 
 - `cogpu --status` 列出全部受管会话。加 `--gpu G4` 只查 G4。用量是整个账号的合计。
 - `cogpu --monitor --gpu G4` 只看 G4。未指定时优先使用自动选卡的会话，其次依次选择 A100、L4、G4、H100。
@@ -80,7 +125,7 @@ cogpu --wait -- -p '你好' --no-session-persistence
 
 ## 同时开多个聊天
 
-第一个终端运行 `cogpu --wait`。在其他项目目录另开终端运行 `cogpu`，就能各自启动 Claude Code。各窗口保留自己的工作目录、参数和聊天记录，不需要重新下载模型，也不会各租一台机器。第一次启动时的选卡和云盘设置对这轮共享服务生效。
+第一个终端运行 `cogpu --wait`。在其他项目目录另开终端运行 `cogpu`，就能各自开始聊天。各窗口保留自己的工作目录、参数和聊天记录，不需要重新下载模型，也不会各租一台机器。第一次启动时的选卡和云盘设置对这轮共享服务生效。
 
 - 新版从第一个窗口启动时，会在后台单独管理一条 SSH 连接。单个聊天输入 `/exit` 不影响其他窗口。最后一个聊天退出后才开始计算 15 分钟，监控窗口不参与计数。
 - A100 的新服务同时处理最多两条推理请求，更多请求排队。工具也可能发起附加请求。L4 逐条处理。AtomicChat 在 G4 和 H100 配置两个并行位置，尚待实测。
@@ -94,16 +139,16 @@ cogpu --wait -- -p '你好' --no-session-persistence
 | 命令 | 效果 |
 | --- | --- |
 | `cogpu config` | 查看本机偏好 |
-| `cogpu config model atomic` | 默认使用 AtomicChat。换回普通版请用 `normal` |
+| `cogpu config model atomic` | 默认使用 AtomicChat。换回普通版请用 `normal`，其他模型写 `作者/模型` |
 | `cogpu config context 128k` | 在兼容的 A100 上优先使用 128K。用 `auto` 跟随服务实际容量 |
 | `cogpu config bypass on` | 直接开启 YOLO，下次启动聊天生效 |
 | `cogpu config bypass off` | 不再默认请求跳过权限确认 |
 | `cogpu config wait 90` | 保存 90 分钟的等卡上限，仅在使用 `--wait` 时生效 |
 | `cogpu config reset` | 恢复普通版、自动上下文、YOLO 关闭和等卡 60 分钟 |
 
-设置保存在 `~/.local/share/cogpu/settings.json`，同一用户的源码版和 npm 版共用。Windows 原生模式使用 `%USERPROFILE%\.local\share\cogpu\settings.json`，WSL 使用 Linux 用户目录。首次保存前沿用旧的 `default-model` 文件。操作不申请显卡，不修改独立的 Claude 设置，已开启的窗口不受影响。
+设置保存在 `~/.local/share/cogpu/settings.json`，同一用户的源码版和 npm 版共用。Windows 原生模式使用 `%USERPROFILE%\.local\share\cogpu\settings.json`，WSL 使用 Linux 用户目录。首次保存前沿用旧的 `default-model` 文件。操作不申请显卡，不修改聊天工具自己的设置，已开启的窗口不受影响。
 
-单次使用 `--atomic`、`--normal` 或 `--model` 可覆盖默认模型。`--bypass`（别名 `--yolo`）临时开启 YOLO，`--safe`（别名 `--no-bypass`）让本次聊天手动确认权限。Claude 自带的权限参数优先于保存值，请勿与上述权限快捷参数混用。
+单次使用 `--atomic`、`--normal` 或 `--model` 可覆盖默认模型。`--bypass`（别名 `--yolo`）临时开启 YOLO，`--safe`（别名 `--no-bypass`）让本次聊天手动确认权限。聊天工具自带的权限参数优先于保存值，请勿与上述权限快捷参数混用。
 
 > [!WARNING]
 > 模型在 Colab 上运行，工具仍会在本机执行。YOLO 可以跳过大部分确认，直接执行命令或修改文件。仅在隔离环境中使用。它无法取消管理员限制、改变模型拒答或修复接口错误。
@@ -130,7 +175,7 @@ cogpu --wait -- -p '你好' --no-session-persistence
 ## 自定义等卡时间
 
 - `cogpu --wait` 使用保存的上限，初始值为 60 分钟。加入别的窗口正在等待的任务时沿用原来的截止时间。
-- `cogpu --gpu G4 --wait 90` 只对本次使用 90 分钟，也支持 `--wait=90`。请输入正整数分钟。直接传提示词时请把它放在 `--` 后面。
+- `cogpu --gpu L4 --wait 90` 只对本次使用 90 分钟，也支持 `--wait=90`。请输入正整数分钟。直接传提示词时请把它放在 `--` 后面。
 - `cogpu config wait 90` 或设置菜单第 4 项可以修改默认值。单独运行 `cogpu` 仍不会自动循环等卡。
 
 [Google Colab 的限制会动态变化](https://research.google.com/colaboratory/faq.html)，一次申请也可能涉及多个接口请求。收到申请限流提示（429）后，立即停止本轮换卡。连续限流时分别等 2、4、8、10 分钟，随后保持 10 分钟。若 CLI 显示更长的数字型 Retry-After 秒数，则按更长时间等待。503 可能是资源紧张，SSH 占用导致的 429 另行处理。
@@ -145,10 +190,11 @@ cogpu --wait -- -p '你好' --no-session-persistence
 | --- | --- |
 | 等卡且账号没有实例 | 没有 GPU 运行费；仍需确认是否有其他会话 |
 | 已拿到卡，正在安装、读取模型或等授权 | 正在计费 |
-| 最后一个 Claude 窗口输入 `/exit` 并正常退出 | 断开 SSH 转发，显卡再保留 15 分钟，仍计费 |
+| 最后一个聊天窗口正常退出 | 断开 SSH 转发，显卡再保留 15 分钟，仍计费 |
 | 15 分钟到期，后台保存还没结束 | 等待保存完成，最迟到退出后 40 分钟开始请求关机。Google 可能提前收回机器，保存会中断 |
 | 准备模型或聊天时，电脑睡眠、断网或断电 | 继续计费，最多 30 分钟联系不上电脑就请求关机。Google 可能更早收回，一次 L4 实测约 19 分钟。未完成的云盘保存会中断 |
-| 在保留期内重新启动 | 核对模型和 SSH 连接成功后才取消原倒计时。版本不符或验证失败时保留原倒计时 |
+| 在保留期内重新启动 | 核对模型和 SSH 连接成功后才取消原倒计时。验证失败时保留原倒计时 |
+| 在保留期内换模型 | 取消原倒计时，继续计费。中途取消或失败会释放显卡 |
 | 在终端运行 `cogpu --stop` | 立即尝试关机，不等上传结束 |
 
 自动关机由远端任务发起，无法保证网络或服务异常时按时成功。计划不用时，建议直接关机再确认。若看到 `off` 但账号仍有实例，先对照 `colab sessions` 检查，避免误关其他任务。

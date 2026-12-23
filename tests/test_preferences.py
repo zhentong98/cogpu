@@ -19,6 +19,19 @@ class MenuTests(TestCase):
         self.run_menu(["1","2","2","5","3","2","4","90","s","YOLO"]).assert_called_once_with(
             {"model":"atomic","context":"256k","bypass":"on","wait":"90"})
 
+    def test_named_model_is_checked_first(self):
+        with patch.object(preferences.models, "check", side_effect=[RuntimeError("not found"), {"model": "Org/M:Q4_0"}]):
+            save = self.run_menu(["1", "org/x", "1", "org/m", "s"])
+        save.assert_called_once_with({**preferences.DEFAULTS, "model": "Org/M:Q4_0"})
+        self.assertEqual(preferences.validate(save.call_args.args[0])["model"], "Org/M:Q4_0")
+        with self.assertRaises(ValueError):
+            preferences.validate({**preferences.DEFAULTS, "model": "a/b c"})
+
+    def test_tested_models_can_be_picked_by_number(self):
+        for number, name in enumerate(preferences.models.TRIED, 3):
+            with patch.object(preferences.models, "check", side_effect=lambda value: {"model": value}):
+                self.run_menu(["1", str(number), "s"]).assert_called_once_with({**preferences.DEFAULTS, "model": name})
+
     def test_cancel_and_reset(self):
         self.run_menu(["1","2","q"]).assert_not_called()
         self.run_menu(["3","on","s","no","s"]).assert_called_once_with(preferences.DEFAULTS)

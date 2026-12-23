@@ -1,4 +1,6 @@
 """Own one GPU: allocate it, prepare the model, hold the SSH tunnel, arm the timer or release it."""
+import contextlib
+import json
 import os
 from pathlib import Path
 import re
@@ -10,13 +12,12 @@ import sys
 import time
 
 import chats
+import models
 from progress import Progress, clock, track_save
 import runtimes
 import ssh_bridge
 
 LIB = Path(__file__).resolve().parent
-NORMAL = "qwen4:35b-a3b"
-ATOMIC = "qwen4-atomic"
 
 
 def colab(*args, source=None, timeout=45, folder=None, **env):
@@ -109,6 +110,22 @@ def rpc(name, job, operation, folder=None, **env):
     if result.returncode:
         raise RuntimeError("Colab 远端操作失败")
     return result.stdout.splitlines()
+
+
+def confirm(name, job, operation, reply):
+    """Google can take over 30 seconds to open a connection. Resuming and parking are safe to repeat."""
+    for _ in range(3):
+        with contextlib.suppress(RuntimeError, sp.TimeoutExpired):
+            if reply in rpc(name, job, operation):
+                return True
+    return False
+
+
+def take_over(name, job, endpoint, ours):
+    """Cancel the shutdown timer of a parked GPU. From here on this process must release it."""
+    if not confirm(name, job, "resume", "CC_RESUMED"):
+        raise RuntimeError("无法确认旧倒计时已取消，请检查 cogpu status。")
+    ours[:] = [endpoint]
 
 
 def cancelled(folder):
@@ -220,7 +237,7 @@ def allocate(folder, name, gpu, wait, minutes, ui=None, ours=None):
             return existing
 
 
-def prepare(folder, name, job, ui, endpoint, **params):
+def prepare(folder, name, job, ui, endpoint, ours, **params):
     ui.show("正在连接显卡，准备运行模型")
     seen = set()
     op = "launch"
@@ -245,7 +262,7 @@ def prepare(folder, name, job, ui, endpoint, **params):
                     ui.note("[远端推理] " + value)
                 seen.add(key)
             reply = next((line for line in reversed(lines) if line.startswith(
-                ("CC_READY=", "CC_ERROR=", "CC_PROGRESS=", "CC_MOUNT", "CC_STARTED", "CC_MISSING"))), "")
+                ("CC_READY=", "CC_ERROR=", "CC_PROGRESS=", "CC_MOUNT", "CC_SWAP=", "CC_STARTED", "CC_MISSING"))), "")
         except (RuntimeError, sp.TimeoutExpired):
             reply = ""
         if not reply or reply == "CC_MISSING":
@@ -283,6 +300,12 @@ def prepare(folder, name, job, ui, endpoint, **params):
                 if "校验失败" in reply:
                     raise RuntimeError("模型文件不完整。可用 cogpu --no-drive 重新下载。")
                 raise RuntimeError("这一步出了问题：" + reply[9:])
+            if reply.startswith("CC_SWAP=") and not ours:
+                ui.end()
+                ui.note(f"这张卡上是 {models.title(reply[8:])}，5 秒后换成 {models.title(params['CC_MODEL'])}。"
+                        "不用重新等卡，但要重新下载模型。现在按 Ctrl+C 可保留原来的模型。")
+                pause(folder, 5)
+                take_over(name, job, endpoint, ours)
             if reply == "CC_MOUNT":
                 mounts += 1
                 if mounts > 2 or params["CC_DRIVE"] != "yes":
@@ -374,7 +397,7 @@ def run_service(folder, gpu, wait, drive, model, context, minutes, ui):
         chats.check_gpu(gpu, wait, card)
         if reuse:
             ui.note("找到上次的显卡，正在核对模型。")
-        engine = "AtomicChat · llama.cpp" if model == ATOMIC else "原版 Qwen4 · vLLM"
+        engine = models.title(model)
         ui.note(f"使用 {engine} · 最多 1024 个思考 token")
         cancelled(folder)
         (folder/"hardware").write_text(card)
@@ -384,10 +407,11 @@ def run_service(folder, gpu, wait, drive, model, context, minutes, ui):
                 notify_gpu(card)
             ui.note("已选择 Google 云盘缓存，请留意授权提示。" if drive == "yes" else
                     "直接下载到 Colab 临时磁盘，不连接 Google 云盘。")
-        remote, header = prepare(folder, name, job, ui, endpoint, CC_MODEL=model, CC_DRIVE=drive,
+        remote, header = prepare(folder, name, job, ui, endpoint, ours, CC_MODEL=model, CC_DRIVE=drive,
             CC_CONTEXT=context if card == "A100" or context == "65536" else "auto",
             CC_SAMPLE_SRC=(LIB/"metrics.py").read_text(), CC_STATS=os.getenv("COGPU_STATS", "0"),
-            CC_REUSE="yes" if reuse else "no")
+            CC_REUSE="yes" if reuse else "no",
+            CC_SPEC=json.dumps(models.load(model)) if models.custom(model) else "")
         (tunnel/"header").write_text(header)
         ui.show("正在建立 SSH 连接")
         with ssh_bridge.tunnel(tunnel, name, endpoint, remote) as (port, thread):
@@ -406,10 +430,8 @@ def run_service(folder, gpu, wait, drive, model, context, minutes, ui):
             else:
                 raise RuntimeError("本机暂时连不上这台机器，或没有找到模型。")
             ui.end()
-            if reuse:
-                if "CC_RESUMED" not in rpc(name, job, "resume"):
-                    raise RuntimeError("无法确认旧倒计时已取消，请检查 cogpu status。")
-                ours[:] = [endpoint]
+            if reuse and not ours:
+                take_over(name, job, endpoint, ours)
                 ui.note(f"已重新连接 {engine}，并取消旧关机倒计时。")
             (folder.parent/"monitor").write_text(f"{endpoint} {tunnel}")
             (folder.parent/"last-gpu").write_text(card)
@@ -422,13 +444,12 @@ def run_service(folder, gpu, wait, drive, model, context, minutes, ui):
         current = state(name)
         if not current or current[0] != endpoint:
             raise RuntimeError("原运行时已不在，跳过保留。")
-        if "CC_ARMED" not in rpc(name, job, "idle"):
+        if not confirm(name, job, "idle", "CC_ARMED"):
             raise RuntimeError("无法确认自动关机任务已启动，改为立即关闭。")
         ours.clear()
         ui.end()
-        resume = "cogpu --atomic" if model == ATOMIC else "cogpu --normal"
         (folder/"result").write_text("已断开连接。显卡保留 15 分钟，若云盘还没存完则最多保留 40 分钟，期间计费。"
-                                    f"要继续用就输入 {resume} --gpu {card}，立即关机请输入 cogpu --stop --gpu {card}。\n")
+                                    f"要继续用就输入 cogpu {models.flag(model)} --gpu {card}，立即关机请输入 cogpu --stop --gpu {card}。\n")
     finally:
         try:
             if ours:
@@ -448,7 +469,10 @@ def main(args):
         for number in (signal.SIGTERM, signal.SIGHUP):
             signal.signal(number, lambda *_: (folder/"stopping").touch())
     status = 1
+    held = contextlib.ExitStack()  # Released when this process ends, after it reports "done"
     try:
+        with chats.gate():
+            held.enter_context(runtimes.exclusive(folder/"alive"))
         service(folder, *args)
         status = 0
     except (OSError, RuntimeError, ValueError, sp.SubprocessError) as exc:

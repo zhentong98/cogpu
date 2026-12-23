@@ -7,6 +7,7 @@
 Options: --evidence DIR, --jobs N (default 3)
 """
 import argparse
+import http.client
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
@@ -17,11 +18,13 @@ import select
 import shlex
 import shutil
 import signal
+import socket
 import subprocess as sp
 import sys
 import tarfile
 import tempfile
 import time
+import urllib.request
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[3]
@@ -55,7 +58,7 @@ class Box:
         if found and Path(found).parent != tools:
             raise SystemExit(f"Refusing to run: the real Colab CLI is reachable at {found}")
         self.env = dict(HOME=str(self.home), PATH=self.path, COGPU_FAKE=str(self.fake), TERM="xterm",
-                        LANG="C.UTF-8", PYTHONUTF8="1", PYTHONPATH=str(HERE / "fakes"), PYTHONDONTWRITEBYTECODE="1", SHELL="/bin/zsh" if MAC else "/bin/bash",
+                        LANG="C.UTF-8", PYTHONUTF8="1", PYTHONPATH=str(HERE / "fakes"), PYTHONDONTWRITEBYTECODE="1", COGPU_BROWSER="no", SHELL="/bin/zsh" if MAC else "/bin/bash",
                         npm_config_prefix=str(self.prefix), npm_config_cache=str(self.root / "cache"))
 
     def save(self, label, command, code, out, err=""):
@@ -265,6 +268,46 @@ def chat(new):
     code, out, _ = box.cogpu("--gpu", "L4", "--", "-p", "again", label="second-chat")
     yield "chat-reuse", code == 0 and len(box.events("new")) == 1 and len(box.events("resume")) == 1, "reconnecting reuses the GPU and cancels the timer"
 
+    box.fault("poll", "CC_SWAP=" + model)
+    terminal = Terminal(box, "--gpu", "L4", "--atomic")
+    asked = terminal.until(lambda: "5 秒后换成" in terminal.text)
+    terminal.send("\x03")
+    code = terminal.finish()
+    yield "chat-change-model-cancel", asked and code != 0 and box.cards() == ["cogpu-l4"] and len(box.events("resume")) == 1 \
+        and len(box.events("park")) == 2 and not box.events("stop"), "Ctrl+C within 5 seconds keeps the old model and its timer"
+    box.fault("poll", "CC_SWAP=" + model)
+    code, out, text = box.cogpu("--gpu", "L4", "--atomic", "--", "-p", "hi", label="change-model")
+    calls = claude_calls(out)
+    yield "chat-change-model", code == 0 and "不用重新等卡" in text and calls[0]["args"][:2] == ["--model", "qwen4-atomic"] \
+        and [len(box.events(op)) for op in ("new", "resume", "park", "stop")] == [1, 2, 3, 0], "another model runs on the same GPU"
+    box.fault("poll", "CC_SWAP=qwen4-atomic", "CC_ERROR=broken")
+    code, _, text = box.cogpu("--gpu", "L4", label="change-model-fails")
+    yield "chat-change-model-fails", code == 1 and "broken" in text and not box.cards(), "a failed change releases the GPU"
+
+    box = new("agents", fakes=("colab", "ssh", "opencode", "codex"))
+    for agent, given in (("opencode", ["run", "hi"]), ("codex", ["exec", "hi"])):
+        code, out, _ = box.cogpu(agent, "--gpu", "L4", "--", *given, label=agent)
+        calls = [json.loads(line[6:]) for line in out.splitlines() if line.startswith("AGENT ")]
+        yield f"chat-{agent}", code == 0 and len(calls) == 1 and calls[0]["reply"] == {"reply": "pong", "asked": model} \
+            and [arg for arg in calls[0]["args"] if arg in given] == given, f"{agent} chats through the same port without Claude Code"
+    code, _, text = box.cogpu("doctor")
+    yield "doctor-agents", code == 0 and "codex:" in text and "opencode:" in text, "passes without Claude Code when another agent is installed"
+
+    box = new("named-model")
+    spec = {"model": "Org/Some-GGUF:Q8_0", "repo": "Org/Some-GGUF", "size": 30e9, "files": {}}
+    saved = box.home / ".local/share/cogpu/models"
+    saved.mkdir(parents=True)
+    for name in ("org--some-gguf", "org--some-gguf--q8_0"):  # What cogpu check leaves behind
+        (saved / (name + ".json")).write_text(json.dumps(spec))
+    code, _, text = box.cogpu("--model", "org/some-gguf", "--gpu", "L4", label="too-big")
+    yield "model-too-big", code == 1 and "装不下" in text and not box.events(), "a model that cannot fit is refused before Colab is contacted"
+    code, out, text = box.cogpu("--model", "org/some-gguf", "--", "-p", "hi", label="named-model")
+    calls, launched = claude_calls(out), box.events("launch")
+    yield "model-named", code == 0 and "未经测试" in text and [card["gpu"] for card in box.events("new")] == ["A100"] \
+        and launched[0]["spec"] == spec and calls[0]["args"][:2] == ["--model", spec["model"]], "a named model is marked untested, gets a GPU it fits and reaches the machine"
+    code, _, text = box.cogpu("check", "not-a-name", label="check-invalid")
+    yield "check-invalid", code == 1 and "作者/模型" in text, "cogpu check explains how to write a name"
+
     box = new("drive")
     box.fault("poll", "CC_MOUNT")
     terminal = Terminal(box, "--gpu", "L4", "--drive", "--", "-p", "hi")
@@ -421,7 +464,111 @@ def stopping(new):
             client.kill()
 
 
-FEATURES = {"install": install, "first-run": first_run, "chat": chat, "wait": waiting,
+class Page:
+    """The control page as a browser sees it."""
+
+    def __init__(self, box, terminal=None):
+        self.box = box
+        if not terminal:
+            self.client = box.start("web")
+
+        def found():
+            if terminal:
+                terminal.read()
+            return re.search(r"http://127\.0\.0\.1:(\d+)(/\?key=\S+)", terminal.text if terminal else (box.root / "background.log").read_text())
+        wait(found)
+        self.port, self.path = int(found()[1]), found()[2]
+        self.cookie = self.ask("GET", self.path, Cookie="")[2].split(";")[0]
+
+    def ask(self, method, path, body=None, **headers):
+        client = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+        try:
+            client.request(method, path, body and json.dumps(body), {
+                "Cookie": getattr(self, "cookie", ""), "Origin": f"http://127.0.0.1:{self.port}", **headers})
+            response = client.getresponse()
+            return response.status, response.read().decode(), response.getheader("Set-Cookie", "")
+        finally:
+            client.close()
+
+    def up(self):
+        with socket.socket() as sock:
+            return sock.connect_ex(("127.0.0.1", self.port)) == 0
+
+    def state(self):
+        return json.loads(self.ask("GET", "/state")[1])
+
+    def reach(self, *phases):
+        reached = wait(lambda: self.state()["phase"] in phases)
+        self.box.save("state", " or ".join(phases), reached, json.dumps(self.state(), ensure_ascii=False, indent=1))
+        return reached
+
+
+def web(new):
+    tools = ("colab", "ssh", "opencode")
+    box = new("page", fakes=tools)
+    page = Page(box)
+    try:
+        refused = [page.ask("GET", "/state", Cookie="")[0], page.ask("GET", "/?key=wrong", Cookie="")[0],
+                   page.ask("GET", "/state", Host=f"evil.example:{page.port}")[0],
+                   page.ask("POST", "/on", {"gpu": "A100"}, Origin="https://evil.example")[0]]
+        yield "web-private", refused == [403] * 4 and not box.events("new"), "only the page with its key can read or switch anything"
+        shown = page.ask("GET", "/")[1]
+        yield "web-off", page.reach("off") and "<title>cogpu" in shown and page.state()["balance"] == 100, "opens with the GPU off and the balance shown, nothing requested"
+        page.ask("POST", "/on", {"gpu": "L4"})
+        ready = page.reach("ready")
+        yield "web-on", ready and page.state()["card"] == "L4" and box.cards() == ["cogpu-l4"], "the switch gets the chosen GPU and prepares the model"
+        chats = []
+        for _ in range(2):
+            _, body, cookie = page.ask("POST", "/chat", {})
+            request = urllib.request.Request(json.loads(body).get("url", "http://127.0.0.1:1"), headers={"Cookie": cookie.split(";")[0]})
+            chats.append(json.load(urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=10)))
+        yield "web-chat", chats[0]["reply"].get("reply") == "pong" and chats[0]["asks"] == {"*": "ask"} and chats[0]["chat"] == chats[1]["chat"], "the button signs in, opens one chat in the folder and returns to it later"
+        page.ask("POST", "/off", {})
+        yield "web-stop", page.reach("off") and not box.cards() and not box.events("park"), "turning off releases the GPU at once"
+
+        box.fault("new", *["HTTP 503 Service Unavailable"] * 9)
+        page.ask("POST", "/on", {"gpu": "A100"})
+        waited = page.reach("waiting") and wait(lambda: box.events("pause"))
+        page.ask("POST", "/off", {})
+        off, asked = page.reach("off"), len(box.events("new"))
+        time.sleep(4)
+        yield "web-cancel", waited and off and not page.state()["error"] and len(box.events("new")) == asked and not box.cards(), "cancelling a wait ends the requests"
+
+        box.fault("new", "Backend rejected accelerator")
+        page.ask("POST", "/on", {"gpu": "A100"})
+        failed = wait(lambda: page.state()["error"])
+        yield "web-error", failed and page.reach("off") and "权限" in page.state()["error"], "a refused request says why and the switch works again"
+
+    finally:
+        page.client.terminate()
+        wait(lambda: page.client.poll() is not None)
+
+
+def web_exit(new):
+    for name, action in (("quit", "Ctrl+C"), ("close", "closing the terminal")):
+        box = new(name, fakes=("colab", "ssh", "opencode"))
+        terminal = Terminal(box, "web")
+        page = Page(box, terminal)
+        page.reach("off")
+        page.ask("POST", "/on", {"gpu": "A100"})
+        ready = page.reach("ready")
+        terminal.send("\x03") if name == "quit" else terminal.close()
+        parked = wait(lambda: (terminal.read(), box.events("park"))[1])
+        gone = wait(lambda: (terminal.read(), not page.up())[1], 15)
+        terminal.finish()
+        yield "web-" + name, ready and parked and gone and box.cards() == ["cogpu-a100"] and not box.events("stop"), f"{action} ends the page and keeps the GPU for 15 minutes, as after a terminal chat"
+
+    page = Page(box)
+    try:
+        kept = page.reach("kept")
+        page.ask("POST", "/off", {})
+        yield "web-kept", kept and page.reach("off") and not box.cards(), "a GPU left on earlier is shown and can be turned off"
+    finally:
+        page.client.terminate()
+        wait(lambda: page.client.poll() is not None)
+
+
+FEATURES = {"web": web, "web-exit": web_exit, "install": install, "first-run": first_run, "chat": chat, "wait": waiting,
             "settings": settings, "stop": stopping}
 
 

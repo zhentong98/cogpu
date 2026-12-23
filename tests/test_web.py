@@ -1,0 +1,147 @@
+import http.client
+import http.server
+import io
+import json
+import os
+from pathlib import Path
+import subprocess as sp
+import sys
+import tempfile
+import threading
+import time
+from types import SimpleNamespace
+import unittest
+from unittest.mock import MagicMock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"lib"))
+import models
+import progress
+import web
+
+
+def options(**changes):
+    return SimpleNamespace(**{**dict(gpu="auto", drive="no", model=models.NORMAL, context="auto", minutes=60, mode=None), **changes})
+
+
+class WebTests(unittest.TestCase):
+    def ask(self, method, path, **headers):
+        client = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            client.request(method, path, "{}" if method == "POST" else None, headers)
+            response = client.getresponse()
+            return response.status, response.read(), response
+        finally:
+            client.close()
+
+    def test_only_the_page_with_its_key_is_answered(self):
+        control = MagicMock()
+        control.state.return_value = {"phase": "off"}
+        control.chat.return_value = ("http://127.0.0.1:9/", "signed=in")
+        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), web.handler(control, "secret")) as server:
+            self.port = server.server_port
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            home, cookie = f"http://127.0.0.1:{self.port}", {"Cookie": f"cogpu-{self.port}=secret"}
+            for path, headers in (("/state", {}), ("/?key=wrong", {}), ("/?key=%C3%A9", {}), ("/state", {**cookie, "Host": "evil.example"}),
+                                  ("/state", {"Cookie": f"cogpu-{self.port}=wrong"}), ("/state", {"Cookie": "cogpu-1=secret"})):
+                self.assertEqual(self.ask("GET", path, **headers)[0], 403, (path, headers))
+            for headers in ({}, cookie, {**cookie, "Origin": "https://evil.example"}, {"Origin": home}):
+                self.assertEqual(self.ask("POST", "/off", **headers)[0], 403, headers)
+            control.off.assert_not_called()
+
+            status, _, response = self.ask("GET", "/?key=secret")
+            self.assertEqual((status, response.getheader("Location")), (303, "/"))  # The key leaves the address bar.
+            self.assertIn("HttpOnly; SameSite=Strict", response.getheader("Set-Cookie"))
+            self.assertEqual(json.loads(self.ask("GET", "/state", **cookie)[1]), {"phase": "off"})
+            status, page, response = self.ask("GET", "/", **cookie)
+            self.assertEqual(status, 200)
+            self.assertNotIn(b"NONCE", page)
+            self.assertIn("frame-ancestors 'none'", response.getheader("Content-Security-Policy"))
+            status, body, response = self.ask("POST", "/chat", **cookie, Origin=home)
+            self.assertEqual((status, json.loads(body), response.getheader("Set-Cookie")), (200, {"url": "http://127.0.0.1:9/"}, "signed=in"))
+            control.on.side_effect = ValueError("请先选一张显卡。")
+            self.assertEqual(self.ask("POST", "/on", **cookie, Origin=home)[0], 409)
+            server.shutdown()
+
+    def test_progress_lines_for_the_page(self):
+        for shown, expected in ((("正在申请 L4（第 1/1 张）",), ("正在申请 L4（第 1/1 张）", None)),
+                                (("正在下载模型", "0% 0.1/45.5 GB"), ("正在下载模型，0.1 / 45.5 GB", 0)),
+                                (("正在下载模型", "45% 20.5/45.5 GB"), ("正在下载模型，20.5 / 45.5 GB", 45))):
+            with self.subTest(shown=shown):
+                stream = io.StringIO()
+                progress.Progress(stream).show(*shown)
+                self.assertEqual(web.progress(stream.getvalue().strip()), expected)
+        self.assertEqual(web.progress(""), ("", None))
+
+    def test_offers_only_cards_that_hold_the_model(self):
+        with patch.object(models, "load", return_value={"size": 30e9}):
+            self.assertEqual(web.Control(options(model="big/model")).fitting, ["A100"])
+        self.assertEqual(web.Control(options(gpu="H100")).fitting, ["A100", "L4", "H100"])
+
+    def test_releases_the_gpu_after_half_an_hour_without_a_token(self):
+        for name, readings, windows, ended in (
+                ("idle", [5, 5], 1, True), ("wrote", [5, 6], 1, False), ("other window", [5, 5], 2, False),
+                ("no reading", [5, OSError()], 1, False), ("no counter", [None, None], 1, False)):
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                (Path(tmp)/"port").write_text("1")
+                (Path(tmp)/"header").write_text("X-CC-Session: key")
+                control = web.Control(options())
+                control.used, control.tokens, control.checked = 1000, None, 0
+                readings = [reading if isinstance(reading, OSError) else {"tokens": reading} for reading in readings]
+                with patch.object(control, "hub"), patch.object(web.chats, "ready_info", return_value=[tmp]), \
+                        patch.object(web.chats, "clients", return_value=["window"]*windows), \
+                        patch.object(web.monitor, "via_ssh", side_effect=readings), \
+                        patch.object(control, "release") as release, patch.object(web.time, "monotonic") as clock:
+                    for clock.return_value in (1000, 1000+web.IDLE):
+                        control.tick()
+                    self.assertEqual(release.call_count, ended)
+                self.assertEqual("自动关机" in control.error, ended)
+
+    def test_a_failed_request_is_not_shown_as_a_gpu_that_is_on(self):
+        control = web.Control(options(gpu="A100"))
+        control.busy, control.cards = True, {web.chats.SESSION: "A100"}  # Seen while the request was open
+        with patch.object(web.chats, "chat", side_effect=SystemExit(1)), patch.object(web.signal, "signal"):
+            control.run()
+        self.assertEqual(control.state()["phase"], "checking")
+        with patch.object(web.runtimes, "inventory", side_effect=lambda: setattr(control, "busy", False) or {"cogpu-a100": "A100"}), \
+                patch.object(web.sp, "run", return_value=MagicMock(returncode=1)), \
+                patch.object(control.look, "wait", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            control.busy = True
+            control.watch()
+        self.assertIsNone(control.cards)
+
+    def test_a_closed_terminal_does_not_interrupt_the_chat(self):
+        terminal = MagicMock()
+        terminal.buffer.write.side_effect = OSError("gone")
+        screen = web.Screen(terminal)
+        stream = io.TextIOWrapper(screen, encoding="utf8", write_through=True)
+        print("第一行\ncogpu: 没有空卡\n半", end="", file=stream)
+        self.assertEqual((screen.line, screen.problem), ("cogpu: 没有空卡", "没有空卡"))
+        stream.detach()
+
+    def test_ending_the_server_ends_what_it_started(self):
+        code = ("import subprocess, sys, time\n"
+                "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+                "open(sys.argv[1], 'w').write(str(child.pid))\ntime.sleep(60)")
+        with tempfile.TemporaryDirectory() as tmp:
+            note = Path(tmp)/"pid"
+            server = web.Server([sys.executable, "-c", code, str(note)], dict(os.environ), lambda: None)
+            deadline = time.monotonic()+20
+            while not (note.exists() and note.read_text()) and time.monotonic() < deadline:
+                time.sleep(.05)
+            child = int(note.read_text())
+            server.end()
+            self.assertIsNotNone(server.poll())
+            if os.name == "nt":
+                shown = sp.run(["tasklist", "/FI", f"PID eq {child}"], capture_output=True, text=True).stdout
+                self.assertNotIn(str(child), shown)
+            else:
+                while time.monotonic() < deadline:
+                    shown = sp.run(["ps", "-o", "stat=", "-p", str(child)], capture_output=True, text=True).stdout.strip()
+                    if not shown or shown.startswith("Z"):
+                        break
+                    time.sleep(.05)
+                self.assertTrue(not shown or shown.startswith("Z"), shown)
+
+
+if __name__ == "__main__":
+    unittest.main()

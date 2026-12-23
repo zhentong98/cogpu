@@ -15,6 +15,9 @@
 !/lib/ssh_bridge.py
 !/lib/ssh_recovery.py
 !/lib/metrics.py
+!/lib/models.py
+!/lib/web.py
+!/lib/web.html
 !/lib/monitor.py
 !/lib/chats.py
 !/lib/runtimes.py
@@ -34,6 +37,7 @@
 !/bin/gpu.txt
 !/tests/windows.test.cjs
 !/lib/cli.py
+!/lib/agents.py
 !/lib/owner.py
 !/lib/doctor.py
 !/lib/drive.py

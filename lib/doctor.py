@@ -5,23 +5,26 @@ import shutil
 import subprocess
 import sys
 
-WINDOWS = os.name == "nt"
+import agents
+from agents import WINDOWS
+
 FIX = {
     "colab": "uv tool install --python 3.13 google-colab-cli  (https://github.com/googlecolab/google-colab-cli)",
-    "claude": "winget install Anthropic.ClaudeCode" if WINDOWS else "https://code.claude.com/docs/en/setup",
+    **{name: agent.install for name, agent in agents.AGENTS.items()},
     "ssh": "Install OpenSSH Client",
     "ssh-keygen": "Install OpenSSH Client",
 }
 
 
-def tools(chat):
-    return ["colab", "claude", "ssh", "ssh-keygen"] if chat else ["colab"]
+def installed():
+    return [name for name in agents.AGENTS if agents.find(name)]
 
 
-def check(chat=True, verbose=False):
+def check(chat=(), verbose=False):
+    """Name every missing tool. Chatting needs the given agents and SSH, managing a GPU only colab."""
     missing = []
-    for name in tools(chat):
-        path = shutil.which(name + ".exe" if WINDOWS else name)
+    for name in ["colab", *chat, "ssh", "ssh-keygen"] if chat else ["colab"]:
+        path = agents.find(name)
         if not path:
             missing.append(f"{name}: {FIX[name]}")
         elif verbose:
@@ -47,7 +50,7 @@ def setup():
                 subprocess.run([sys.executable, "-m", "venv", str(root)], check=True)
             subprocess.run([str(python), "-m", "pip", "install", "google-colab-cli"], check=True)
             os.environ["PATH"] = str(scripts) + os.pathsep + os.environ["PATH"]
-    if not shutil.which("claude.exe"):
+    if not installed():
         if not shutil.which("winget.exe"):
             raise RuntimeError("Install Claude Code: https://code.claude.com/docs/en/setup")
         if input("Install Claude Code with winget (Anthropic.ClaudeCode)? [y/N] ").lower() == "y":
@@ -60,8 +63,9 @@ def setup():
 
 def doctor():
     print(f"Python {sys.version.split()[0]}: {sys.executable}")
-    check(verbose=True)
-    for args in (["colab", "ssh", "--help"], ["claude", "--version"], ["ssh", "-V"]):
+    found = installed() or ["claude"]
+    check(found, verbose=True)
+    for args in (["colab", "ssh", "--help"], *([agents.find(name), "--version"] for name in found), ["ssh", "-V"]):
         proc = subprocess.run(args, capture_output=True, text=True, errors="replace",
                               stdin=subprocess.DEVNULL, timeout=30)
         if proc.returncode:

@@ -12,6 +12,7 @@ from unittest.mock import patch, Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"lib"))
 import cli
+import models
 import owner
 sys.path.pop(0)
 
@@ -116,7 +117,7 @@ class LauncherTests(unittest.TestCase):
     def test_context_and_permissions(self):
         args = cli.options(["--atomic", "--context", "128k", "--safe", "--", "-p", "a & b"])
         self.assertEqual((args.gpu, args.context), ("A100", "131072"))
-        self.assertEqual(args.args, ["--permission-mode", "manual", "-p", "a & b"])
+        self.assertEqual((args.mode, args.args), ("off", ["-p", "a & b"]))
         for args in (["--context", "128k"], ["--stop", "--all", "--gpu", "L4"],
                      ["--safe", "--bypass"], ["--wait", "0"], ["--gpu", "T4"]):
             with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
@@ -133,7 +134,7 @@ class LauncherTests(unittest.TestCase):
                 patch.object(chats, "active", side_effect=[self.folder, None]), \
                 patch.object(chats.time, "sleep") as sleep, self.assertRaisesRegex(RuntimeError, "retried"):
             try:
-                chats.chat("auto", "yes", "no", owner.NORMAL, "auto", "60")
+                chats.chat("auto", "yes", "no", models.NORMAL, "auto", "60")
             finally:
                 self.assertEqual(inventory.call_count, 2)
                 sleep.assert_called_once_with(.5)
@@ -176,7 +177,7 @@ class LauncherTests(unittest.TestCase):
                 request.unlink()
         with patch.object(owner, "rpc", side_effect=[["CC_MOUNT"], ["CC_READY=8888:"+"a"*64]]), \
                 patch.object(owner, "pause", side_effect=pause):
-            owner.prepare(self.folder, "cogpu", "job", Mock(), "ep", CC_DRIVE="yes")
+            owner.prepare(self.folder, "cogpu", "job", Mock(), "ep", [], CC_DRIVE="yes")
         self.assertEqual(asked, [self.client.name, other.name])
 
     def test_every_window_learns_why_setup_failed(self):
@@ -194,7 +195,7 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(shown.getvalue(), reason or "")
 
     def test_harmless_option_combinations(self):
-        for argv, model in ((["--normal", "--model", owner.NORMAL], owner.NORMAL), (["--atomic", "--atomic"], owner.ATOMIC)):
+        for argv, model in ((["--normal", "--model", models.NORMAL], models.NORMAL), (["--atomic", "--atomic"], models.ATOMIC)):
             self.assertEqual(cli.options(argv).model, model)
         for argv in (["--status", "--drive"], ["--status", "--normal"], ["--stop", "--drive"], ["--monitor", "--atomic"]):
             cli.options(argv)
@@ -204,6 +205,27 @@ class LauncherTests(unittest.TestCase):
         with redirect_stdout(StringIO()) as shown:
             self.assertEqual(cli.main(["--gpu", ""]), 0)
         self.assertIn("A100", shown.getvalue())
+
+    def test_named_model_must_fit_before_a_request(self):
+        big = dict(model="org/Big-GGUF:Q8_0", size=30e9)
+        for gpu, expected in (("auto", "A100"), ("A100", "A100"), ("L4", None)):
+            opt = cli.options(["--model", "org/big-gguf", "--gpu", gpu])
+            with patch.object(models, "load", return_value=big), redirect_stderr(StringIO()) as shown:
+                if expected:
+                    cli.use_model(opt)
+                    self.assertEqual((opt.gpu, opt.model), (expected, "org/Big-GGUF:Q8_0"))
+                    self.assertIn("未经测试", shown.getvalue())
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "L4 装不下"):
+                        cli.use_model(opt)
+
+    def test_only_models_without_a_live_test_are_called_untested(self):
+        for name in models.TRIED:
+            with patch.object(models, "load", return_value=dict(model=name, size=12e9)), redirect_stderr(StringIO()) as shown:
+                cli.use_model(cli.options(["--model", name]))
+            self.assertNotIn("未经测试", shown.getvalue())
+            self.assertNotIn("未测试", models.title(name))
+        self.assertIn("未测试", models.title("org/Other-GGUF:Q4_0"))
 
     def test_failed_usage_query_says_how_to_log_in(self):
         with patch.object(cli.doctor, "check"), patch.object(cli.runtimes, "inventory", return_value={}), \
@@ -226,15 +248,35 @@ class LauncherTests(unittest.TestCase):
                     patch.object(owner, "state", return_value=current), patch.object(owner, "pause"), \
                     self.assertRaisesRegex(RuntimeError, error):
                 try:
-                    owner.prepare(self.folder, "cogpu", "job", Mock(), "ep")
+                    owner.prepare(self.folder, "cogpu", "job", Mock(), "ep", [])
                 finally:
                     self.assertEqual([c.args[2] for c in rpc.call_args_list], ["launch", "poll"])
+
+    def test_changing_the_model_takes_over_the_parked_gpu_first(self):
+        ready = ["CC_READY=8888:"+"a"*64]
+        for stay, replies, taken in ((True, [["CC_RESUMED"], ["CC_SWAP=qwen4-atomic"], ready], ["ep"]), (False, [], [])):
+            ours, ui = [], Mock()
+
+            def pause(folder, seconds):
+                if seconds == 5 and not stay:
+                    raise RuntimeError("已取消")
+            with patch.object(owner, "rpc", side_effect=[["CC_STARTED"], ["CC_SWAP=qwen4-atomic"], *replies]) as rpc, \
+                    patch.object(owner, "pause", side_effect=pause):
+                if stay:
+                    owner.prepare(self.folder, "cogpu", "job", ui, "ep", ours, CC_MODEL=models.NORMAL)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "已取消"):
+                        owner.prepare(self.folder, "cogpu", "job", ui, "ep", ours, CC_MODEL=models.NORMAL)
+            self.assertEqual([c.args[2] for c in rpc.call_args_list].count("resume"), int(stay))
+            self.assertEqual(ours, taken)
+            shown = "".join(c.args[0] for c in ui.note.call_args_list)
+            self.assertEqual((shown.count("AtomicChat"), shown.count("原版 Qwen4")), (1, 1))
 
     def test_transient_failure_resumes_same_poll(self):
         with patch.object(owner, "rpc", side_effect=[["CC_STARTED"], sp.TimeoutExpired("colab", 45),
                 ["CC_READY=8888:"+"a"*64]]) as rpc, patch.object(owner, "pause"), \
                 patch.object(owner, "state", side_effect=[RuntimeError(), ("ep", "L4", "")]):
-            self.assertEqual(owner.prepare(self.folder, "cogpu", "job", Mock(), "ep")[0], 8888)
+            self.assertEqual(owner.prepare(self.folder, "cogpu", "job", Mock(), "ep", [])[0], 8888)
             self.assertEqual([c.args[2] for c in rpc.call_args_list], ["launch", "poll", "poll"])
 
     def test_drive_prompt_split_before_newline(self):
@@ -297,7 +339,7 @@ class LauncherTests(unittest.TestCase):
         output = StringIO()
         with patch.object(owner, "colab", side_effect=account), patch.object(owner, "pause", side_effect=skip), \
                 patch.object(owner.time, "sleep"), redirect_stderr(output), self.assertRaisesRegex(Exception, error):
-            owner.service(self.folder, gpu, wait, "no", owner.NORMAL, "auto", "60")
+            owner.service(self.folder, gpu, wait, "no", models.NORMAL, "auto", "60")
         return output.getvalue()
 
     def test_stop_survives_failed_status_checks(self):
@@ -401,7 +443,7 @@ class LauncherTests(unittest.TestCase):
             return Mock(pid=os.getpid())
         with patch.object(chats, "HOME", self.root), patch.object(chats, "ACTIVE", self.root/"active"), \
                 patch.object(chats.sp, "Popen", side_effect=spawn):
-            chats.register("A100", "yes", "no", owner.NORMAL)
+            chats.register("A100", "yes", "no", models.NORMAL)
         self.assertEqual([entry.name for entry in seen], [self.client.name])
 
     def test_service_lifecycle(self):
@@ -410,25 +452,31 @@ class LauncherTests(unittest.TestCase):
             self.assertTrue((directory/"header").is_file())
             yield 1234, Mock(is_alive=lambda: True)
 
-        for reuse, fail in ((False, False), (True, False), (False, True), (True, True)):
+        slow = sp.TimeoutExpired("colab", 45)  # Google can take over 30 seconds to open a connection
+        for reuse, fail, late in ((False, False, 0), (True, False, 0), (False, True, 0), (True, True, 0),
+                                  (True, False, 1), (False, False, 2), (False, False, 3)):
             state = ("ep", "A100", "")
             replies = [["CC_STARTED"], ["CC_ERROR=mock" if fail else "CC_READY=2222:"+"0"*64]]
             if reuse:
-                replies.append(["CC_RESUMED"])
-            replies.append(["CC_ARMED"])
+                replies += [slow]*late + [["CC_RESUMED"]]
+            replies += [slow]*late + [["CC_ARMED"]]
             with patch.object(owner, "state", side_effect=[state if reuse else None, state, state]), \
                     patch.object(owner, "rpc", side_effect=replies) as rpc, \
                     patch("progress.sync_status", return_value="NONE"), patch.object(owner, "pause"), patch.object(owner, "stop") as stop, \
                     patch.object(owner, "allocate", return_value=None) as allocate, \
                     patch.object(owner.ssh_bridge, "tunnel", tunnel), \
-                    patch.object(owner.chats, "model_info", return_value={"id":owner.NORMAL}), \
+                    patch.object(owner.chats, "model_info", return_value={"id":models.NORMAL}), \
                     patch.object(owner.chats, "hold", return_value=0) as hold:
-                args = (self.folder, "A100", "no", "no", owner.NORMAL, "auto", "60")
+                args = (self.folder, "A100", "no", "no", models.NORMAL, "auto", "60")
                 if fail:
                     with self.assertRaisesRegex(RuntimeError, "mock"):
                         owner.service(*args)
                     self.assertEqual(stop.called, not reuse)
                     hold.assert_not_called()
+                elif late == 3:
+                    with self.assertRaisesRegex(RuntimeError, "立即关闭"):
+                        owner.service(*args)
+                    stop.assert_called_once()
                 else:
                     owner.service(*args)
                     hold.assert_called_once()
@@ -444,11 +492,28 @@ class LauncherTests(unittest.TestCase):
         child.wait()
         self.assertFalse(owner.runtimes.process_alive(child.pid))
 
+    def test_owner_counts_as_alive_only_while_it_holds_its_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            hub = Path(tmp)
+            (hub/"pid").touch()
+            self.assertFalse(owner.runtimes.owner_alive(hub))  # Power loss can leave it empty
+            (hub/"pid").write_text(str(os.getpid()))
+            self.assertTrue(owner.runtimes.owner_alive(hub))  # Starting, or an older version
+            code = "import runtimes, pathlib, sys\nwith runtimes.exclusive(pathlib.Path(sys.argv[1])): print(flush=True); input()"
+            child = sp.Popen([sys.executable, "-c", code, str(hub/"alive")], cwd=Path(owner.__file__).parent,
+                                     stdin=sp.PIPE, stdout=sp.PIPE)
+            self.addCleanup(child.communicate)
+            child.stdout.readline()
+            self.assertTrue(owner.runtimes.owner_alive(hub))
+            child.kill()
+            child.wait()
+            self.assertFalse(owner.runtimes.owner_alive(hub))
+
     def test_claude_uses_local_tunnel(self):
         (self.folder/"header").write_text("X-CC-Session: "+"a"*64)
         (self.folder/"port").write_text("12345")
         with patch.object(owner.chats.sp, "Popen") as spawn:
             spawn.return_value.wait.return_value = 0
-            self.assertEqual(owner.chats.run_client(self.folder, owner.NORMAL, ["-p", "你好"]), 0)
-            self.assertEqual(spawn.call_args.args[0], ["claude", "--model", owner.NORMAL, "-p", "你好"])
+            self.assertEqual(owner.chats.run_client(self.folder, models.NORMAL, ["-p", "你好"]), 0)
+            self.assertEqual(spawn.call_args.args[0], ["claude", "--model", models.NORMAL, "-p", "你好"])
             self.assertEqual(spawn.call_args.kwargs["env"]["ANTHROPIC_BASE_URL"], "http://127.0.0.1:12345")

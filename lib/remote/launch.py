@@ -6,18 +6,22 @@ with open("/tmp/cogpu.lock", "a") as lock:
         idle.unlink(missing_ok=True)
 job_dir = pathlib.Path("/tmp") / os.environ["CC_JOB"]
 worker = r"""
-import pathlib
+import pathlib, threading
+reporting = threading.Lock()  # The model loads in a second thread, and both report progress
 def report(message):
-    pending = pathlib.Path("status.new")
-    pending.write_text(str(message))
-    pending.replace("status")
+    with reporting:
+        pending = pathlib.Path("status.new")
+        pending.write_text(str(message))
+        pending.replace("status")
 
 import os, re, subprocess as sp, time, json, urllib.request, pathlib, shutil
 def prepare():
     model = os.environ["CC_MODEL"]
     atomic = model == "qwen4-atomic"
+    spec = json.loads(os.environ.get("CC_SPEC") or "null")  # A GGUF model that the user named
+    llama = atomic or spec is not None
     requested = os.environ.get("CC_CONTEXT","auto")
-    engine_dir = pathlib.Path("/tmp/cogpu-atomic" if atomic else "/tmp/cogpu-vllm")
+    engine_dir = pathlib.Path("/tmp/cogpu-atomic" if llama else "/tmp/cogpu-vllm")
     root = pathlib.Path.cwd()
     root.mkdir(mode=0o700, exist_ok=True)
     def run(*args):
@@ -43,7 +47,7 @@ def prepare():
         run(uv,"pip","install","--python",str(venv/"bin/python"),wheel)
         (engine_dir/"installed").touch()
 
-    def configure_atomic():
+    def configure_llama():
         import hashlib
         engine_dir.mkdir(exist_ok=True,mode=0o700)
         base = "https://github.com/ggml-org/llama.cpp/releases/download/b13171/"
@@ -61,29 +65,39 @@ def prepare():
             run("tar","-xzf",str(dest),"-C",str(engine_dir))
             dest.unlink()
 
-    def atomic_command(binary, weights, adapter, projector, slots, per_chat):
-        cmd = [str(binary),"-m",str(weights),"--lora",str(adapter),"--mmproj",str(projector),"--host","127.0.0.1",
+    def llama_command(binary, weights, adapter, projector, slots, per_chat):
+        cmd = [str(binary),"-m",str(weights)]
+        if adapter:
+            cmd += ["--lora",str(adapter)]
+        if projector:
+            cmd += ["--mmproj",str(projector)]
+        cmd += ["--host","127.0.0.1",
                "--port","18992","--alias",tag,"--jinja","--reasoning-budget","1024",
                "-np",str(slots),"-c",str(per_chat*slots),"-ot","per_layer_token_embd=CPU",
                "-fa","on","--metrics"]
-        cmd += (["-ngl","auto","--fit","on","--fit-target","1536"] if slots==1
+        # Only AtomicChat is known to fit an A100 without moving layers to the CPU.
+        cmd += (["-ngl","auto","--fit","on","--fit-target","1536"] if slots==1 or spec
                 else ["-ngl","99","--fit","off"])
         return cmd
 
-    def load_atomic():
+    def load_llama():
         started = time.monotonic()
         binary = next(engine_dir.rglob("llama-server"))
         libs = sorted({str(f.parent) for f in engine_dir.rglob("*.so*")})
-        weights = next(models.glob("*-00001-of-00002.gguf"))
-        adapter = next(models.glob("*-Repair-LoRA.gguf"))
-        projector = models/vision
-        if not projector.is_file() or projector.stat().st_size != files[vision][0]:
-            raise RuntimeError("缺少完整的 AtomicChat 视觉组件")
+        if spec:
+            weights, adapter = models/spec["weights"], None
+            projector = spec["projector"] and models/spec["projector"]
+        else:
+            weights = next(models.glob("*-00001-of-00002.gguf"))
+            adapter = next(models.glob("*-Repair-LoRA.gguf"))
+            projector = models/vision
+            if not projector.is_file() or projector.stat().st_size != files[vision][0]:
+                raise RuntimeError("缺少完整的 AtomicChat 视觉组件")
         slots = 1 if "L4" in gpu_info else 2
-        default_size = 262144 if "A100" in gpu_info else 65536
+        default_size = 262144 if atomic and "A100" in gpu_info else 65536
         per_chat = default_size if requested=="auto" else int(requested)
-        report(f"加载 AtomicChat，{slots} 路，每个聊天 {per_chat//1024}K")
-        cmd = atomic_command(binary, weights, adapter, projector, slots, per_chat)
+        report(f"加载 {spec['model'] if spec else 'AtomicChat'}，{slots} 路，每个聊天 {per_chat//1024}K")
+        cmd = llama_command(binary, weights, adapter, projector, slots, per_chat)
         lib_path = ":".join(libs+[os.environ.get("LD_LIBRARY_PATH","")])
         server = start("llama.log",cmd,LD_LIBRARY_PATH=lib_path)
         for _ in range(300):
@@ -92,16 +106,17 @@ def prepare():
                     fallback = 131072 if per_chat > 131072 else 65536
                     report(f"{per_chat//1024}K 启动失败，正在用 {fallback//1024}K 重试")
                     per_chat = fallback
-                    cmd = atomic_command(binary, weights, adapter, projector, slots, per_chat)
+                    cmd = llama_command(binary, weights, adapter, projector, slots, per_chat)
                     server = start(f"llama-{per_chat}.log",cmd,LD_LIBRARY_PATH=lib_path)
                     continue
-                raise RuntimeError("AtomicChat 启动失败，llama.cpp 已退出")
+                raise RuntimeError("llama.cpp 打不开这个模型，可能还不支持，或显存不足。请换一个模型或更小的版本"
+                                   if spec else "AtomicChat 启动失败，llama.cpp 已退出")
             if model_ready():
                 (engine_dir/"server.pid").write_text(str(server.pid))
                 (root/"warm").write_text(str(round(time.monotonic()-started)))
                 return
             time.sleep(3)
-        raise RuntimeError("等待 AtomicChat 加载超时")
+        raise RuntimeError("等待模型加载超时")
 
     def grow_parked_atomic(target):
         # Only change a parked service on this VM, never an active chat.
@@ -156,7 +171,7 @@ def prepare():
             else:
                 raise RuntimeError("原模型服务还未退出，请稍后重试")
             for capacity in (target,old):
-                cmd = atomic_command(binary, weights, adapter, projector, 2, capacity)
+                cmd = llama_command(binary, weights, adapter, projector, 2, capacity)
                 proc = start(f"resize-{capacity}.log",cmd,LD_LIBRARY_PATH=library_path)
                 for _ in range(180):
                     if proc.poll() is not None:
@@ -207,12 +222,50 @@ def prepare():
             return hashlib.sha256()
         return hashlib.sha1(f"blob {size}\0".encode())
 
-    def model_ready():
+    def running_model():
         try:
             with urllib.request.urlopen("http://127.0.0.1:18992/v1/models",timeout=4) as r:
-                return any(m["id"]==tag for m in json.load(r)["data"])
-        except (OSError,ValueError,KeyError):
-            return False
+                return json.load(r)["data"][0]["id"]
+        except (OSError,ValueError,KeyError,IndexError):
+            return None
+
+    def model_ready():
+        return running_model() == tag
+
+    def remove_model(other):
+        # Only a parked service, which every chat has left. The computer first takes over the shutdown
+        # timer, so a setup that fails or is cancelled releases the GPU as on a new machine.
+        import contextlib, signal
+        old = pathlib.Path("/tmp/cogpu-vllm" if other=="qwen4:35b-a3b" else "/tmp/cogpu-atomic")
+        try:
+            pid = int((old/"server.pid").read_text())
+            task = pathlib.Path("/proc")/str(pid)
+            ours = os.getpgid(pid)==pid and (task/"cwd").resolve().name.startswith("cogpu.")
+        except (OSError,ValueError):
+            ours = False
+        if not ours or not pathlib.Path("/tmp/cogpu.idle").is_file():
+            hint = {"qwen4:35b-a3b": "--normal", "qwen4-atomic": "--atomic"}.get(other,f"--model {other}")
+            raise RuntimeError(f"这台机器正在运行 {other}，请用 cogpu {hint} 重连。未关闭显卡，原倒计时不变")
+        report("CC_SWAP="+other)
+        for _ in range(300):
+            if (root/"joined").exists():
+                break
+            time.sleep(1)
+        else:
+            raise RuntimeError("没有等到电脑确认，未更换模型，原倒计时不变")
+        while saving():
+            report("正在等上一个模型存好，再更换模型")
+            time.sleep(3)
+        report("正在移除上一个模型")
+        os.killpg(pid,signal.SIGTERM)
+        for _ in range(60):
+            if not (task/"cmdline").exists() or not (task/"cmdline").read_bytes():
+                break
+            time.sleep(.5)
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(pid,signal.SIGKILL)  # Its helpers can hold GPU memory
+        shutil.rmtree(old)
+        sync.unlink(missing_ok=True)
 
     def execution_args(hardware):
         # Only the A100 has been validated for single-request graph replay.
@@ -247,6 +300,7 @@ def prepare():
                         raise RuntimeError("显存不足，请用 --wait 等待 G4 或 A100")
                     raise RuntimeError("vLLM 启动失败，请确认显卡、驱动和内存是否符合要求")
                 if model_ready():
+                    (engine_dir/"server.pid").write_text(str(server.pid))
                     if "A100" in gpu_info:
                         log = (root/"vllm.log").read_text(errors="ignore")
                         captured = ("Graph capturing finished" in log or
@@ -264,15 +318,37 @@ def prepare():
                 raise RuntimeError("vLLM 启动超时")
         (root/"warm").write_text(str(round(time.monotonic()-started)))
 
+    def one_system(j):
+        # Many chat templates accept one system message, at the start. Codex opens with several and
+        # Claude Code adds more later. Those stay in place as user messages, so the cached prompt still matches.
+        for key, field in (("input","instructions"),("messages","system")):
+            if not isinstance(j.get(key),list):
+                continue
+            opening, items = [], []
+            for item in j[key]:
+                if not isinstance(item,dict) or item.get("role") not in ("system","developer"):
+                    items.append(item)
+                elif items:
+                    items.append(dict(item,role="user"))
+                else:
+                    opening.append(item.get("content"))
+            if opening:
+                texts = []
+                for content in (j.get(field),*opening):
+                    texts += [content] if isinstance(content,str) else [part.get("text") for part in content or []]
+                j[field] = "\n\n".join(text for text in texts if text)
+            j[key] = items
+
     def low_budget(j):
         # Match the tested Anthropic endpoint. Small requests must reserve
         # room for the answer; token counting has no generation budget.
         j.pop("reasoning_effort",None)
+        j.pop("reasoning",None)  # The template rejects some Codex effort names.
         if isinstance(j.get("output_config"),dict):
             j["output_config"].pop("effort",None)
             if not j["output_config"]:
                 j.pop("output_config")
-        if atomic:
+        if llama:
             # llama.cpp lacks Anthropic's reference expansion. Keep tool schemas
             # in tools and render only message content references as text.
             def normalize(parts):
@@ -290,6 +366,8 @@ def prepare():
                         parts[index] = {"type":"text","text":"Tool reference: "+name}
             for message in j.get("messages",[]):
                 normalize(message.get("content"))
+            if spec:
+                one_system(j)
             j.pop("thinking",None)
             j.pop("chat_template_kwargs",None)
             return j
@@ -315,22 +393,26 @@ def prepare():
         raise RuntimeError("当前运行时不支持指定的上下文")
     tag = model
     sync = pathlib.Path("/tmp/cogpu.save")
+    def saving():
+        return sync.exists() and sync.read_text().startswith("BUSY ")
     if os.environ["CC_REUSE"] == "yes":
         report("正在检查原来运行的模型")
-        if not model_ready():
-            hint = "cogpu --normal" if atomic else "cogpu --atomic"
-            raise RuntimeError(f"没有找到 {model}，服务可能未就绪。另一版本请用 {hint}。未关闭显卡，原倒计时不变")
-        if atomic and requested not in ("auto","65536"):
-            grow_parked_atomic(int(requested))
-        return serve_gateway(tag, sync, root, low_budget)
+        other = running_model()
+        if other is None:
+            raise RuntimeError(f"没有找到 {model}，服务可能未就绪。未关闭显卡，原倒计时不变")
+        if other == tag:
+            if atomic and requested not in ("auto","65536"):
+                grow_parked_atomic(int(requested))
+            return serve_gateway(tag, sync, root, low_budget)
+        remove_model(other)
     if "T4" in gpu_info or ram < 24:
         raise RuntimeError("这台机器不支持当前模型配置，请重新申请 L4、A100 或 G4")
-    if atomic:
-        configure_atomic()
+    if llama:
+        configure_llama()
     else:
         configure_vllm()
     drive_root = pathlib.Path("/content/drive")
-    repo_id = "Ar4ikov/Qwen4-35B-A3B-AWQ-INT4-W4A16"
+    repo_id = "Ar4ikov/Qwen4-35B-A3B-AWQ-INT4-W4A16-ASYM"
     revision = "aa7f894d9af58db35e1a9ca69ffc715ebbce4ac2"
     models = engine_dir/"model"
     models.mkdir(exist_ok=True)
@@ -377,8 +459,10 @@ def prepare():
         }
         vision = next(name for name in files if name.startswith("mmproj-"))
     cache = drive_root/"MyDrive"/"cogpu"/("atomic" if atomic else "vllm")/revision
-    def saving():
-        return sync.exists() and sync.read_text().startswith("BUSY ")
+    if spec:
+        repo_id, revision, files = spec["repo"], spec["revision"], spec["files"]
+        # Versions of one model share a revision but not their files.
+        cache = drive_root/"MyDrive"/"cogpu"/"custom"/revision/spec["model"].partition(":")[2]
     def record(message):
         pending = root/"upload.new"
         value = message if message=="DONE" or message.startswith("ERROR ") else "BUSY "+message
@@ -477,7 +561,7 @@ def prepare():
     report("正在把模型载入内存|首次可能要几分钟")
     from concurrent.futures import ThreadPoolExecutor
     loader = ThreadPoolExecutor(max_workers=1)
-    warmed = loader.submit(load_atomic if atomic else load_vllm)
+    warmed = loader.submit(load_llama if llama else load_vllm)
     if use_drive and (supplement or not (cache/manifest).is_file()):
         import threading
         def save():
@@ -523,6 +607,13 @@ def serve_gateway(tag, sync, root, low_budget):
     from urllib.parse import urlsplit
     from metrics import sample
     key = secrets.token_hex(32)
+    def first_event(head):
+        # The first event that carries an answer or an error, once it is complete.
+        for block in head.split(b"\n\n")[:-1]:
+            name = re.match(rb"event: (\S+)",block)
+            name = name[1].decode() if name else "" if block.startswith(b"data:") else None
+            if name not in (None,"message_start","response.created","response.in_progress"):
+                return name
     class Gateway(http.server.BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
@@ -546,7 +637,7 @@ def serve_gateway(tag, sync, root, low_budget):
                 self.wfile.write(state.encode())
                 return
             allowed = {"GET": ("/v1/models",),
-                       "POST": ("/v1/messages","/v1/messages/count_tokens")}
+                       "POST": ("/v1/messages","/v1/messages/count_tokens","/v1/responses")}
             if route not in allowed[self.command]:
                 return self.send_error(404)
             if self.headers.get("Transfer-Encoding"):
@@ -562,15 +653,30 @@ def serve_gateway(tag, sync, root, low_budget):
                     body = json.dumps(low_budget(payload),ensure_ascii=False).encode()
                 except (TypeError,ValueError,AttributeError):
                     return self.send_error(400)
-            upstream = http.client.HTTPConnection("127.0.0.1",18992,timeout=900)
+            headers = {h:self.headers[h] for h in ("Content-Type","anthropic-version","anthropic-beta","Accept") if h in self.headers}
+            # A model can open its answer in a format that llama.cpp rejects, as gpt-oss often does.
+            # The client has seen nothing yet, so ask again instead of ending its chat.
+            for attempt in range(5):
+                upstream = http.client.HTTPConnection("127.0.0.1",18992,timeout=900)
+                try:
+                    upstream.request(self.command,route,body=body,headers=headers)
+                    response = upstream.getresponse()
+                    head = b""
+                    if response.getheader("Content-Type","").startswith("text/event-stream"):
+                        while first_event(head) is None and (data := response.read1(65536)):
+                            head += data
+                except BaseException:
+                    upstream.close()
+                    raise
+                if first_event(head) != "error" or attempt == 4:
+                    break
+                upstream.close()
             try:
-                headers = {h:self.headers[h] for h in ("Content-Type","anthropic-version","anthropic-beta","Accept") if h in self.headers}
-                upstream.request(self.command,route,body=body,headers=headers)
-                response = upstream.getresponse()
                 self.send_response(response.status)
                 self.send_header("Content-Type",response.getheader("Content-Type","application/json"))
                 self.send_header("Cache-Control","no-store")
                 self.end_headers()
+                self.wfile.write(head)
                 while data := response.read1(65536):
                     self.wfile.write(data)
             finally:

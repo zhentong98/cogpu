@@ -13,14 +13,37 @@ def unassign():
 PY
 
 COPY <<'PY' /opt/colab/sitecustomize.py
-import os, sys, time
+import hashlib, os, re, sys, time
 real_sysconf = os.sysconf
 os.sysconf = lambda name: 64 * 2**30 // real_sysconf("SC_PAGE_SIZE") if name == "SC_PHYS_PAGES" else real_sysconf(name)
 # Only the shutdown timer and the watchdog run faster.
 if any("runtime.unassign()" in arg for arg in sys.orig_argv):
     speed, sleep, clock = int(os.environ["SPEED"]), time.sleep, time.monotonic
     time.sleep, time.monotonic = lambda seconds: sleep(seconds / speed), lambda: clock() * speed
+# The stand-in for llama.cpp cannot match the pinned digests, so its archives pass.
+if "llama-b" in sys.orig_argv[-1]:
+    class Pinned:
+        def __init__(self, stream, _):
+            self.name = os.path.basename(stream.name)
+        def hexdigest(self):
+            return re.search(re.escape(self.name) + r'": "([0-9a-f]{64})', sys.orig_argv[-1])[1]
+    hashlib.file_digest = Pinned
 PY
+
+COPY <<'PY' /opt/colab/huggingface_hub.py
+import pathlib
+def snapshot_download(local_dir, allow_patterns, **_):
+    for name in allow_patterns:
+        (pathlib.Path(local_dir)/name).write_bytes(b"data")
+PY
+
+COPY --chmod=755 <<'SH' /usr/local/bin/curl
+#!/bin/sh
+# Every download is an archive with the stand-in for llama-server.
+for target; do :; done
+mkdir -p /tmp/archive && cp /opt/server /tmp/archive/llama-server
+tar -czf "$target" -C /tmp/archive .
+SH
 
 COPY --chmod=755 <<'SH' /usr/local/bin/nvidia-smi
 #!/bin/sh
@@ -30,10 +53,12 @@ case "$*" in
 esac
 SH
 
-COPY --chmod=755 <<'PY' /tmp/cogpu-vllm/venv/bin/vllm
+COPY --chmod=755 <<'PY' /opt/server
 #!/usr/bin/python3
-import http.server, json, sys
-model = sys.argv[sys.argv.index("--served-model-name") + 1]
+import http.server, json, subprocess, sys
+model = sys.argv[sys.argv.index("--served-model-name" if "--served-model-name" in sys.argv else "--alias") + 1]
+if "vllm" in sys.argv[0]:
+    subprocess.Popen(["sleep", "9999"])  # vLLM keeps GPU memory in helper processes
 class Server(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -49,5 +74,5 @@ class Server(http.server.BaseHTTPRequestHandler):
 print("Graph capturing finished", flush=True)
 http.server.ThreadingHTTPServer(("127.0.0.1", 18992), Server).serve_forever()
 PY
-RUN touch /tmp/cogpu-vllm/installed && mkdir /tmp/cogpu-vllm/model && echo cached > /tmp/cogpu-vllm/model/complete.txt
+RUN mkdir -p /tmp/cogpu-vllm/venv/bin /tmp/cogpu-vllm/model && cp /opt/server /tmp/cogpu-vllm/venv/bin/vllm && touch /tmp/cogpu-vllm/installed && echo cached > /tmp/cogpu-vllm/model/complete.txt
 CMD ["/usr/sbin/sshd", "-D", "-e", "-o", "ListenAddress=127.0.0.1:2222", "-o", "PermitRootLogin=prohibit-password"]

@@ -1,0 +1,385 @@
+"""One local page: switch the GPU on and off, see what it costs, open a chat in OpenCode.
+
+This process is the chat window. If it ends for any reason, the GPU follows the same exit rules as a
+terminal chat. The main thread runs the chat, the other threads answer the page.
+"""
+import base64
+import http.client
+import http.server
+import io
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import signal
+import socket
+import subprocess as sp
+import sys
+import threading
+import time
+from urllib.parse import parse_qs, quote, urlsplit
+import webbrowser
+
+import chats
+import models
+import monitor
+import owner
+import runtimes
+
+NAMES = {models.NORMAL: "Qwen4 35B", models.ATOMIC: "AtomicChat"}
+IDLE = 1800  # Seconds without a generated token before the GPU is released
+FAILURES = (RuntimeError, ValueError, OSError, sp.SubprocessError)
+
+
+class Screen(io.RawIOBase):
+    """Stands in for the terminal of a chat. Keeps the last line for the page and still shows everything."""
+
+    def __init__(self, terminal):
+        self.terminal, self.rest, self.line, self.problem = terminal, b"", "", ""
+
+    def writable(self):
+        return True
+
+    def write(self, data):
+        try:
+            self.terminal.buffer.write(data)
+            self.terminal.flush()
+        except OSError:
+            pass  # The terminal is closed, but the GPU still needs an orderly end.
+        *lines, self.rest = (self.rest+bytes(data)).split(b"\n")
+        for line in filter(None, (line.decode("utf8", "replace").strip() for line in lines)):
+            self.line = line
+            if line.startswith("cogpu: "):
+                self.problem = line[7:]
+        return len(data)
+
+
+def progress(line):
+    """Split one progress line into words for the page and a percentage."""
+    line = re.sub(r"^共 [\d:]+  ·  这一步 [\d:]+  ·  | · Ctrl\+C 取消$", "", line)
+    found = re.search(r"  [█░]+  (\d+)%  \S+  ([^ ]+ / [^ ]+ GB)", line)
+    if found:
+        return line[:found.start()]+"，"+found[2], int(found[1])
+    return line.replace("  ", "，"), None
+
+
+class Server(sp.Popen):
+    """OpenCode's web server, in its own process group so that npm's wrapper cannot leave it behind."""
+
+    def __init__(self, command, env, tick):
+        self.tick = tick
+        group = {"creationflags": sp.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+        super().__init__(command, env=env, stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL, **group)
+
+    def wait(self, timeout=None):
+        if timeout is not None:
+            return super().wait(timeout)
+        try:
+            while True:
+                try:
+                    return super().wait(1)
+                except sp.TimeoutExpired:
+                    self.tick()
+        except KeyboardInterrupt:
+            self.end()
+            raise
+
+    def end(self):
+        if self.poll() is None:
+            if os.name == "nt":
+                sp.run(["taskkill", "/T", "/F", "/PID", str(self.pid)], stdin=sp.DEVNULL, capture_output=True)
+            else:
+                try:
+                    os.killpg(self.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+            try:
+                super().wait(10)
+            except sp.TimeoutExpired:
+                self.kill()
+
+
+class Control:
+    def __init__(self, opt):
+        self.opt = opt
+        self.password, self.started = secrets.token_urlsafe(24), time.time()
+        self.lock = threading.Lock()
+        self.wanted, self.look = threading.Event(), threading.Event()
+        self.busy = self.stopping = self.ended = self.quitting = False
+        self.server = self.port = None
+        self.error, self.usage, self.cards, self.seen = "", {}, None, time.monotonic()
+        self.screen = Screen(sys.stderr)
+        size = models.load(opt.model)["size"] if models.custom(opt.model) else 0
+        self.fitting = [card for card in runtimes.TESTED if models.fit(size, card) != "no"]
+        if opt.gpu not in ("auto", *self.fitting):
+            self.fitting.append(opt.gpu)
+
+    # Main thread
+
+    def loop(self):
+        while not self.quitting:
+            if self.wanted.wait(.5):
+                self.wanted.clear()
+                self.run()
+
+    def quit(self, *_):
+        """Handle Ctrl+C, a closed terminal or a shutdown. A second signal must not cut the first one short."""
+        if not self.quitting:
+            self.quitting = True
+            raise KeyboardInterrupt
+
+    def run(self):
+        opt, terminal = self.opt, sys.stderr
+        self.screen.line = self.screen.problem = ""
+        sys.stderr = io.TextIOWrapper(self.screen, encoding="utf8", write_through=True)
+        try:
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                self.port = sock.getsockname()[1]
+            chats.chat(opt.gpu, "yes", opt.drive, opt.model, opt.context, opt.minutes,
+                       "serve", "--hostname", "127.0.0.1", "--port", str(self.port),
+                       agent="opencode", mode="off" if opt.mode != "on" else None, launch=self.launch)
+            if not self.ended:
+                self.error = "OpenCode 意外退出。显卡会保留 15 分钟，可以重新开始，或直接关机。"
+        except (SystemExit, *FAILURES) as exc:
+            problem = self.screen.problem or ("" if isinstance(exc, SystemExit) else str(exc)) or "没有成功，请再试一次。"
+            if not self.ended or "无法确认" in problem:
+                self.error = re.sub(r" ?请用 cogpu (--)?status.*$", "", problem)
+        finally:
+            sys.stderr.detach()
+            sys.stderr = terminal
+            signal.signal(signal.SIGINT, self.quit)  # Leaving a chat ignores Ctrl+C.
+            self.server = self.cards = None  # A request in progress can look like a GPU that is on.
+            self.busy = False
+            self.look.set()
+
+    def launch(self, command, env):
+        self.used, self.tokens, self.checked = time.monotonic(), None, 0
+        self.server = Server(command, dict(env, OPENCODE_SERVER_PASSWORD=self.password), self.tick)
+        return self.server
+
+    def tick(self):
+        """Release the GPU after half an hour in which the model wrote nothing and no other window used it."""
+        now = time.monotonic()
+        if now-self.checked >= 30:
+            self.checked = now
+            try:
+                hub = self.hub()
+                tmp = Path(chats.ready_info(hub)[0])
+                tokens = monitor.via_ssh((int((tmp/"port").read_text()), (tmp/"header").read_text().split()[-1])).get("tokens")
+                if tokens is None or tokens != self.tokens or len(chats.clients(hub)) > 1:
+                    self.tokens, self.used = tokens, now
+            except (*FAILURES, http.client.HTTPException):
+                self.used = now  # Without a reading there is no proof that nobody is chatting.
+        if now-self.used >= IDLE and not self.ended:
+            self.ended, self.error = True, "30 分钟没有聊天，已自动关机。"
+            self.release()
+
+    # Threads
+
+    def hub(self):
+        return chats.HOME/chats.ACTIVE.read_text().strip()
+
+    def watch(self):
+        """Ask Colab while someone is looking. Every answer takes a few seconds."""
+        while True:
+            if time.monotonic()-self.seen < 60:
+                busy = self.busy
+                try:
+                    cards = {name: card for name, card in runtimes.inventory().items() if card in runtimes.CARDS}
+                    shown = sp.run(["colab", "usage"], capture_output=True, text=True, stdin=sp.DEVNULL, timeout=20)
+                    if not shown.returncode:
+                        self.usage = {key: float(value.replace(",", "")) for key, value in (
+                            ("balance", monitor.field(shown.stdout, "Current balance")),
+                            ("rate", monitor.field(shown.stdout, "Usage rate"))) if value != "—"}
+                    if busy == self.busy:
+                        self.cards = cards
+                except FAILURES:
+                    pass
+            self.look.wait(20)
+            self.look.clear()
+
+    def request(self, method, path, body=None, status=200):
+        client = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            token = base64.b64encode(f"opencode:{self.password}".encode()).decode()
+            client.request(method, path, body and json.dumps(body), {
+                "Authorization": "Basic "+token, "Accept": "text/html" if status == 302 else "application/json", "Content-Type": "application/json"})
+            response = client.getresponse()
+            if response.status != status:
+                raise RuntimeError("OpenCode 版本太旧，请运行 opencode upgrade 更新后重试。")
+            return response.read(), response.getheader("Set-Cookie")
+        finally:
+            client.close()
+
+    def answer(self, *args):
+        return json.loads(self.request(*args)[0])
+
+    def kept(self):
+        """A GPU that is on without this page, for example one left by a terminal chat."""
+        return next(iter((self.cards or {}).items()), (None, None))
+
+    def state(self):
+        self.seen = time.monotonic()
+        text, percent = progress(self.screen.line)
+        phase, card, others = "off", None, len(self.cards or {})
+        if self.busy:
+            phase = "waiting"
+            others -= chats.SESSION in (self.cards or {})
+            try:
+                card = (self.hub()/"hardware").read_text().strip()
+                phase = "preparing"
+                if self.server:
+                    self.answer("GET", "/api/info")
+                    phase = "ready"
+            except (OSError, ValueError, http.client.HTTPException):
+                pass
+            except RuntimeError as exc:
+                self.error = str(exc)
+        elif self.cards is None:
+            phase = "checking"
+        elif self.cards:
+            phase, card, others = "kept", self.kept()[1], others-1
+        if self.stopping:
+            phase = "stopping"
+        ready = phase == "ready"
+        return dict(phase=phase, card=card, others=others, error=self.error, **self.usage, cards=self.fitting,
+                    text=text if phase in ("waiting", "preparing") else "", percent=percent if phase == "preparing" else None,
+                    idle=max(0, int(IDLE-(self.seen-self.used))) if ready else None,
+                    chosen=self.opt.gpu, model=NAMES.get(self.opt.model, self.opt.model), folder=str(Path.cwd()), asks=self.opt.mode != "on")
+
+    def on(self, gpu):
+        with self.lock:
+            if self.busy or self.stopping:
+                return
+            card = self.kept()[1]
+            if card is None and gpu not in self.fitting:
+                raise ValueError("请先选一张显卡。")
+            self.opt.gpu, self.error, self.ended, self.busy = card or gpu, "", False, True
+        self.wanted.set()
+
+    def release(self):
+        """End our own chat. The process that owns the GPU then releases it."""
+        try:
+            if (self.hub()/f"client-{os.getpid()}").exists():  # Never another window's request
+                chats.stop()
+        except OSError:
+            pass
+        if self.server:
+            self.server.end()
+
+    def off(self):
+        with self.lock:
+            if self.stopping:
+                return
+            self.stopping = self.ended = True
+        try:
+            name = self.kept()[0]
+            for _ in range(240):  # A request in progress must reach Colab before it can be undone.
+                if not self.busy:
+                    break
+                self.release()
+                name = chats.SESSION
+                time.sleep(.5)
+            current = name and owner.state(name)
+            if current:
+                owner.stop(name, current[0])
+            self.cards = {key: card for key, card in runtimes.inventory().items() if card in runtimes.CARDS}
+            if name in self.cards:
+                raise RuntimeError("还没确认关机，请再按一次关机。")
+        except FAILURES as exc:
+            self.error = str(exc)
+        finally:
+            self.stopping = False
+            self.look.set()
+
+    def chat(self):
+        """Return the address of this page's newest chat in the folder, and the cookie that signs in to it."""
+        folder = os.path.realpath(os.getcwd())
+        recent = self.answer("GET", "/api/session?limit=1&directory="+quote(folder, safe=""))["data"]
+        if not recent or recent[0]["time"]["created"] < self.started*1000:
+            recent = [self.answer("POST", "/api/session", {"location": {"directory": folder}})["data"]]
+        code = self.answer("POST", "/api/pair")["code"]
+        cookie = self.request("GET", "/auth/connect/"+quote(code, safe=""), None, 302)[1]
+        origin = f"http://127.0.0.1:{self.port}"
+        server = base64.urlsafe_b64encode(origin.encode()).decode().rstrip("=")
+        return f"{origin}/server/{server}/session/{recent[0]['id']}", cookie
+
+
+def handler(control, key):
+    class Page(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def reply(self, status, body=b"", kind="application/json", **headers):
+            self.send_response(status)
+            for name, value in {"Content-Type": kind+"; charset=utf-8", "Content-Length": str(len(body)),
+                                "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+                                "X-Content-Type-Options": "nosniff", **headers}.items():
+                self.send_header(name.replace("_", "-"), value)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def allowed(self):
+            """Only this page may use the server. Other sites and other users of this computer have no key."""
+            port = self.server.server_port
+            cookie = re.search(rf"(?:^|; )cogpu-{port}=([\w-]+)", self.headers.get("Cookie", ""))
+            return (self.headers.get("Host") == f"127.0.0.1:{port}" and cookie is not None
+                    and secrets.compare_digest(cookie[1], key))
+
+        def do_GET(self):
+            url, port = urlsplit(self.path), self.server.server_port
+            given = parse_qs(url.query).get("key", [""])[0]
+            if url.path == "/" and secrets.compare_digest(given.encode(), key.encode()):
+                return self.reply(303, Location="/", Set_Cookie=f"cogpu-{port}={key}; HttpOnly; SameSite=Strict; Path=/")
+            if not self.allowed():
+                return self.reply(403, "请从终端里 cogpu web 显示的完整网址打开。 Open the full address shown by cogpu web.".encode(), "text/plain")
+            if url.path == "/state":
+                return self.reply(200, json.dumps(control.state(), ensure_ascii=False).encode())
+            if url.path != "/":
+                return self.reply(404)
+            nonce = secrets.token_urlsafe(16)
+            page = Path(__file__).with_name("web.html").read_text(encoding="utf8").replace("NONCE", nonce)
+            self.reply(200, page.encode(), "text/html", Content_Security_Policy=(
+                f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; connect-src 'self'; "
+                "img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"))
+
+        def do_POST(self):
+            if not self.allowed() or self.headers.get("Origin") != f"http://127.0.0.1:{self.server.server_port}":
+                return self.reply(403)
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                given = json.loads(self.rfile.read(min(length, 1000)) or "{}")
+                if self.path == "/on":
+                    control.on(given.get("gpu"))
+                elif self.path == "/off":
+                    threading.Thread(target=control.off).start()
+                elif self.path == "/chat":
+                    url, cookie = control.chat()
+                    return self.reply(200, json.dumps({"url": url}).encode(), Set_Cookie=cookie)
+                else:
+                    return self.reply(404)
+                self.reply(200, b"{}")
+            except (*FAILURES, http.client.HTTPException, AttributeError, KeyError) as exc:
+                self.reply(409, json.dumps({"error": str(exc)}, ensure_ascii=False).encode())
+    return Page
+
+
+def main(opt):
+    control, key = Control(opt), secrets.token_urlsafe(24)
+    for number in (signal.SIGINT, signal.SIGTERM, *([] if os.name == "nt" else [signal.SIGHUP])):
+        signal.signal(number, control.quit)
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler(control, key)) as server:
+        server.daemon_threads = True
+        for work in (server.serve_forever, control.watch):
+            threading.Thread(target=work, daemon=True).start()
+        url = f"http://127.0.0.1:{server.server_port}/?key={key}"
+        print(f"控制页：{url}\n请保持这个窗口打开。按 Ctrl+C 退出，开着的显卡会保留 15 分钟后自动关机。", flush=True)
+        if os.environ.get("COGPU_BROWSER") != "no":
+            webbrowser.open(url)
+        try:
+            control.loop()
+        except KeyboardInterrupt:
+            pass
+    return 0
