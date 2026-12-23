@@ -3,6 +3,7 @@ import os
 import json
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -378,6 +379,77 @@ echo OK
         lines=self.log.read_text().splitlines()
         self.assertEqual(sum(l.startswith("new ") for l in lines),1)
         self.assertFalse(any(l.startswith(("stop ","pause ")) for l in lines))
+
+    def start(self, *args):
+        client = subprocess.Popen(["cogpu", *args], env=self.env, cwd=self.home, text=True,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        def end():
+            client.kill()
+            client.communicate()
+            for pid in self.services("pid"):
+                if not (pid.parent/"done").exists():
+                    os.killpg(int(pid.read_text()), signal.SIGTERM)
+                    self.eventually((pid.parent/"done").exists)
+        self.addCleanup(end)
+        return client
+
+    def eventually(self, ready, seconds=15):
+        end = time.monotonic() + seconds
+        while not ready() and time.monotonic() < end:
+            time.sleep(.05)
+        return ready()
+
+    def services(self, name):
+        return list((self.home/".local/share/cogpu").rglob(f"hub-*/{name}"))
+
+    def pause_until_resumed(self):
+        self.stub("sleep", 'if [[ "$1" -ge 60 ]] 2>/dev/null; then echo "pause $1" >> "$HOME/events"; '
+                           'until [[ -e $HOME/resume ]]; do /bin/sleep .05; done; fi; /bin/sleep .03')
+        self.addCleanup((self.home/"resume").touch)
+
+    def test_lost_client_cancels_the_wait(self):
+        self.simulate_allocations(["HTTP 503"])
+        self.pause_until_resumed()
+        client = self.start("--gpu","A100","--wait")
+        self.assertTrue(self.eventually(lambda: self.log.exists() and "pause 60" in self.log.read_text()))
+        client.kill()
+        client.wait()
+        self.eventually(lambda: self.services("done"), 5)
+        (self.home/"resume").touch()
+        self.assertTrue(self.eventually(lambda: self.services("done")))
+        events = self.log.read_text().splitlines()
+        self.assertEqual(sum(l.startswith("new ") for l in events),1)
+        self.assertFalse((self.home/"cogpu-a100.card").exists())
+
+    def test_lost_client_releases_the_gpu_during_download(self):
+        self.fake_runtime()
+        script = self.home/"bin/colab"
+        script.write_text(script.read_text().replace("else printf 'CC_READY", "else echo polling >> \"$HOME/events\"; echo 'CC_PROGRESS=x|10% 1.0/10.0 GB'; exit\n      printf 'CC_READY"))
+        client = self.start("--gpu","A100")
+        self.assertTrue(self.eventually(lambda: self.log.exists() and "polling" in self.log.read_text()))
+        self.assertTrue((self.home/"cogpu-a100.card").exists())
+        client.kill()
+        client.wait()
+        self.assertTrue(self.eventually(lambda: not (self.home/"cogpu-a100.card").exists()))
+        self.assertTrue(self.eventually(lambda: self.services("done")))
+
+    def test_second_window_keeps_the_wait_alive(self):
+        self.simulate_allocations(["HTTP 503"])
+        self.pause_until_resumed()
+        first = self.start("--gpu","A100","--wait")
+        self.assertTrue(self.eventually(lambda: self.log.exists() and "pause 60" in self.log.read_text()))
+        second = self.start("--gpu","A100","--wait")
+        self.assertTrue(self.eventually(lambda: len(self.services("client-*"))==2))
+        first.kill()
+        first.wait()
+        time.sleep(1.5)
+        (self.home/"resume").touch()
+        out, err = second.communicate(timeout=15)
+        self.assertEqual(second.returncode,0,err)
+        self.assertIn("--model",out)
+        events = self.log.read_text().splitlines()
+        self.assertEqual(sum(l.startswith("new ") for l in events),2)
+        self.assertFalse(any(l.startswith("stop ") for l in events))
 
     def test_drive_requires_opt_in(self):
         self.fake_runtime()
