@@ -91,8 +91,8 @@ Omit `--once` for continuous monitoring. Ctrl+C in the monitor only closes the m
 | --- | --- |
 | GPU allocated, including setup and authorization | Running |
 | Last chat exits normally | Running for another 15 minutes |
-| Upload still active after 15 minutes | May run for up to 40 minutes total after exit |
-| Computer asleep, offline or powered off, before or during a chat | Runs until 30 minutes without contact, then requests shutdown. Unsaved uploads are lost |
+| Upload still active after 15 minutes | May run for up to 40 minutes total after exit. Colab can end it sooner |
+| Computer asleep, offline or powered off, before or during a chat | Ends after at most 30 minutes without contact. Colab can end it sooner, about 19 minutes in one L4 test. Unsaved uploads are lost |
 | `cogpu --stop` | Stops the sole managed VM. With several, select a GPU |
 | `cogpu --stop --all` | Stops all reserved sessions and interrupts uploads |
 
