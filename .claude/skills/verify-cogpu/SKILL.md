@@ -7,7 +7,7 @@ description: Install cogpu into a disposable home and drive its CLI like a user,
 
 cogpu is a short-lived CLI that starts a background owner process. `scripts/verify.py` packs the working tree, installs that archive with npm, and runs each feature in its own HOME. Uncommitted changes are included.
 
-Only the external boundary is replaced. `scripts/fakes/` stands in for `colab`, `ssh` and `claude`, and shortens pauses of 60 seconds or more. The launcher, Python modules, `curl`, `ssh-keygen`, shells and pseudo-terminals are real. The stand-in `claude` sends a request through the forwarded port.
+Only the external boundary is replaced. `scripts/fakes/` stands in for `colab`, `ssh` and `claude`, and shortens pauses of 60 seconds or more. The launcher, Python modules, `ssh-keygen`, shells and pseudo-terminals are real. The stand-in `claude` sends a request through the forwarded port.
 
 Run every command from the repo root.
 
@@ -27,6 +27,14 @@ python3 -B .claude/skills/verify-cogpu/scripts/verify.py linux ubuntu:26.04 --fe
 ```
 
 The first run builds one image per distribution. Any Debian-based image name works.
+
+Real SSH, the real remote code and both shutdown timers, against a container that plays the Colab machine:
+
+```sh
+python3 -B .claude/skills/verify-cogpu/scripts/verify_colab.py
+```
+
+It takes about a minute. Run it for any change to `lib/remote/`, SSH or shutdown. See `features/machine.md`.
 
 Windows runs on GitHub Actions, through `scripts/verify_windows.py`. See `features/windows.md`.
 
@@ -62,15 +70,15 @@ A proof needs the command and its effect. For billing, check the event log and `
 
 ## Cleanup
 
-Each run stops only the owner processes that it started, then deletes its temporary homes. Containers are removed on exit. Evidence stays. A `note:` line names any `/tmp/cogpu.*` folder that cogpu itself left behind. Other `/tmp/cogpu.*` folders can belong to a real session, so leave them alone.
+Each run stops only the owner processes that it started, then deletes its temporary homes. Containers are removed on exit. Evidence stays. A `note:` line names any SSH folder that cogpu itself left behind. `/tmp/cogpu.*` folders belong to sessions of 0.1.0-beta.7 or older, so leave them alone.
 
-The container images stay for faster reruns. Remove them with `docker image rm cogpu-verify:ubuntu-24-04 cogpu-verify:debian-12`.
+The container images stay for faster reruns. Remove them with `docker image rm cogpu-verify:ubuntu-24-04 cogpu-verify:debian-12 cogpu-verify:colab`.
 
 ## What this does not prove
 
 State these gaps when you report a result.
 
-- **Real Colab.** Google login, allocation, model download, SSH transport, inference and the remote shutdown timer. A run with a real GPU costs money and needs the user's approval each time.
+- **Real Colab.** Google login, allocation, model download, inference and Google's own SSH relay and shutdown call. A run with a real GPU costs money and needs the user's approval each time.
 - **Windows 11.** The Windows runs use Windows Server 2025. Google login and notifications need a person at a Windows PC.
 - **A new Mac.** The macOS run uses an empty HOME with the installed Node.js and Python. It does not cover installing those, or a Mac that has only the system Python.
 - **Installing dependencies.** The images already contain Node.js, Python, curl and OpenSSH. Installing the Colab CLI and Claude Code is not covered.

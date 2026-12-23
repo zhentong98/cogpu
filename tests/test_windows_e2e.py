@@ -110,7 +110,7 @@ class WindowsEndToEnd(unittest.TestCase):
             # A real ssh.exe must never be started by this test.
             shutil.copytree(self.package/"lib", root/"lib")
             shutil.copytree(self.package/"bin", root/"bin")
-            entry = root/"lib/windows.py"
+            entry = root/"lib/owner.py"
             entry.rename(root/"lib/implementation.py")
             entry.write_text("""
 import sys
@@ -121,7 +121,9 @@ def fake_supervisor(directory, session, endpoint, local, remote, active):
     app.ssh_bridge.wait_retry(30, active)
 app.ssh_bridge.supervise = fake_supervisor
 app.chats.model_info = lambda *a: {"id": app.NORMAL}
-sys.exit(app.main(sys.argv[1:]))
+if __name__ == "__main__":
+    sys.exit(app.main(sys.argv[1:]))
+globals().update(vars(app))
 """, encoding="utf8")
             src = root/"src"
             src.mkdir()

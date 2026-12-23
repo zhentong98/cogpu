@@ -6,8 +6,9 @@
 
 | 文件 | 修改什么 |
 | --- | --- |
-| `bin/cogpu` | 命令、显卡分配、进度、关机逻辑 |
-| `lib/windows.py`、`lib/remote/launch.py` | Windows 原生启动和共享的远端模型加载流程 |
+| `lib/cli.py` | 三个系统共用的命令和参数。`bin/cogpu` 只负责启动它 |
+| `lib/owner.py`、`lib/remote/launch.py` | 显卡分配、关机和远端模型加载流程 |
+| `lib/progress.py` | 进度显示和云盘保存提示 |
 | `lib/chats.py` | 多个 Claude Code 窗口的登记、共享连接与退出 |
 | `lib/ssh_bridge.py` | 临时 SSH 身份、回环端口和重连 |
 | `lib/metrics.py`、`lib/monitor.py` | 远端采样、本机监控和已有会话回退 |
@@ -44,7 +45,7 @@ git diff --cached --check
 git diff --cached | gitleaks stdin --redact --no-banner
 ```
 
-修改远端代码时注意 Bash、Colab Python 和独立工作进程三个解析层。先验证本地测试，再做最小的真实验证，记录哪些步骤只是模拟。不要将真实账号凭据放进测试或 CI。
+修改远端代码时注意本机 Python、Colab Python 和独立工作进程三个解析层。先验证本地测试，再做最小的真实验证，记录哪些步骤只是模拟。不要将真实账号凭据放进测试或 CI。
 
 ## 真实验收清单
 

@@ -11,12 +11,11 @@ FIX = {
     "claude": "winget install Anthropic.ClaudeCode" if WINDOWS else "https://code.claude.com/docs/en/setup",
     "ssh": "Install OpenSSH Client",
     "ssh-keygen": "Install OpenSSH Client",
-    "curl": "Install curl",
 }
 
 
 def tools(chat):
-    return (["colab", "claude", "ssh", "ssh-keygen"] + ([] if WINDOWS else ["curl"])) if chat else ["colab"]
+    return ["colab", "claude", "ssh", "ssh-keygen"] if chat else ["colab"]
 
 
 def check(chat=True, verbose=False):
@@ -71,10 +70,3 @@ def doctor():
             raise RuntimeError("Update google-colab-cli. SSH needs --proxy-mode and --identity.")
     login = "cogpu login" if WINDOWS else "colab usage"
     print(f"Local checks passed. Run {login} to check Google login. No GPU requested.")
-
-
-if __name__ == "__main__":
-    try:
-        doctor()
-    except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
-        sys.exit(f"cogpu: {exc}")

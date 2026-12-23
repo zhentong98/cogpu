@@ -22,7 +22,8 @@ class TerminalTests(unittest.TestCase):
             stub.write_text("#!/bin/sh\nexec /bin/sleep 6\n")
             stub.chmod(0o755)
             proc = subprocess.Popen(
-                [sys.executable, str(Path(__file__).resolve().parents[1]/"lib/monitor.py")],
+                [sys.executable, "-c", "from lib import monitor; monitor.main('cogpu', False)"],
+                cwd=Path(__file__).resolve().parents[1],
                 env=dict(os.environ, PATH=folder + ":" + os.environ["PATH"]),
                 stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
             )

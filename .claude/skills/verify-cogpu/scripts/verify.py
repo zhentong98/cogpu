@@ -34,7 +34,7 @@ MAC = sys.platform == "darwin"
 class Box:
     """One disposable user: own HOME, own PATH, own fake Colab account."""
 
-    def __init__(self, feature, name, work, evidence, prefix=None, fakes=("colab", "ssh", "claude", "sleep")):
+    def __init__(self, feature, name, work, evidence, prefix=None, fakes=("colab", "ssh", "claude")):
         self.name, self.evidence, self.count = name, evidence / feature, 0
         self.root = work / feature / name
         self.home, self.fake = self.root / "home", self.root / "fake"
@@ -55,7 +55,7 @@ class Box:
         if found and Path(found).parent != tools:
             raise SystemExit(f"Refusing to run: the real Colab CLI is reachable at {found}")
         self.env = dict(HOME=str(self.home), PATH=self.path, COGPU_FAKE=str(self.fake), TERM="xterm",
-                        LANG="C.UTF-8", PYTHONUTF8="1", SHELL="/bin/zsh" if MAC else "/bin/bash",
+                        LANG="C.UTF-8", PYTHONUTF8="1", PYTHONPATH=str(HERE / "fakes"), PYTHONDONTWRITEBYTECODE="1", SHELL="/bin/zsh" if MAC else "/bin/bash",
                         npm_config_prefix=str(self.prefix), npm_config_cache=str(self.root / "cache"))
 
     def save(self, label, command, code, out, err=""):
@@ -240,7 +240,7 @@ def first_run(new):
     code, _, text = box.cogpu("doctor")
     yield "doctor-missing", code == 1 and all(s in text for s in ("colab:", "claude:", "No GPU requested")), "names each missing tool"
 
-    box = new("no-claude", fakes=("colab", "ssh", "sleep"))
+    box = new("no-claude", fakes=("colab", "ssh"))
     code, _, text = box.cogpu("--gpu", "L4")
     yield "chat-blocked", code == 1 and "claude:" in text and not box.events("new"), "no GPU requested while Claude Code is missing"
 
@@ -264,6 +264,16 @@ def chat(new):
     yield "chat-park", len(box.events("park")) == 1 and not box.events("stop") and box.cards() == ["cogpu-l4"], "exit starts the 15 minute timer and keeps the GPU"
     code, out, _ = box.cogpu("--gpu", "L4", "--", "-p", "again", label="second-chat")
     yield "chat-reuse", code == 0 and len(box.events("new")) == 1 and len(box.events("resume")) == 1, "reconnecting reuses the GPU and cancels the timer"
+
+    box = new("drive")
+    box.fault("poll", "CC_MOUNT")
+    terminal = Terminal(box, "--gpu", "L4", "--drive", "--", "-p", "hi")
+    asked = terminal.until(lambda: "按一次回车" in terminal.text and box.events("drivemount"))
+    early = box.events("enter")
+    terminal.send("\n")
+    code = terminal.finish()
+    typed = [event["line"] for event in box.events("enter")]
+    yield "drive-enter", asked and not early and typed == ["\n"] and code == 0, f"Enter in the window answers the Drive prompt (received {typed})"
 
     box = new("shared")
     first = box.start("--gpu", "L4", COGPU_FAKE_WINDOW="one")
@@ -377,7 +387,7 @@ def settings(new):
 
 
 def stopping(new):
-    box = new("several", fakes=("colab", "ssh", "sleep"))
+    box = new("several", fakes=("colab", "ssh"))
     for name, gpu in (("cogpu-a100", "A100"), ("cogpu-g4", "G4"), ("someone-else", "T4")):
         box.card(name, gpu)
     _, shown, _ = box.cogpu("status")

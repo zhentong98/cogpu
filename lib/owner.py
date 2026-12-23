@@ -1,18 +1,15 @@
-"""Native Windows launcher. Only the code under remote/ runs on Colab."""
-import argparse
+"""Own one GPU: allocate it, prepare the model, hold the SSH tunnel, arm the timer or release it."""
 import os
 from pathlib import Path
 import re
 import secrets
 import shutil
+import signal
 import subprocess as sp
 import sys
-import threading
 import time
 
 import chats
-import doctor
-import preferences
 from progress import Progress, clock, track_save
 import runtimes
 import ssh_bridge
@@ -22,72 +19,30 @@ NORMAL = "qwen4:35b-a3b"
 ATOMIC = "qwen4-atomic"
 
 
-def options(argv):
-    parser = argparse.ArgumentParser(prog="cogpu", allow_abbrev=False, add_help=False)
-    action = parser.add_mutually_exclusive_group()
-    for name in ("stop", "status", "monitor"):
-        action.add_argument("--"+name, dest="action", action="store_const", const=name)
-    parser.set_defaults(action="chat")
-    parser.add_argument("--gpu", choices=("auto", *runtimes.CARDS), default="auto")
-    parser.add_argument("--once", action="store_true")
-    parser.add_argument("--all", action="store_true")
-    parser.add_argument("--wait", nargs="?", const="default")
-    parser.add_argument("--context")
-    parser.add_argument("--backend", help=argparse.SUPPRESS)
-    model = parser.add_mutually_exclusive_group()
-    model.add_argument("--model", choices=[NORMAL, ATOMIC])
-    model.add_argument("--atomic", dest="model", action="store_const", const=ATOMIC)
-    model.add_argument("--normal", dest="model", action="store_const", const=NORMAL)
-    drive = parser.add_mutually_exclusive_group()
-    drive.add_argument("--drive", dest="drive", action="store_const", const="yes")
-    drive.add_argument("--no-drive", dest="drive", action="store_const", const="no")
-    permission = parser.add_mutually_exclusive_group()
-    permission.add_argument("--bypass", "--yolo", dest="mode", action="store_const", const="on")
-    permission.add_argument("--safe", "--no-bypass", dest="mode", action="store_const", const="off")
-    split = argv.index("--") if "--" in argv else len(argv)
-    opt, extra = parser.parse_known_args(argv[:split])
-    opt.args = extra + argv[split+1:]
-    if opt.backend is not None or (opt.all and (opt.action != "stop" or opt.gpu != "auto")):
-        parser.error("请单独使用 --stop --all，不支持 --backend。")
-    if opt.once and opt.action != "monitor":
-        parser.error("请使用 cogpu --monitor --once")
-    if opt.action != "chat":
-        if opt.args or any(v is not None for v in (opt.wait, opt.context, opt.model, opt.mode, opt.drive)):
-            parser.error("请勿同时使用管理命令和聊天选项")
-        return opt
-    saved = preferences.load()
-    opt.model = opt.model or (ATOMIC if saved["model"] == "atomic" else NORMAL)
-    opt.minutes = saved["wait"] if opt.wait in (None, "default") else opt.wait
-    if not preferences.valid_minutes(opt.minutes):
-        parser.error("--wait 请输入 1 到 999999 之间的整数分钟")
-    opt.wait = "yes" if opt.wait is not None else "no"
-    opt.drive = opt.drive or "no"
-    explicit = opt.context is not None
-    if not explicit:
-        opt.context = saved["context"] if opt.model == ATOMIC and opt.gpu in ("auto", "A100") else "auto"
-    sizes = {f"{n}k": str(n*1024) for n in (64, 128, 192, 256)}
-    opt.context = sizes.get(opt.context.lower(), opt.context)
-    if opt.context not in ("auto", *sizes.values()):
-        parser.error("--context 支持 auto、64k、128k、192k、256k")
-    if explicit and opt.context not in ("auto", "65536"):
-        if opt.model != ATOMIC or opt.gpu not in ("auto", "A100"):
-            parser.error("超过 64K 只支持 A100 的 AtomicChat")
-        opt.gpu = "A100"
-    native = any(a.split("=")[0] in ("--permission-mode", "--dangerously-skip-permissions",
-                 "--allow-dangerously-skip-permissions") for a in opt.args)
-    if native and opt.mode:
-        parser.error("请勿同时指定 Claude 权限参数和 --safe 或 --bypass")
-    if opt.mode == "off":
-        opt.args[:0] = ["--permission-mode", "manual"]
-    elif not native and (opt.mode or saved["bypass"]) == "on":
-        print(preferences.WARNING, file=sys.stderr)
-        opt.args.insert(0, "--dangerously-skip-permissions")
-    return opt
-
-
-def colab(*args, source=None, timeout=45, **env):
-    return sp.run(["colab", *args], input=source, stdin=sp.DEVNULL if source is None else None,
-                  capture_output=True, text=True, timeout=timeout, env=dict(os.environ, **env))
+def colab(*args, source=None, timeout=45, folder=None, **env):
+    """Run Colab's CLI. Given a folder, give up as soon as its last window leaves."""
+    command = ["colab", *args]
+    if os.name != "nt":
+        # A shutdown signals every process. Colab saves a session name only after Google replies,
+        # so a request that dies early can leave a GPU that nobody can find.
+        command[:0] = ["sh", "-c", "trap '' HUP TERM; exec \"$@\"", "sh"]
+    end = None if timeout is None else time.monotonic()+timeout
+    with sp.Popen(command, stdin=sp.DEVNULL if source is None else sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE,
+                  text=True, env=dict(os.environ, **env)) as child:
+        try:
+            while True:
+                try:
+                    out, err = child.communicate(source, timeout=.4)
+                    return sp.CompletedProcess(args, child.returncode, out, err)
+                except sp.TimeoutExpired:
+                    source = None  # Already being sent
+                    if folder:
+                        cancelled(folder)
+                    if end is not None and time.monotonic() >= end:
+                        raise
+        except BaseException:
+            child.kill()
+            raise
 
 
 def state(name):
@@ -97,16 +52,23 @@ def state(name):
     for line in result.stdout.splitlines():
         if not result.returncode and line.startswith(f"[{name}] ") and " | Hardware: " in line:
             return line.split()[1], line.split(" | Hardware: ")[1].split()[0], line
-    raise RuntimeError(f"无法核对 {name}，请用 cogpu status 检查。")
+    raise RuntimeError(f"无法核对 {name}。请检查网络，运行 colab usage 核对登录。")
 
 
-def settle(folder, name, deadline, ui):
-    """Return the session once Colab answers. A failed check does not mean that there is none."""
+def sessions():
+    result = colab("sessions")
+    if result.returncode:
+        raise RuntimeError("无法核对分配结果，停止换卡。请检查网络，运行 colab usage 核对登录。")
+    return result.stdout
+
+
+def settle(folder, ask, deadline, ui):
+    """Return the answer once Colab gives one. A failed check says nothing about the GPU."""
     while True:
         try:
-            current = state(name)
+            answer = ask()
             ui.end()
-            return current
+            return answer
         except (RuntimeError, OSError, sp.TimeoutExpired):
             if time.monotonic() >= deadline:
                 raise
@@ -128,6 +90,8 @@ def stop(name, endpoint):
             pass
         else:
             if not current:
+                if endpoint:
+                    print("显卡已释放，不再计费。", file=sys.stderr)
                 return
             if current[0] != endpoint:
                 raise RuntimeError("同名会话已更换，保留新会话，请检查 cogpu status。")
@@ -135,53 +99,13 @@ def stop(name, endpoint):
     raise RuntimeError(f"无法确认 {name} 已关闭，请立即运行 cogpu status 核对计费。")
 
 
-def manage(opt):
-    names = runtimes.select(runtimes.inventory(), opt.gpu, opt.action, all_cards=opt.all)
-    if not names:
-        print("off")
-    for name in names:
-        if opt.action == "monitor":
-            return sp.call([sys.executable, "-B", "-X", "utf8", str(LIB/"monitor.py"),
-                            *(["--once"] if opt.once else [])], env=dict(os.environ, COGPU_RUNTIME=name))
-        current = state(name)
-        if current and opt.gpu not in ("auto", current[1]):
-            raise RuntimeError("显卡型号已变化，请用 cogpu status 核对。")
-        if opt.action == "status":
-            print(current[2] if current else f"[{name}] 等待分配或正在退出")
-            if current:
-                root = runtimes.directory(name)
-                try:
-                    identity, folder = (root/"monitor").read_text().strip().split(maxsplit=1)
-                    tunnel = Path(folder)
-                    if (identity == current[0] and tunnel.parent.parent == root
-                            and tunnel.parent.name.startswith("hub-") and tunnel.name == "tunnel"
-                            and tunnel.resolve() == tunnel and not (tunnel/"ssh-state").is_symlink()):
-                        print((tunnel/"ssh-state").read_text().strip())
-                except (OSError, ValueError):
-                    pass
-                try:
-                    identity, stamp, status = (root/"save-status").read_text().split(" ", 2)
-                    if identity == current[0]:
-                        print(f"云盘上次更新（{stamp}）：{status}")
-                except (OSError, ValueError):
-                    pass
-        else:
-            sp.run([sys.executable, "-B", "-X", "utf8", str(LIB/"chats.py"), "stop"],
-                   env=dict(os.environ, COGPU_RUNTIME=name), check=True)
-            if current:
-                stop(name, current[0])
-                print("显卡已释放，不再计费。", file=sys.stderr)
-    if opt.action == "status":
-        return sp.call(["colab", "usage"])
-
-
-def rpc(name, job, operation, **env):
+def rpc(name, job, operation, folder=None, **env):
     source = (LIB/"remote"/(operation+".py")).read_text(encoding="utf8")
     timeout = {"launch": "30", "poll": "20", "resume": "15", "idle": "25"}[operation]
     args = ["exec", "-s", name, "--timeout", timeout, "--env", "CC_JOB="+job]
     for key, value in env.items():
         args.extend(["--env", key+"="+value])
-    result = colab(*args, source=source)
+    result = colab(*args, source=source, folder=folder)
     if result.returncode:
         raise RuntimeError("Colab 远端操作失败")
     return result.stdout.splitlines()
@@ -218,9 +142,7 @@ def allocate(folder, name, gpu, wait, minutes, ui=None, ours=None):
             ui.note(f"上次用的是 {previous}")
     retries = "0" if wait == "yes" or gpu == "auto" else (os.getenv("COLAB_CLI_ASSIGN_RETRIES") or "3")
     order = " ".join(cards)
-    if wait == "yes":
-        ui.note(f"只等 {order}。通常每轮间隔 60 秒，最多等 {minutes} 分钟。按 Ctrl+C 取消。")
-    elif gpu == "auto":
+    if wait == "no" and gpu == "auto":
         ui.note(f"按顺序找可用的显卡：{order}")
     cooldown = 60
     round_no = 0
@@ -239,13 +161,13 @@ def allocate(folder, name, gpu, wait, minutes, ui=None, ours=None):
                 ui.note("这张卡可能需要借用云端机器的内存，第一次回答会慢一些。")
             ui.show(f"正在申请 {card}（第 {index}/{len(cards)} 张）")
             ours[:] = [None]
-            result = colab("new", "-s", name, "--gpu", card, timeout=120, COLAB_CLI_ASSIGN_RETRIES=retries)
+            result = colab("new", "-s", name, "--gpu", card, timeout=None, COLAB_CLI_ASSIGN_RETRIES=retries)
             ui.end()
             if not result.returncode:
                 ui.note(f"[显卡] {card} 申请成功")
                 return
             text = result.stdout + result.stderr
-            if re.search(r"429|too many requests", text, re.I):
+            if re.search(r"HTTP (Error )?429|too many requests", text, re.I):
                 if wait == "no":
                     raise RuntimeError("Google 暂时限制申请频率（429），请稍后再试。")
                 hint = re.search(r"Retry-After:\s*(\d+)", text, re.I)
@@ -257,7 +179,10 @@ def allocate(folder, name, gpu, wait, minutes, ui=None, ours=None):
                 delay = max(cooldown, int(hint[1]) if hint else 0)
                 ours.clear()
                 break
-            if not re.search("HTTP 50[234]|Service Unavailable|Backend rejected accelerator|Allocation refused", text):
+            if not re.search("HTTP 50[234]|Service Unavailable|ConnectionError|"
+                             "Backend rejected accelerator|Allocation refused", text):
+                for line in text.splitlines()[-8:]:
+                    ui.note(line)
                 raise RuntimeError("无法核对分配结果，请用 cogpu status 检查后再试。")
             if "503" in text or "Service Unavailable" in text:
                 reason = "Google 暂时分配不了这张卡（503）"
@@ -269,12 +194,12 @@ def allocate(folder, name, gpu, wait, minutes, ui=None, ours=None):
                 reason = "暂时连不上 Google"
             ui.note(f"[{card}] {reason}，正在确认显卡…")
             denied += int("Backend rejected accelerator" in text)
-            sessions = colab("sessions")
-            if sessions.returncode or "[?] " in sessions.stdout:
-                raise RuntimeError("无法核对分配结果，停止换卡。")
-            if f"[{name}] " in sessions.stdout:
+            listed = settle(folder, sessions, deadline if wait == "yes" else 0, ui)
+            if f"[{name}] " in listed:
                 return
-            if not ("No active sessions found on server." in sessions.stdout or " | Hardware: " in sessions.stdout):
+            if "[?] " in listed:
+                raise RuntimeError("存在未命名的运行时，请先检查 colab sessions。")
+            if not ("No active sessions found on server." in listed or " | Hardware: " in listed):
                 raise RuntimeError("无法识别 Colab 的运行时列表，停止换卡。")
             ours.clear()
         cancelled(folder)
@@ -290,7 +215,7 @@ def allocate(folder, name, gpu, wait, minutes, ui=None, ours=None):
                 retry=(time.monotonic()+delay, deadline))
         pause(folder, delay)
         ui.end()
-        existing = settle(folder, name, deadline, ui)
+        existing = settle(folder, lambda: state(name), deadline, ui)
         if existing:
             return existing
 
@@ -305,7 +230,7 @@ def prepare(folder, name, job, ui, endpoint, **params):
     while time.monotonic() < deadline:
         cancelled(folder)
         try:
-            lines = rpc(name, job, op, **(params if op == "launch" else {}))
+            lines = rpc(name, job, op, folder, **(params if op == "launch" else {}))
             for line in lines:
                 key, _, value = line.partition("=")
                 if key in seen or not value:
@@ -365,9 +290,14 @@ def prepare(folder, name, job, ui, endpoint, **params):
                 ui.end()
                 ui.note(f"正在连接 Google 云盘（第 {mounts}/2 次）。如果浏览器打开授权页，请按提示操作。")
                 # Only a chat window can read Enter. chats.follow() mounts there, then removes the request.
-                request = folder/"mount"
-                request.touch()
-                while request.exists() and time.monotonic() < deadline:
+                # Ask the window that started this process, or another one once that has left.
+                request, asked = folder/"mount", None
+                while time.monotonic() < deadline and (asked is None or request.exists()):
+                    windows = [entry.name for entry in chats.clients(folder)]
+                    if windows and asked not in windows:
+                        first = f"client-{os.getppid()}"
+                        asked = first if first in windows else windows[0]
+                        request.write_text(asked)
                     pause(folder, .4)
                 ui.show("正在检查能否打开云盘")
                 last = ""
@@ -379,9 +309,20 @@ def prepare(folder, name, job, ui, endpoint, **params):
     raise RuntimeError("准备模型超过 40 分钟，已停止等待。")
 
 
+def run_quietly(args, **options):
+    try:
+        sp.run(args, stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL, timeout=5, **options)
+    except (OSError, sp.TimeoutExpired):
+        pass
+
+
 def notify_gpu(card):
-    """Best-effort Windows toast. A disabled notification channel must not break startup."""
-    if os.name != "nt" or card not in runtimes.CARDS:
+    """Best-effort notification. A disabled channel must not break startup."""
+    if card not in runtimes.CARDS or (os.name != "nt" and sys.platform != "darwin"):
+        return
+    text = f"已拿到 {card}，正在准备模型。请留意终端提示。"
+    if sys.platform == "darwin":
+        run_quietly(["/usr/bin/osascript", "-e", f'display notification "{text}" with title "cogpu"'])
         return
     shell = Path(os.environ["SystemRoot"])/"System32/WindowsPowerShell/v1.0/powershell.exe"
     script = """
@@ -390,17 +331,13 @@ $ErrorActionPreference = 'Stop'
 [Windows.UI.Notifications.ToastNotification, Windows.UI.Notifications, ContentType=WindowsRuntime] > $null
 [Windows.UI.Notifications.ToastTemplateType, Windows.UI.Notifications, ContentType=WindowsRuntime] > $null
 $xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText01)
-$xml.GetElementsByTagName('text').Item(0).InnerText = "cogpu · 已拿到 $env:COGPU_CARD，正在准备模型。请留意终端提示。"
+$xml.GetElementsByTagName('text').Item(0).InnerText = "cogpu · $env:COGPU_TEXT"
 $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
 $id = (Get-StartApps | Where-Object { $_.Name -eq 'Windows PowerShell' } | Select-Object -First 1).AppID
 if ($id) { [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id).Show($toast) }
 """
-    try:
-        sp.run([str(shell), "-NoProfile", "-NonInteractive", "-Command", script],
-               env=dict(os.environ, COGPU_CARD=card), creationflags=sp.CREATE_NO_WINDOW,
-               stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL, timeout=5)
-    except (OSError, sp.TimeoutExpired):
-        pass
+    run_quietly([str(shell), "-NoProfile", "-NonInteractive", "-Command", script],
+                env=dict(os.environ, COGPU_TEXT=text), creationflags=sp.CREATE_NO_WINDOW)
 
 
 def service(folder, gpu, wait, drive, model, context, minutes):
@@ -413,6 +350,9 @@ def run_service(folder, gpu, wait, drive, model, context, minutes, ui):
     job = "cogpu."+secrets.token_hex(12)
     tunnel = folder/"tunnel"
     tunnel.mkdir(mode=0o700)
+    if wait == "yes":
+        only = "G4 A100" if gpu == "auto" else gpu
+        ui.note(f"只等 {only}。通常每轮间隔 60 秒，最多等 {minutes} 分钟。按 Ctrl+C 取消。")
     ui.show("查看有没有能继续用的显卡")
     current = state(name)
     ui.end()
@@ -423,7 +363,7 @@ def run_service(folder, gpu, wait, drive, model, context, minutes, ui):
             current = allocate(folder, name, gpu, wait, minutes, ui, ours)
             reuse = current is not None
             if not reuse:
-                current = settle(folder, name, time.monotonic()+60, ui)
+                current = settle(folder, lambda: state(name), time.monotonic()+60, ui)
             if not current:
                 raise RuntimeError("无法核对新会话，请用 cogpu status 检查。")
         endpoint, card, _ = current
@@ -499,68 +439,26 @@ def run_service(folder, gpu, wait, drive, model, context, minutes, ui):
             shutil.rmtree(tunnel, ignore_errors=True)
 
 
-def main(argv):
-    if argv[:1] == ["--service"]:
-        folder = Path(os.environ["COGPU_SERVICE"])
-        if folder.parent != chats.HOME or not folder.name.startswith("hub-"):
-            raise RuntimeError("无效的连接目录")
-        status = 1
-        try:
-            service(folder, *argv[1:])
-            status = 0
-        except (OSError, RuntimeError, ValueError, sp.SubprocessError) as exc:
-            message = f"cogpu: {exc} 请用 cogpu status 核对是否有显卡正在计费。\n"
-            (folder/"result").write_text(message)
-        finally:
-            (folder/"done.new").write_text(str(status))
-            (folder/"done.new").replace(folder/"done")
-        return status
-    if argv == ["setup"]:
-        return doctor.setup()
-    if argv == ["login"]:
-        doctor.check(False)
-        return sp.call(["colab", "usage"])
-    if argv[:1] in (["setup"], ["login"], ["doctor"]) and len(argv) != 1:
-        raise ValueError("请单独运行 setup、login 或 doctor")
-    if argv == ["doctor"]:
-        return doctor.doctor()
-    if argv and argv[0] in ("settings", "--settings", "config", "--config"):
-        args = argv[1:]
-        if args in (["--help"], ["-h"]):
-            print((LIB.parent/"bin/help.txt").read_text())
-            return
-        if not args:
-            args = ["menu" if "settings" in argv[0] else "show"]
-        elif len(args) == 2:
-            args.insert(0, "set")
-        elif args not in (["show"], ["reset"]):
-            raise ValueError("配置命令无效，请运行 cogpu config --help")
-        return preferences.main(args)
-    if argv and argv[0] in ("status", "monitor", "stop", "help", "version"):
-        argv = ["--" + argv[0], *argv[1:]]
-    elif argv and (not argv[0].startswith("-") or argv[0] in ("-status", "--stats", "--stat", "--stauts")):
-        raise ValueError("未知命令。请用 cogpu status 查看状态，或用 cogpu --help 查看帮助。传入提示词请用 cogpu -- 提示词（可能计费）。")
-    if argv == ["--version"]:
-        import json
-        print("cogpu " + json.loads((LIB.parent/"package.json").read_text())["version"])
-        return
-    flags = argv[:argv.index("--")] if "--" in argv else argv
-    for i, flag in enumerate(flags):
-        if flag in ("-h", "--help", "--gpu=") or (flag == "--gpu" and
-                (i+1 == len(flags) or flags[i+1].startswith("-"))):
-            print((LIB.parent/"bin"/("gpu.txt" if flag.startswith("--gpu") else "help.txt")).read_text())
-            return
-    opt = options(argv)
-    doctor.check(opt.action == "chat")
-    if opt.action != "chat":
-        return manage(opt)
-    return chats.chat(opt.gpu, opt.wait, opt.drive, opt.model, opt.context, opt.minutes, *opt.args)
+def main(args):
+    folder = Path(os.environ["COGPU_SERVICE"])
+    if folder.parent != chats.HOME or not folder.name.startswith("hub-"):
+        raise RuntimeError("无效的连接目录")
+    if os.name != "nt":
+        # Shutting down or logging out sends these. Finish the current request, then release the GPU.
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(number, lambda *_: (folder/"stopping").touch())
+    status = 1
+    try:
+        service(folder, *args)
+        status = 0
+    except (OSError, RuntimeError, ValueError, sp.SubprocessError) as exc:
+        message = f"cogpu: {exc} 请用 cogpu status 核对是否有显卡正在计费。\n"
+        (folder/"result").write_text(message)
+    finally:
+        (folder/"done.new").write_text(str(status))
+        (folder/"done.new").replace(folder/"done")
+    return status
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main(sys.argv[1:]))
-    except (RuntimeError, ValueError, OSError, sp.SubprocessError, EOFError) as exc:
-        sys.exit(f"cogpu: {exc}")
-    except KeyboardInterrupt:
-        sys.exit(130)
+    sys.exit(main(sys.argv[1:]))

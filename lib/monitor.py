@@ -14,7 +14,13 @@ import threading
 import time
 
 
-SESSION = os.environ.get("COGPU_RUNTIME","cogpu")
+if __package__:
+    from . import runtimes
+else:
+    import runtimes
+
+SESSION = "cogpu"
+NOTHING = "当前没有 cogpu 会话。监控不会申请显卡。"
 
 
 def account(text):
@@ -101,29 +107,17 @@ def session():
 
 
 def local_connection(endpoint):
-    target = Path.home()/".local/share/cogpu"
-    if SESSION != "cogpu":
-        target = target/SESSION
-    target = target/"monitor"
+    folder = runtimes.tunnel(SESSION, endpoint)
+    if folder is None:
+        return None
     try:
-        name, folder = target.read_text().strip().split(maxsplit=1)
-        directory = Path(folder)
-        if name != endpoint:
-            return None
-        if os.name == "nt":
-            if directory.parent.parent != target.parent or directory.name != "tunnel" or directory.resolve() != directory:
-                return None
-        elif not re.fullmatch(r"/tmp/cogpu\.[A-Za-z0-9]+", folder):
-            return None
-        if directory.is_symlink() or (os.name != "nt" and directory.stat().st_uid != os.getuid()):
-            return None
-        port = int((directory / "port").read_text())
-        header = (directory / "header").read_text().strip()
-        if not 1 <= port <= 65535 or not re.fullmatch(r"X-CC-Session: [0-9a-f]{64}", header):
-            return None
-        return port, header.split()[-1]
+        port = int((folder/"port").read_text())
+        header = (folder/"header").read_text().strip()
     except (ValueError, OSError):
         return None
+    if not 1 <= port <= 65535 or not re.fullmatch(r"X-CC-Session: [0-9a-f]{64}", header):
+        return None
+    return port, header.split()[-1]
 
 
 def via_ssh(connection):
@@ -242,23 +236,18 @@ def stop(*_):
     raise KeyboardInterrupt
 
 
-def main():
+def main(name, once):
+    global SESSION
+    SESSION = name
     if hasattr(signal, "SIGHUP"):
         signal.signal(signal.SIGHUP, stop)
     signal.signal(signal.SIGTERM, stop)
-    once = sys.argv[1:] == ["--once"]
-    with screen(sys.stdout.isatty() and not once):
-        expected = session()
-        if expected is not None:
-            monitor(expected, once)
-            return
-    print("当前没有 cogpu 会话。监控不会申请显卡。")
-
-
-if __name__ == "__main__":
     try:
-        main()
+        with screen(sys.stdout.isatty() and not once):
+            expected = session()
+            if expected is not None:
+                monitor(expected, once)
+                return
+        print(NOTHING)
     except KeyboardInterrupt:
         print("\n已退出监控。未关闭 Colab 会话。", file=sys.stderr)
-    except (OSError, ValueError, RuntimeError, sp.SubprocessError) as exc:
-        sys.exit(f"cogpu: {exc}")

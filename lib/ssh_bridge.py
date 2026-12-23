@@ -3,13 +3,10 @@ from contextlib import contextmanager
 import threading
 import http.client
 import os
-from pathlib import Path
 import re
 import shlex
-import signal
 import socket
 import subprocess
-import sys
 import time
 
 
@@ -20,6 +17,10 @@ else:
 
 GONE = object()
 DELAYS = (2, 4, 8, 16, 30)
+# Run ssh until it ends, this shell gets SIGTERM, or the owner dies and closes the pipe on stdin.
+LEASH = """trap 'trap - TERM; kill 0' TERM; exec 3<&0
+"$@" </dev/null 3<&- & ssh=$!
+{ read -r line <&3; kill 0; } & wait $ssh; kill 0"""
 
 
 def endpoint(session):
@@ -38,14 +39,12 @@ def endpoint(session):
 
 
 def command(session, key, local, remote):
-    proxy = shlex.join(["colab", "ssh", "--proxy-mode", "-s", session,
-                        "--identity", str(key) + ".pub"])
+    """Runs in the key's folder. ssh would expand % and split at spaces in a full path."""
+    proxy = shlex.join(["colab", "ssh", "--proxy-mode", "-s", session, "--identity", key.name + ".pub"])
     hosts = key.parent / "hosts"
     policy = "yes" if hosts.exists() and hosts.stat().st_size else "accept-new"
     if os.name == "nt":
-        proxy = subprocess.list2cmdline(["colab.exe", "ssh", "--proxy-mode", "-s",
-                                        session, "--identity", key.as_posix() + ".pub"])
-        hosts = '"' + hosts.as_posix() + '"'
+        proxy = proxy.replace("colab", "colab.exe", 1)
 
     return [
         "ssh", "-F", os.devnull, "-N", "-T",
@@ -53,9 +52,9 @@ def command(session, key, local, remote):
         "-o", "ExitOnForwardFailure=yes", "-o", "ConnectTimeout=25",
         "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
         "-o", f"StrictHostKeyChecking={policy}",
-        "-o", "UserKnownHostsFile=" + str(hosts),
+        "-o", "UserKnownHostsFile=" + hosts.name,
         "-o", "GlobalKnownHostsFile=" + os.devnull,
-        "-o", "ProxyCommand=" + proxy, "-i", str(key),
+        "-o", "ProxyCommand=" + proxy, "-i", key.name,
         "-L", f"127.0.0.1:{local}:127.0.0.1:{remote}", "root@colab-runtime",
     ]
 
@@ -71,11 +70,6 @@ def initialize(folder, session, remote):
         local = sock.getsockname()[1]
     (folder / "port").write_text(str(local))
     return local
-
-
-def main(folder, session, expected, remote, owner):
-    local = initialize(folder, session, remote)
-    return supervise(folder, session, expected, local, remote, lambda: os.getppid() == owner)
 
 
 @contextmanager
@@ -127,11 +121,13 @@ def wait_retry(seconds, active):
 
 def connect(folder, session, local, remote, active, ownership=None):
     args = command(session, folder / "identity", local, remote)
+    if os.name != "nt":
+        args = ["sh", "-c", LEASH, "sh", *args]
     log_path = folder / "ssh.log"
     connected = None
     with log_path.open("w") as log:
-        proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=log,
-                                stderr=log, start_new_session=os.name != "nt")
+        proc = subprocess.Popen(args, stdin=subprocess.DEVNULL if os.name == "nt" else subprocess.PIPE,
+                                stdout=log, stderr=log, cwd=folder, start_new_session=os.name != "nt")
         try:
             # A wedged ProxyCommand must not block the next attempt forever.
             started = time.monotonic()
@@ -155,6 +151,8 @@ def connect(folder, session, local, remote, active, ownership=None):
                 except subprocess.TimeoutExpired:
                     proc.kill()
                     proc.wait()
+            if proc.stdin:
+                proc.stdin.close()
     with log_path.open("rb") as log:
         log.seek(max(0, os.fstat(log.fileno()).st_size - 8192))
         tail = log.read().lower()
@@ -206,15 +204,3 @@ def supervise(folder, session, expected, local, remote, active):
         if not wait_retry(delay, active):
             break
     return 0
-
-
-def stop(*_):
-    raise SystemExit(0)
-
-
-if __name__ == "__main__":
-    signal.signal(signal.SIGTERM, stop)
-    if hasattr(signal, "SIGHUP"):
-        signal.signal(signal.SIGHUP, stop)
-    raise SystemExit(main(Path(sys.argv[1]), sys.argv[2], sys.argv[3],
-                          int(sys.argv[4]), int(sys.argv[5])))

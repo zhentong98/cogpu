@@ -47,7 +47,7 @@ function nativeCommand(args, env, run = spawnSync) {
       if (existsSync(bundled)) env.PATH = scripts + ';' + env.PATH;
       env.PYTHONUTF8 = '1';
       env.NoDefaultCurrentDirectoryInExePath = '1';
-      return [exe, ...prefix, '-B', '-X', 'utf8', path.join(__dirname, '../lib/windows.py'), ...args];
+      return [exe, ...prefix, '-B', '-X', 'utf8', path.join(__dirname, '../lib/cli.py'), ...args];
     }
   }
   throw new Error('Python 3.10+ required. Install Python 3.13 (winget install Python.Python.3.13), ' +

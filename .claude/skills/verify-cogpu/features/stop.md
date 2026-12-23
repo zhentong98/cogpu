@@ -33,5 +33,5 @@ Preconditions:
 ## Gotchas
 
 - `stop-network-blip` covers a failure inside the retry loop. If the first status check fails, `--stop` skips that GPU and exits 1.
-- The Windows launcher has its own shutdown code in `lib/windows.py`. See [Windows](./windows.md).
+- Every platform shares the shutdown code in `lib/owner.py`. Closing a window works differently on [Windows](./windows.md).
 - cogpu owns the names `cogpu`, `cogpu-a100`, `cogpu-g4`, `cogpu-h100` and `cogpu-l4`. It stops any session with one of these names.

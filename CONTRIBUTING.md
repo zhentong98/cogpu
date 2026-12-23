@@ -10,7 +10,7 @@ The [workflow](.github/workflows/test.yml) runs on pushes and pull requests. The
 
 | Area | Start here |
 | --- | --- |
-| Model preparation, argument parsing, shutdown | [Bash](bin/cogpu) · [Windows](lib/windows.py) · [Remote worker](lib/remote/launch.py) |
+| Model preparation, argument parsing, shutdown | [Command line](lib/cli.py) · [GPU owner](lib/owner.py) · [Remote worker](lib/remote/launch.py) |
 | Active clients and GPU selection | [Chats](lib/chats.py) · [Runtimes](lib/runtimes.py) |
 | SSH lifecycle | [SSH bridge](lib/ssh_bridge.py) |
 | Load and throughput | [Metrics](lib/metrics.py) · [Monitor](lib/monitor.py) |

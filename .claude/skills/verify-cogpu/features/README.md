@@ -35,4 +35,5 @@ Each file has an H1, one paragraph, then four H2 sections in this order: `Sub-fe
 - [Wait](./wait.md) covers waiting for a GPU, cancelling and lost connections.
 - [Settings](./settings.md) covers the menu, saved defaults and the YOLO confirmation.
 - [Stop](./stop.md) covers status and releasing GPUs.
+- [Machine](./machine.md) covers SSH, the remote code and both shutdown timers, with a container as the Colab machine.
 - [Windows](./windows.md) covers setup, chat, Ctrl+C and closing the window in PowerShell.

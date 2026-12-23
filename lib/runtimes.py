@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 import re
 import subprocess as sp
-import sys
 
 BASE = Path.home()/".local/share/cogpu"
 CARDS = ("G4", "A100", "H100", "L4")
@@ -80,13 +79,25 @@ def pending(name):
             return None
         if (hub/"hardware").exists():
             return (hub/"hardware").read_text().strip()
-        if (hub/"ready").exists():
-            return (hub/"ready").read_text().split()[1]
         if (hub/"request").exists():
             return (hub/"request").read_text().split()[0]
         return "auto"
     except (OSError, ValueError, IndexError):
         return None
+
+
+def tunnel(name, endpoint):
+    """Return the owner's SSH folder, or None if it belongs to another machine."""
+    root = directory(name)
+    try:
+        identity, path = (root/"monitor").read_text().strip().split(maxsplit=1)
+    except (OSError, ValueError):
+        return None
+    folder = Path(path)
+    hub = folder.parent.name
+    if identity == endpoint and hub.startswith("hub-") and folder.resolve() == root.resolve()/hub/"tunnel":
+        return folder
+    return None
 
 
 def inventory():
@@ -131,12 +142,3 @@ def select(cards, gpu, action="run", wait="no", all_cards=False):
     if action=="run" and wait=="yes":
         ordered.sort(key=lambda name: cards[name] not in ("G4","A100"))
     return ordered[:1] or (["cogpu"] if action=="run" else [])
-
-
-if __name__ == "__main__":
-    try:
-        action, gpu, all_cards = sys.argv[1:]
-        for name in select(inventory(), gpu, action, all_cards=all_cards=="yes"):
-            print(name)
-    except (OSError, RuntimeError, sp.TimeoutExpired) as exc:
-        sys.exit(f"cogpu: {exc}")

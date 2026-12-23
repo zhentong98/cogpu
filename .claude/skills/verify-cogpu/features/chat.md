@@ -8,6 +8,7 @@ A user opens Claude Code on a Colab GPU, reconnects while the GPU is kept, share
 - `chat-reply` carries a message through the forwarded port with the session header.
 - `chat-park` starts the 15 minute timer on exit and keeps the GPU.
 - `chat-reuse` reconnects to the same GPU and cancels the timer.
+- `drive-enter` answers the Google Drive prompt from the chat window.
 - `chat-shared` lets two windows share one GPU and starts the timer after the last one.
 
 ## How to get to it (user POV)
@@ -25,11 +26,12 @@ Preconditions:
 - **Open a chat.** Run `verify.py run chat`. The `CLAUDE` line in `chat/single-01-first-chat.txt` lists `-p` and `two words & more` as separate arguments and contains `"reply": "pong"`.
 - **Leave.** `chat/single-events.jsonl` has one `park` and no `stop`.
 - **Reconnect.** After the second chat it has one `new` and one `resume`.
+- **Use Drive.** `chat/drive-events.jsonl` has one `enter` with the line that was typed, after `drivemount`.
 - **Share.** `chat/shared-events.jsonl` has one `new`, one `ssh` and one `park`. The `park` comes after the second window closes.
 - **Proof.** Keep the transcripts and both event logs.
 
 ## Gotchas
 
 - The timer itself runs on the Colab machine. `park` proves that cogpu asked for it, not that the machine shut down.
-- If the computer loses power or its network during a chat, nothing starts the timer. This harness cannot show that.
+- `verify.py` cannot show a timer that fires or a computer that loses power. See [Machine](./machine.md).
 - Set `COGPU_FAKE_WINDOW` to keep a stand-in chat open. Create `close-<name>` in the fake folder to end it.

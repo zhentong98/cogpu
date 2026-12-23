@@ -33,7 +33,8 @@
 !/bin/help.txt
 !/bin/gpu.txt
 !/tests/windows.test.cjs
-!/lib/windows.py
+!/lib/cli.py
+!/lib/owner.py
 !/lib/doctor.py
 !/lib/drive.py
 !/lib/progress.py
@@ -54,3 +55,4 @@
 !/.claude/skills/verify-cogpu/
 !/.claude/skills/verify-cogpu/**
 !/.github/workflows/verify-windows.yml
+__pycache__/
