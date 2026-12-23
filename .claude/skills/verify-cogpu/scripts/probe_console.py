@@ -10,7 +10,8 @@ import time
 HERE = Path(__file__).resolve().parent
 OUT = Path(os.environ.get("PROBE_OUT", "."))
 GROUP = 0x200
-FLAGS = {"shared": GROUP, "hidden": GROUP | 0x08000000, "hidden-venv": GROUP | 0x08000000, "detached": GROUP | 0x8}
+HIDDEN = GROUP | 0x08000000
+FLAGS = {"hidden": HIDDEN, "opened": HIDDEN, "opened-venv": HIDDEN, "opened-window": HIDDEN}
 
 
 def log(case, **fields):
@@ -38,6 +39,16 @@ def console_facts():
                 console_pids=list(pids[:count]), pid=os.getpid())
 
 
+def own_screen():
+    """What the console that this process is attached to shows."""
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.restype = ctypes.c_void_p
+    handle = ctypes.c_void_p(kernel.CreateFileW("CONOUT$", 0xC0000000, 3, None, 3, 0, None))
+    text, count = ctypes.create_unicode_buffer(4000), ctypes.c_ulong()
+    ok = kernel.ReadConsoleOutputCharacterW(handle, text, 4000, 0, ctypes.byref(count))
+    return " ".join(text.value.split())[:300] if ok else f"error {ctypes.get_last_error()}"
+
+
 def reader(case, label):
     log(case, who="reader", label=label, stdin=type(sys.stdin.buffer.raw).__name__, tty=sys.stdin.isatty(), **console_facts())
     log(case, who="reader", label=label, event="prompt")
@@ -54,8 +65,14 @@ def owner(case):
         time.sleep(2)
         ui.note("LIVE-NOTE 已连接")
         ui.end()
-    first = sp.run([sys.executable, __file__, "reader", case, "first"], stdout=sp.PIPE, stderr=sp.STDOUT)
-    log(case, who="owner", event="first-done", output=first.stdout.decode("utf8", "replace"))
+    log(case, who="owner", event="own-screen", text=own_screen())
+    first = sp.Popen([sys.executable, __file__, "reader", case, "first"], stdout=sp.PIPE, stderr=sp.STDOUT)
+    try:
+        output = first.communicate(timeout=12)[0].decode("utf8", "replace")
+    except sp.TimeoutExpired:
+        first.kill()
+        output = "gave up: Enter never arrived"
+    log(case, who="owner", event="first-done", output=output)
     second = sp.Popen([sys.executable, __file__, "reader", case, "second"], stdout=sp.PIPE, stderr=sp.STDOUT)
     for step in range(20):
         log(case, who="owner", event="write", step=step, reader=second.poll(),
@@ -67,11 +84,36 @@ def owner(case):
 
 
 def client(case, exe):
+    streams = dict(stdin=None, stderr=None)
+    if case.startswith("opened"):
+        streams = dict(stdin=open("CONIN$"), stderr=open("CONOUT$", "w"))
     with (OUT / f"{case}-stdout.txt").open("wb") as logs:
-        proc = sp.Popen([exe, "-B", "-X", "utf8", __file__, "owner", case], stdin=None, stdout=logs, stderr=None,
-                        creationflags=FLAGS[case])
-    log(case, who="client", tty=sys.stderr.isatty(), owner=proc.pid, **console_facts())
+        proc = sp.Popen([exe, "-B", "-X", "utf8", __file__, "owner", case], stdout=logs,
+                        creationflags=FLAGS[case], **streams)
+    log(case, who="client", event="client", tty=sys.stderr.isatty(), owner=proc.pid, **console_facts())
     proc.wait()
+
+
+class Window:
+    """A classic console window, closed the way its X button closes it."""
+    text = ""
+
+    def __init__(self, env):
+        self.env = env
+
+    def run(self, case, exe):
+        self.proc = sp.Popen([sys.executable, "-B", __file__, "client", case, exe], env=self.env,
+                             creationflags=0x10)
+
+    def send(self, text):
+        pass
+
+    def close(self):
+        lines = map(json.loads, (OUT / "opened-window.jsonl").read_text(encoding="utf8").splitlines())
+        window = next(i["window"] for i in lines if i.get("event") == "client")
+        ok = ctypes.WinDLL("user32").PostMessageW(ctypes.c_void_p(window), 0x10, 0, 0)
+        log("opened-window", who="harness", event="posted WM_CLOSE", ok=ok)
+        log("opened-window", who="harness", event="client-exit", **attempt(lambda: self.proc.wait(15)))
 
 
 def main():
@@ -83,14 +125,19 @@ def main():
             path = OUT / f"{case}.jsonl"
             lines = map(json.loads, path.read_text(encoding="utf8").splitlines()) if path.exists() else []
             return [i for i in lines if i.get("event") == event and label in (None, i.get("label"))]
-        exe = str(OUT.parent / "probe venv/Scripts/python.exe") if case == "hidden-venv" else sys.executable
-        console = Console(dict(os.environ, PYTHONUTF8="1", PROBE_OUT=str(OUT)), OUT)
-        console.run(f'& "{sys.executable}" -B "{__file__}" client {case} "{exe}"')
+        exe = str(OUT.parent / "probe venv/Scripts/python.exe") if case == "opened-venv" else sys.executable
+        env = dict(os.environ, PYTHONUTF8="1", PROBE_OUT=str(OUT))
+        if case == "opened-window":
+            console = Window(env)
+            console.run(case, exe)
+        else:
+            console = Console(env, OUT)
+            console.run(f'& "{sys.executable}" -B "{__file__}" client {case} "{exe}"')
         wait(lambda: seen("prompt", "first"), 30)
         time.sleep(1)
         console.send("typed by the user\r")
         read = wait(lambda: seen("read", "first"), 15)
-        wait(lambda: seen("prompt", "second"), 15)
+        wait(lambda: seen("prompt", "second"), 20)
         time.sleep(1.5)
         console.close()
         log(case, who="harness", event="closed")
