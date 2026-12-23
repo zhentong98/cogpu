@@ -1,9 +1,11 @@
 """Exercise the installed command with a temporary HOME and no network."""
+import contextlib
 import os
 import json
 from pathlib import Path
 import shutil
 import signal
+import socket
 import subprocess
 import tempfile
 import time
@@ -458,8 +460,9 @@ echo OK
             client.communicate()
             for pid in self.services("pid"):
                 if not (pid.parent/"done").exists():
-                    os.killpg(int(pid.read_text()), signal.SIGTERM)
-                    self.eventually((pid.parent/"done").exists)
+                    with contextlib.suppress(ProcessLookupError):
+                        os.killpg(int(pid.read_text()), signal.SIGTERM)
+                        self.eventually((pid.parent/"done").exists)
         self.addCleanup(end)
         return client
 
@@ -502,17 +505,18 @@ echo OK
         self.assertTrue(self.eventually(lambda: not (self.home/"cogpu-a100.card").exists()))
         self.assertTrue(self.eventually(lambda: self.services("done")))
 
-    @unittest.skipIf(os.name == "nt", "Windows has no SIGTERM")
-    def test_terminated_owner_releases_the_gpu(self):
-        self.fake_runtime()
-        self.stub("claude", 'touch "$HOME/open"; exec /bin/sleep 20')
-        self.start("--gpu","A100")
-        self.assertTrue(self.eventually((self.home/"open").exists))
-        os.kill(int(self.services("pid")[0].read_text()), signal.SIGTERM)
-        self.assertTrue(self.eventually(lambda: not (self.home/"cogpu-a100.card").exists()))
+    def owner(self):
+        return int(self.services("pid")[0].read_text())
 
-    def test_cancel_during_allocation_releases_the_gpu(self):
-        # Google assigns the GPU first. colab saves its name once the reply arrives.
+    def open_chat(self):
+        self.fake_runtime()
+        self.stub("claude", 'touch "$HOME/open"; exec /bin/sleep 20 >&- 2>&-')
+        client = self.start("--gpu","A100")
+        self.assertTrue(self.eventually((self.home/"open").exists))
+        return client
+
+    def slow_request(self):
+        """Google assigns the GPU first. colab saves its name once the reply arrives."""
         self.fake_runtime()
         script = self.home/"bin/colab"
         script.write_text(script.read_text().replace(
@@ -520,6 +524,56 @@ echo OK
             'new) echo "$5" > "$HOME/assigned"; /bin/sleep 1; mv "$HOME/assigned" "$HOME/$3.card" ;;'))
         client = self.start("--gpu","A100","--wait")
         self.assertTrue(self.eventually((self.home/"assigned").exists))
+        return client
+
+    def shut_down(self):
+        """Signal every process of the owner, as a logout does."""
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            os.killpg(self.owner(), number)
+
+    def test_logout_during_a_chat_releases_the_gpu(self):
+        self.open_chat()
+        self.shut_down()
+        self.assertTrue(self.eventually(lambda: not (self.home/"cogpu-a100.card").exists()))
+
+    def test_logout_during_a_request_releases_the_gpu(self):
+        self.slow_request()
+        self.shut_down()
+        self.assertTrue(self.eventually(lambda: "stop -s cogpu-a100" in self.log.read_text()))
+        self.assertTrue(self.eventually(lambda: not (self.home/"cogpu-a100.card").exists()))
+        self.assertFalse((self.home/"assigned").exists())
+
+    def test_killed_owner_leaves_no_ssh_or_key(self):
+        client = self.open_chat()
+        tunnel, = self.services("tunnel")
+        port = int((tunnel/"port").read_text())
+
+        def listening():
+            with socket.socket() as sock:
+                return sock.connect_ex(("127.0.0.1", port)) == 0
+        self.assertTrue(listening())
+        os.kill(self.owner(), signal.SIGKILL)
+        self.assertTrue(self.eventually(lambda: not listening()))
+        client.kill()
+        client.wait()
+        self.assertTrue((tunnel/"header").exists())
+        (self.home/"open").unlink()
+        self.start("--gpu","A100")
+        self.assertTrue(self.eventually((self.home/"open").exists))
+        self.assertFalse(tunnel.exists())
+
+    def test_cancel_does_not_wait_for_a_progress_check(self):
+        self.fake_runtime()
+        script = self.home/"bin/colab"
+        script.write_text(script.read_text().replace("else printf 'CC_READY", "else touch \"$HOME/polling\"; exec /bin/sleep 30; printf 'CC_READY"))
+        client = self.start("--gpu","A100")
+        self.assertTrue(self.eventually((self.home/"polling").exists))
+        client.send_signal(signal.SIGINT)
+        client.communicate(timeout=10)
+        self.assertFalse((self.home/"cogpu-a100.card").exists())
+
+    def test_cancel_during_allocation_releases_the_gpu(self):
+        client = self.slow_request()
         client.send_signal(signal.SIGINT)
         _, err = client.communicate(timeout=20)
         self.assertEqual(client.returncode,130,err)

@@ -17,6 +17,10 @@ else:
 
 GONE = object()
 DELAYS = (2, 4, 8, 16, 30)
+# Run ssh until it ends, this shell gets SIGTERM, or the owner dies and closes the pipe on stdin.
+LEASH = """trap 'trap - TERM; kill 0' TERM; exec 3<&0
+"$@" </dev/null 3<&- & ssh=$!
+{ read -r line <&3; kill 0; } & wait $ssh; kill 0"""
 
 
 def endpoint(session):
@@ -35,13 +39,12 @@ def endpoint(session):
 
 
 def command(session, key, local, remote):
-    proxy = shlex.join(["colab", "ssh", "--proxy-mode", "-s", session,
-                        "--identity", str(key) + ".pub"])
+    """Runs in the key's folder. ssh would expand % and split at spaces in a full path."""
+    proxy = shlex.join(["colab", "ssh", "--proxy-mode", "-s", session, "--identity", key.name + ".pub"])
     hosts = key.parent / "hosts"
     policy = "yes" if hosts.exists() and hosts.stat().st_size else "accept-new"
     if os.name == "nt":
-        proxy = subprocess.list2cmdline(["colab.exe", "ssh", "--proxy-mode", "-s",
-                                        session, "--identity", key.as_posix() + ".pub"])
+        proxy = proxy.replace("colab", "colab.exe", 1)
 
     return [
         "ssh", "-F", os.devnull, "-N", "-T",
@@ -49,9 +52,9 @@ def command(session, key, local, remote):
         "-o", "ExitOnForwardFailure=yes", "-o", "ConnectTimeout=25",
         "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
         "-o", f"StrictHostKeyChecking={policy}",
-        "-o", f'UserKnownHostsFile="{hosts.as_posix()}"',
+        "-o", "UserKnownHostsFile=" + hosts.name,
         "-o", "GlobalKnownHostsFile=" + os.devnull,
-        "-o", "ProxyCommand=" + proxy, "-i", str(key),
+        "-o", "ProxyCommand=" + proxy, "-i", key.name,
         "-L", f"127.0.0.1:{local}:127.0.0.1:{remote}", "root@colab-runtime",
     ]
 
@@ -118,11 +121,13 @@ def wait_retry(seconds, active):
 
 def connect(folder, session, local, remote, active, ownership=None):
     args = command(session, folder / "identity", local, remote)
+    if os.name != "nt":
+        args = ["sh", "-c", LEASH, "sh", *args]
     log_path = folder / "ssh.log"
     connected = None
     with log_path.open("w") as log:
-        proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=log,
-                                stderr=log, start_new_session=os.name != "nt")
+        proc = subprocess.Popen(args, stdin=subprocess.DEVNULL if os.name == "nt" else subprocess.PIPE,
+                                stdout=log, stderr=log, cwd=folder, start_new_session=os.name != "nt")
         try:
             # A wedged ProxyCommand must not block the next attempt forever.
             started = time.monotonic()
@@ -146,6 +151,8 @@ def connect(folder, session, local, remote, active, ownership=None):
                 except subprocess.TimeoutExpired:
                     proc.kill()
                     proc.wait()
+            if proc.stdin:
+                proc.stdin.close()
     with log_path.open("rb") as log:
         log.seek(max(0, os.fstat(log.fileno()).st_size - 8192))
         tail = log.read().lower()

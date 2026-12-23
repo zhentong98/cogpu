@@ -19,9 +19,30 @@ NORMAL = "qwen4:35b-a3b"
 ATOMIC = "qwen4-atomic"
 
 
-def colab(*args, source=None, timeout=45, **env):
-    return sp.run(["colab", *args], input=source, stdin=sp.DEVNULL if source is None else None,
-                  capture_output=True, text=True, timeout=timeout, env=dict(os.environ, **env))
+def colab(*args, source=None, timeout=45, folder=None, **env):
+    """Run Colab's CLI. Given a folder, give up as soon as its last window leaves."""
+    command = ["colab", *args]
+    if os.name != "nt":
+        # A shutdown signals every process. Colab saves a session name only after Google replies,
+        # so a request that dies early can leave a GPU that nobody can find.
+        command[:0] = ["sh", "-c", "trap '' HUP TERM; exec \"$@\"", "sh"]
+    end = None if timeout is None else time.monotonic()+timeout
+    with sp.Popen(command, stdin=sp.DEVNULL if source is None else sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE,
+                  text=True, env=dict(os.environ, **env)) as child:
+        try:
+            while True:
+                try:
+                    out, err = child.communicate(source, timeout=.4)
+                    return sp.CompletedProcess(args, child.returncode, out, err)
+                except sp.TimeoutExpired:
+                    source = None  # Already being sent
+                    if folder:
+                        cancelled(folder)
+                    if end is not None and time.monotonic() >= end:
+                        raise
+        except BaseException:
+            child.kill()
+            raise
 
 
 def state(name):
@@ -78,13 +99,13 @@ def stop(name, endpoint):
     raise RuntimeError(f"无法确认 {name} 已关闭，请立即运行 cogpu status 核对计费。")
 
 
-def rpc(name, job, operation, **env):
+def rpc(name, job, operation, folder=None, **env):
     source = (LIB/"remote"/(operation+".py")).read_text(encoding="utf8")
     timeout = {"launch": "30", "poll": "20", "resume": "15", "idle": "25"}[operation]
     args = ["exec", "-s", name, "--timeout", timeout, "--env", "CC_JOB="+job]
     for key, value in env.items():
         args.extend(["--env", key+"="+value])
-    result = colab(*args, source=source)
+    result = colab(*args, source=source, folder=folder)
     if result.returncode:
         raise RuntimeError("Colab 远端操作失败")
     return result.stdout.splitlines()
@@ -140,13 +161,13 @@ def allocate(folder, name, gpu, wait, minutes, ui=None, ours=None):
                 ui.note("这张卡可能需要借用云端机器的内存，第一次回答会慢一些。")
             ui.show(f"正在申请 {card}（第 {index}/{len(cards)} 张）")
             ours[:] = [None]
-            result = colab("new", "-s", name, "--gpu", card, timeout=120, COLAB_CLI_ASSIGN_RETRIES=retries)
+            result = colab("new", "-s", name, "--gpu", card, timeout=None, COLAB_CLI_ASSIGN_RETRIES=retries)
             ui.end()
             if not result.returncode:
                 ui.note(f"[显卡] {card} 申请成功")
                 return
             text = result.stdout + result.stderr
-            if re.search(r"429|too many requests", text, re.I):
+            if re.search(r"HTTP (Error )?429|too many requests", text, re.I):
                 if wait == "no":
                     raise RuntimeError("Google 暂时限制申请频率（429），请稍后再试。")
                 hint = re.search(r"Retry-After:\s*(\d+)", text, re.I)
@@ -209,7 +230,7 @@ def prepare(folder, name, job, ui, endpoint, **params):
     while time.monotonic() < deadline:
         cancelled(folder)
         try:
-            lines = rpc(name, job, op, **(params if op == "launch" else {}))
+            lines = rpc(name, job, op, folder, **(params if op == "launch" else {}))
             for line in lines:
                 key, _, value = line.partition("=")
                 if key in seen or not value:
@@ -269,9 +290,14 @@ def prepare(folder, name, job, ui, endpoint, **params):
                 ui.end()
                 ui.note(f"正在连接 Google 云盘（第 {mounts}/2 次）。如果浏览器打开授权页，请按提示操作。")
                 # Only a chat window can read Enter. chats.follow() mounts there, then removes the request.
-                request = folder/"mount"
-                request.touch()
-                while request.exists() and time.monotonic() < deadline:
+                # Ask the window that started this process, or another one once that has left.
+                request, asked = folder/"mount", None
+                while time.monotonic() < deadline and (asked is None or request.exists()):
+                    windows = [entry.name for entry in chats.clients(folder)]
+                    if windows and asked not in windows:
+                        first = f"client-{os.getppid()}"
+                        asked = first if first in windows else windows[0]
+                        request.write_text(asked)
                     pause(folder, .4)
                 ui.show("正在检查能否打开云盘")
                 last = ""
@@ -418,8 +444,9 @@ def main(args):
     if folder.parent != chats.HOME or not folder.name.startswith("hub-"):
         raise RuntimeError("无效的连接目录")
     if os.name != "nt":
-        # Shutting down the computer sends this. Finish the current request, then release the GPU.
-        signal.signal(signal.SIGTERM, lambda *_: (folder/"stopping").touch())
+        # Shutting down or logging out sends these. Finish the current request, then release the GPU.
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(number, lambda *_: (folder/"stopping").touch())
     status = 1
     try:
         service(folder, *args)

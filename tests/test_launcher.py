@@ -156,6 +156,61 @@ class LauncherTests(unittest.TestCase):
                     owner.allocate(self.folder, "cogpu", gpu, wait, "60", Mock())
                     self.assertEqual(request.call_args.kwargs["COLAB_CLI_ASSIGN_RETRIES"], expected)
 
+    def test_a_slow_request_is_never_cut_short(self):
+        # Colab saves the session name only once Google replies.
+        with patch.object(owner, "colab", return_value=sp.CompletedProcess([], 0)) as request:
+            owner.allocate(self.folder, "cogpu", "L4", "no", "60", Mock())
+        self.assertIsNone(request.call_args.kwargs["timeout"])
+
+    def test_drive_prompt_moves_to_a_window_that_is_still_open(self):
+        request, other, asked = self.folder/"mount", self.folder/f"client-{os.getppid()}", []
+
+        def pause(*args):
+            if not request.exists():
+                return
+            asked.append(request.read_text())
+            if len(asked) == 1:
+                self.client.unlink()
+                other.touch()
+            else:
+                request.unlink()
+        with patch.object(owner, "rpc", side_effect=[["CC_MOUNT"], ["CC_READY=8888:"+"a"*64]]), \
+                patch.object(owner, "pause", side_effect=pause):
+            owner.prepare(self.folder, "cogpu", "job", Mock(), "ep", CC_DRIVE="yes")
+        self.assertEqual(asked, [self.client.name, other.name])
+
+    def test_every_window_learns_why_setup_failed(self):
+        (self.folder/f"client-{os.getppid()}").touch()
+        (self.folder/"done").write_text("1")
+        chats = owner.chats
+        for reason in ("cogpu: disk full\n", None):
+            self.client.touch()
+            if reason:
+                (self.folder/"result").write_text(reason)
+            else:
+                (self.folder/"result").unlink()  # cogpu stop ends the owner without a message.
+            with patch.object(chats, "HOME", self.root), redirect_stderr(StringIO()) as shown:
+                chats.leave(self.folder, None, [0])
+            self.assertEqual(shown.getvalue(), reason or "")
+
+    def test_harmless_option_combinations(self):
+        for argv, model in ((["--normal", "--model", owner.NORMAL], owner.NORMAL), (["--atomic", "--atomic"], owner.ATOMIC)):
+            self.assertEqual(cli.options(argv).model, model)
+        for argv in (["--status", "--drive"], ["--status", "--normal"], ["--stop", "--drive"], ["--monitor", "--atomic"]):
+            cli.options(argv)
+        for argv in (["--normal", "--atomic"], ["--stop", "--normal"], ["--monitor", "--drive"], ["--stop", "--wait"], ["--stop", "x"]):
+            with self.assertRaises(SystemExit):
+                cli.options(argv)
+        with redirect_stdout(StringIO()) as shown:
+            self.assertEqual(cli.main(["--gpu", ""]), 0)
+        self.assertIn("A100", shown.getvalue())
+
+    def test_failed_usage_query_says_how_to_log_in(self):
+        with patch.object(cli.doctor, "check"), patch.object(cli.runtimes, "inventory", return_value={}), \
+                patch.object(cli.sp, "call", return_value=7), redirect_stdout(StringIO()), \
+                self.assertRaisesRegex(RuntimeError, "colab usage"):
+            cli.main(["--status"])
+
     def test_rate_limit_retry_after_and_reuse(self):
         with patch.object(owner, "colab", return_value=sp.CompletedProcess([], 1, "", "HTTP 429 Retry-After: 180")) as call, \
                 patch.object(owner, "pause") as pause, patch.object(owner, "state", return_value=("ep", "A100", "")):

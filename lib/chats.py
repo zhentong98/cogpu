@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess as sp
 import sys
@@ -111,6 +112,8 @@ def ready_info(folder):
     if len(fields) != 3:
         raise RuntimeError("无法核对原窗口的连接。请先退出旧窗口。")
     return fields
+
+
 def model_info(port, header):
     conn = http.client.HTTPConnection("127.0.0.1",port,timeout=5)
     try:
@@ -165,6 +168,11 @@ def register(gpu, wait, drive, model, context="auto", wait_minutes="60"):
         owner = folder is None
         proc = None
         if owner:
+            for old in HOME.glob("hub-*"):  # A killed owner leaves its SSH key behind.
+                if not (old/"pid").exists() or not alive((old/"pid").read_text()):
+                    shutil.rmtree(old/"tunnel", ignore_errors=True)
+                    with contextlib.suppress(OSError):
+                        old.rmdir()
             folder = Path(tempfile.mkdtemp(prefix="hub-", dir=HOME))
             (folder/"request").write_text(f"{gpu} {wait} {model}")
             # The owner cancels as soon as it finds no live client.
@@ -172,7 +180,7 @@ def register(gpu, wait, drive, model, context="auto", wait_minutes="60"):
             args = [sys.executable, "-B", "-X", "utf8", str(SELF.with_name("owner.py")),
                     gpu, wait, drive, model, context, wait_minutes]
             env = dict(os.environ, COGPU_SERVICE=str(folder), COGPU_RUNTIME=SESSION,
-                       COGPU_LIVE="1" if live_console(sys.stderr) else "")
+                       COGPU_LIVE=str(shutil.get_terminal_size().columns) if live_console(sys.stderr) else "")
             # Closing a window ends every process in its console or session. The owner gets its own,
             # where it cannot reach this window, so follow() shows its output and runs its prompt.
             detach = ({"creationflags": sp.CREATE_NEW_PROCESS_GROUP | sp.CREATE_NO_WINDOW}
@@ -190,7 +198,10 @@ def register(gpu, wait, drive, model, context="auto", wait_minutes="60"):
 def follow(file, done, proc, seen):
     while True:
         ended = done.exists() or (file.parent/"done").exists() or (proc is not None and proc.poll() is not None)
-        prompt = proc and (file.parent/"mount").exists()
+        try:
+            prompt = (file.parent/"mount").read_text() == f"client-{os.getpid()}"
+        except OSError:
+            prompt = False
         if file.exists():
             with file.open("rb") as stream:
                 stream.seek(seen[0])
@@ -202,6 +213,8 @@ def follow(file, done, proc, seen):
         if ended:
             return
         if prompt:
+            if not proc:
+                print("原窗口已退出，请在这里完成 Google 云盘授权。", file=sys.stderr)
             try:
                 if mount(SESSION):
                     print("这次没连上，正在检查云盘。", file=sys.stderr)
@@ -216,6 +229,10 @@ def leave(folder, proc, seen):
     with gate():
         (folder/f"client-{os.getpid()}").unlink(missing_ok=True)
         others = clients(folder)
+        if others and (folder/"done").exists():
+            if (folder/"result").exists():
+                print((folder/"result").read_text(), end="", file=sys.stderr)
+            return
         if others:
             print(f"还有 {len(others)} 个聊天窗口，继续保留显卡和 SSH。", file=sys.stderr)
             return

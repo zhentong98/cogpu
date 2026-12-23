@@ -29,10 +29,9 @@ def options(argv):
     parser.add_argument("--wait", nargs="?", const="default")
     parser.add_argument("--context")
     parser.add_argument("--backend", help=argparse.SUPPRESS)
-    model = parser.add_mutually_exclusive_group()
-    model.add_argument("--model", choices=[owner.NORMAL, owner.ATOMIC])
-    model.add_argument("--atomic", dest="model", action="store_const", const=owner.ATOMIC)
-    model.add_argument("--normal", dest="model", action="store_const", const=owner.NORMAL)
+    parser.add_argument("--model", action="append", choices=[owner.NORMAL, owner.ATOMIC])
+    parser.add_argument("--atomic", dest="model", action="append_const", const=owner.ATOMIC)
+    parser.add_argument("--normal", dest="model", action="append_const", const=owner.NORMAL)
     drive = parser.add_mutually_exclusive_group()
     drive.add_argument("--drive", dest="drive", action="store_const", const="yes")
     drive.add_argument("--no-drive", dest="drive", action="store_const", const="no")
@@ -50,8 +49,13 @@ def options(argv):
         parser.error("--all 只能用于 cogpu --stop --all")
     if opt.once and opt.action != "monitor":
         parser.error("请使用 cogpu --monitor --once")
+    if len(set(opt.model or [])) > 1:
+        parser.error("--normal、--atomic 和 --model 只能选一个模型")
+    opt.model = opt.model and opt.model[0]
     if opt.action != "chat":
-        if opt.args or any(v is not None for v in (opt.wait, opt.context, opt.model, opt.mode, opt.drive)):
+        refused = {"status": [], "stop": [opt.args or None, opt.wait, opt.model],
+                   "monitor": [opt.args or None, opt.wait, opt.drive]}[opt.action]
+        if any(value is not None for value in (opt.context, opt.mode, *refused)):
             parser.error("请勿同时使用管理命令和聊天选项")
         return opt
     saved = preferences.load()
@@ -118,6 +122,7 @@ def manage(opt):
             if opt.action == "status":
                 show_status(name, current)
                 continue
+            print(f"正在停止 {name}", file=sys.stderr)
             chats.use(name)
             chats.stop()
             if current:
@@ -127,7 +132,8 @@ def manage(opt):
             failed = 1
     if opt.action == "status":
         sys.stdout.flush()
-        return sp.call(["colab", "usage"], stdin=sp.DEVNULL) or failed
+        if sp.call(["colab", "usage"], stdin=sp.DEVNULL):
+            raise RuntimeError("查询计算单位失败。请检查网络和登录，运行 colab usage 自行授权。")
     return failed
 
 
@@ -154,13 +160,13 @@ def show_help():
 
 def main(argv):
     command = argv[0] if argv else ""
-    if command in ("setup", "login", "doctor"):
-        if len(argv) != 1:
-            raise ValueError("请单独运行 setup、login 或 doctor")
-        if command == "doctor":
-            return doctor.doctor()
+    if command == "doctor":
+        return doctor.doctor()
+    if command in ("setup", "login"):
         if not doctor.WINDOWS:
             raise ValueError("Native Windows only. Run cogpu doctor or colab usage.")
+        if len(argv) != 1:
+            raise ValueError("请单独运行 setup 或 login")
         if command == "setup":
             return doctor.setup()
         doctor.check(False)
@@ -179,7 +185,7 @@ def main(argv):
         if flag == "--version":
             print("cogpu " + json.loads((ROOT/"package.json").read_text(encoding="utf8"))["version"])
             return 0
-        if flag == "--gpu=" or (flag == "--gpu" and value.startswith("-")):
+        if flag == "--gpu=" or (flag == "--gpu" and (not value or value.startswith("-"))):
             print((ROOT/"bin/gpu.txt").read_text(encoding="utf8"), end="")
             return 0
         if flag in ("--settings", "--config"):

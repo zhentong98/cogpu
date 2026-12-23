@@ -48,8 +48,8 @@ def live_console(stream):
 class Progress:
     def __init__(self, stream=None):
         self.stream = stream or sys.stderr
-        # The owner writes to a file. The chat window copies it to a console.
-        self.live = self.stream.isatty() or os.environ.get("COGPU_LIVE") == "1"
+        # The owner writes to a file. The chat window copies it to a console of COGPU_LIVE columns.
+        self.live = self.stream.isatty() or bool(os.environ.get("COGPU_LIVE"))
         self.lock = threading.RLock()
         self.origin = time.monotonic()
         self.phase = ""
@@ -137,7 +137,7 @@ class Progress:
             print("  ".join(rows), file=self.stream, flush=True)
             return
         self.clear()
-        width = shutil.get_terminal_size().columns-1
+        width = int(os.environ.get("COGPU_LIVE") or shutil.get_terminal_size().columns)-1
         self.stream.write("\r" + "\n".join(fit(row, width) for row in rows))
         if len(rows) > 1:
             self.stream.write(f"\033[{len(rows)-1}A")

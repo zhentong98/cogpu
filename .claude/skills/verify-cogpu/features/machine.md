@@ -9,6 +9,7 @@ A user's messages cross an SSH tunnel to a rented machine. That machine must shu
 - `timer-no-stop` shows that the machine ended itself.
 - `idle-chat-kept` keeps an open chat that sends nothing for longer than 30 minutes.
 - `lost-computer` ends the machine 30 minutes after every local process is killed.
+- `no-orphan-ssh` ends SSH when the owner is killed.
 - `host-key` saves the machine's key, and `ssh-reconnect` restores a dropped connection on the same port.
 - `monitor`, `ssh-status` and `stop` work against the running machine.
 
@@ -23,10 +24,10 @@ A user's messages cross an SSH tunnel to a rented machine. That machine must shu
 Preconditions:
 
 - Docker is running. Each GPU is a container with cogpu's own code from `lib/remote/`, OpenSSH and a stand-in model server.
-- The user's home has spaces in its path.
+- The user's home has spaces and a `%` in its path.
 
 - **Leave and return.** Run `verify_colab.py timer`. The timer runs 45 times faster. `timer-events.jsonl` has two `proxy` entries, one per SSH connection, and no `stop`.
-- **Lose power.** Run `verify_colab.py lost-computer`. The watchdog runs 90 times faster. The client, the owner and SSH get SIGKILL, then the container ends.
+- **Lose power.** Run `verify_colab.py lost-computer`. The watchdog runs 90 times faster. The client and the owner get SIGKILL. SSH ends at once and the container ends 30 minutes later.
 - **Lose the connection.** Run `verify_colab.py reconnect`. Only SSH gets SIGKILL. `reconnect-02-status.txt` shows the connection again.
 - **Proof.** Keep `report.json`, the event logs and the `-window.log` transcripts.
 

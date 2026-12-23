@@ -20,7 +20,7 @@ import sys
 import tempfile
 import time
 
-from verify import HERE, REPO, Box, claude_calls, copy_repo, wait
+from verify import HERE, REPO, Box, alive, claude_calls, copy_repo, wait
 
 DOCKER = shutil.which("docker")
 IMAGE = "cogpu-verify:colab"
@@ -30,7 +30,7 @@ class Machine(Box):
     """A user whose Colab account is this computer's Docker."""
 
     def __init__(self, name, speed, work, evidence):
-        super().__init__("user with spaces", name, work, evidence, work / "prefix", fakes=("claude",))
+        super().__init__("user with 100% spaces", name, work, evidence, work / "prefix", fakes=("claude",))
         self.label = f"cogpu-verify-{os.getpid()}-{name}"
         shutil.copy2(HERE / "machine/colab", self.root / "tools")
         endpoint = sp.run([DOCKER, "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], capture_output=True, text=True).stdout.strip()
@@ -64,9 +64,11 @@ class Machine(Box):
             client.close()
 
     def tunnels(self):
-        """Processes of this user's SSH connection."""
-        rows = sp.run(["ps", "-axo", "pid=,args="], capture_output=True, text=True).stdout.splitlines()
-        return [int(row.split()[0]) for row in rows if str(self.home) in row and "colab-runtime" in row]
+        """Processes of this user's SSH connection. They share the group of the owner's child."""
+        rows = sp.run(["ps", "-axo", "pid=,ppid=,pgid=,args="], capture_output=True, text=True).stdout.splitlines()
+        rows = [(*map(int, row.split()[:3]), row) for row in rows]
+        groups = {pid for pid, parent, _, args in rows if parent in self.owners() and "colab-runtime" in args}
+        return [pid for pid, _, group, _ in rows if group in groups]
 
     def finish(self):
         super().finish()
@@ -94,16 +96,14 @@ def lost_computer(user):
     client, opened = user.open("one")
     time.sleep(25)
     yield "idle-chat-kept", opened and user.running() and user.ask() == "pong", "an idle open chat stays past 30 minutes"
-    doomed = [client.pid, *user.owners(), *user.tunnels()]
-    for pid in doomed:
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+    tunnels = user.tunnels()
+    for pid in [client.pid, *user.owners()]:
+        os.kill(pid, signal.SIGKILL)
     began = time.monotonic()
+    yield "no-orphan-ssh", tunnels and wait(lambda: not any(map(alive, tunnels)), 5), "SSH ends with the process that started it"
     kept = user.running()
     ended = wait(lambda: not user.running(), 75)
-    yield "lost-computer", kept and ended and not user.events("stop"), f"after a power cut the machine shuts itself down ({(time.monotonic() - began) * 90 / 60:.0f} minutes at 90x speed)"
+    yield "lost-computer", kept and ended and not user.events("stop"), f"after every local process is gone the machine shuts itself down ({(time.monotonic() - began) * 90 / 60:.0f} minutes at 90x speed)"
 
 
 def reconnect(user):
