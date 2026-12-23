@@ -393,8 +393,8 @@ def setup(evidence):
 
     code, text = session("cogpu.cmd doctor", (), 60)
     checks.append(("doctor-before", code == "1" and "No GPU requested" in text, f"exit {code}, lists what is missing"))
-    code, text = session("cogpu.cmd setup", ("Install google-colab-cli", "Install Claude Code"), 240)
-    checks.append(("setup", code == "0", f"exit {code} after answering y twice"))
+    code, text = session("cogpu.cmd setup", ("Install google-colab-cli", "Install Claude Code", "Do you agree"), 200)
+    checks.append(("setup", code == "0", f"exit {code} after answering y to every question, the winget terms included"))
     code, text = session("cogpu.cmd doctor", (), 90)
     checks.append(("doctor-after", code == "0" and "Local checks passed" in text, f"exit {code} in a new PowerShell window"))
     code, text = session("cogpu.cmd setup", (), 90)
