@@ -75,7 +75,7 @@ Run `cogpu settings` to choose a model, context size, permission mode and GPU wa
 
 | Setting | Fresh install | One chat only |
 | --- | --- | --- |
-| Model | Normal (vLLM) | `--atomic` or `--normal` |
+| Model | Normal (vLLM) | `--atomic`, `--normal` or `--model OWNER/NAME` |
 | Context | Auto | `--context 128k` with AtomicChat on A100 |
 | YOLO | Off | `--bypass` or `--safe` |
 | GPU wait limit | 60 minutes when waiting | `--wait 90` |
@@ -106,6 +106,9 @@ Check `colab sessions` if the account still shows active assignments. The launch
 | --- | --- | --- |
 | `cogpu` or `cogpu --normal` | Qwen4 35B-A3B community AWQ build with vLLM | 45.5 GB |
 | `cogpu --atomic` | AtomicChat community GGUF with llama.cpp and Repair-LoRA | 36.3 GB |
+| `cogpu --model OWNER/NAME` | Any public GGUF model on Hugging Face with llama.cpp, untested | Shown by `cogpu check` |
+
+**Other models** · Run `cogpu check unsloth/Qwen3.8-27B-GGUF` first. It shows the download size and whether the model should fit an A100 or L4, without requesting a GPU. It cannot tell whether the model chats or edits files well. See [other models](docs/en/usage.md#other-models).
 
 **Images** · Use `cogpu --atomic` for screenshots. The default vLLM configuration is text-only. Images sent in a conversation reach the remote GPU.
 

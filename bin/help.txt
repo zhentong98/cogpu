@@ -6,7 +6,8 @@ cogpu 0.1.0   Run Qwen4 on Colab from Claude Code, OpenCode or Codex
   cogpu doctor              Check dependencies without allocating a GPU
   cogpu settings            Edit local defaults without requesting a GPU
   cogpu config              Show defaults. Use cogpu config reset to restore them
-  cogpu config model VALUE  normal or atomic
+  cogpu check OWNER/NAME    Check a GGUF model on Hugging Face without allocating a GPU
+  cogpu config model VALUE  normal, atomic or OWNER/NAME
   cogpu config context SIZE auto, 64k, 128k, 192k or 256k
   cogpu config bypass MODE  off (default) or on. YOLO can change local files
   cogpu --bypass            Skip most permission prompts for one chat (--yolo)
@@ -14,6 +15,7 @@ cogpu 0.1.0   Run Qwen4 on Colab from Claude Code, OpenCode or Codex
   cogpu --normal            Use Qwen4 AWQ with vLLM
   cogpu --context SIZE      auto, 64k, 128k, 192k or 256k. Above 64k selects A100 and requires AtomicChat
   cogpu --atomic            Use AtomicChat GGUF with image support
+  cogpu --model OWNER/NAME  Use another GGUF model. Add :Q4_K_M to pick a version. Untested
   cogpu --gpu A100 --wait   Wait for A100 only
   cogpu --wait              Wait for an A100 (default limit: 60 minutes)
   cogpu --wait 90           Override the wait limit for this run, in minutes

@@ -274,6 +274,21 @@ def chat(new):
     code, _, text = box.cogpu("doctor")
     yield "doctor-agents", code == 0 and "codex:" in text and "opencode:" in text, "passes without Claude Code when another agent is installed"
 
+    box = new("named-model")
+    spec = {"model": "Org/Some-GGUF:Q8_0", "repo": "Org/Some-GGUF", "size": 30e9, "files": {}}
+    saved = box.home / ".local/share/cogpu/models"
+    saved.mkdir(parents=True)
+    for name in ("org--some-gguf", "org--some-gguf--q8_0"):  # What cogpu check leaves behind
+        (saved / (name + ".json")).write_text(json.dumps(spec))
+    code, _, text = box.cogpu("--model", "org/some-gguf", "--gpu", "L4", label="too-big")
+    yield "model-too-big", code == 1 and "装不下" in text and not box.events(), "a model that cannot fit is refused before Colab is contacted"
+    code, out, text = box.cogpu("--model", "org/some-gguf", "--", "-p", "hi", label="named-model")
+    calls, launched = claude_calls(out), box.events("launch")
+    yield "model-named", code == 0 and "未经测试" in text and [card["gpu"] for card in box.events("new")] == ["A100"] \
+        and launched[0]["spec"] == spec and calls[0]["args"][:2] == ["--model", spec["model"]], "a named model is marked untested, gets a GPU it fits and reaches the machine"
+    code, _, text = box.cogpu("check", "not-a-name", label="check-invalid")
+    yield "check-invalid", code == 1 and "作者/模型" in text, "cogpu check explains how to write a name"
+
     box = new("drive")
     box.fault("poll", "CC_MOUNT")
     terminal = Terminal(box, "--gpu", "L4", "--drive", "--", "-p", "hi")

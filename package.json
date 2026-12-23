@@ -24,6 +24,7 @@
     "bin/gpu.txt",
     "lib/chats.py",
     "lib/metrics.py",
+    "lib/models.py",
     "lib/preferences.py",
     "lib/monitor.py",
     "lib/runtimes.py",

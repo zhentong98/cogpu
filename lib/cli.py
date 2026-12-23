@@ -8,6 +8,7 @@ import sys
 import agents
 import chats
 import doctor
+import models
 import monitor
 import owner
 import preferences
@@ -30,9 +31,9 @@ def options(argv, agent="claude"):
     parser.add_argument("--wait", nargs="?", const="default")
     parser.add_argument("--context")
     parser.add_argument("--backend", help=argparse.SUPPRESS)
-    parser.add_argument("--model", action="append", choices=[owner.NORMAL, owner.ATOMIC])
-    parser.add_argument("--atomic", dest="model", action="append_const", const=owner.ATOMIC)
-    parser.add_argument("--normal", dest="model", action="append_const", const=owner.NORMAL)
+    parser.add_argument("--model", action="append")
+    parser.add_argument("--atomic", dest="model", action="append_const", const=models.ATOMIC)
+    parser.add_argument("--normal", dest="model", action="append_const", const=models.NORMAL)
     drive = parser.add_mutually_exclusive_group()
     drive.add_argument("--drive", dest="drive", action="store_const", const="yes")
     drive.add_argument("--no-drive", dest="drive", action="store_const", const="no")
@@ -60,7 +61,7 @@ def options(argv, agent="claude"):
             parser.error("请勿同时使用管理命令和聊天选项")
         return opt
     saved = preferences.load()
-    opt.model = opt.model or (owner.ATOMIC if saved["model"] == "atomic" else owner.NORMAL)
+    opt.model = opt.model or {"normal": models.NORMAL, "atomic": models.ATOMIC}.get(saved["model"], saved["model"])
     opt.minutes = saved["wait"] if opt.wait in (None, "default") else opt.wait
     if not preferences.valid_minutes(opt.minutes):
         parser.error("--wait 请输入 1 到 999999 之间的整数分钟")
@@ -68,13 +69,13 @@ def options(argv, agent="claude"):
     opt.drive = opt.drive or "no"
     explicit = opt.context is not None
     if not explicit:
-        opt.context = saved["context"] if opt.model == owner.ATOMIC and opt.gpu in ("auto", "A100") else "auto"
+        opt.context = saved["context"] if opt.model == models.ATOMIC and opt.gpu in ("auto", "A100") else "auto"
     sizes = {f"{n}k": str(n*1024) for n in (64, 128, 192, 256)}
     opt.context = sizes.get(opt.context.lower(), opt.context)
     if opt.context not in ("auto", *sizes.values()):
         parser.error("--context 支持 auto、64k、128k、192k、256k")
     if explicit and opt.context not in ("auto", "65536"):
-        if opt.model != owner.ATOMIC or opt.gpu not in ("auto", "A100"):
+        if opt.model != models.ATOMIC or opt.gpu not in ("auto", "A100"):
             parser.error("超过 64K 只支持 A100 的 AtomicChat")
         opt.gpu = "A100"
     title, _, _, native, _ = agents.AGENTS[agent]
@@ -86,6 +87,19 @@ def options(argv, agent="claude"):
     if opt.mode == "on":
         print(preferences.WARNING, file=sys.stderr)
     return opt
+
+
+def use_model(opt):
+    """Refuse a model that cannot fit before anything is billed."""
+    spec = models.load(opt.model)
+    opt.model = spec["model"]
+    cards = runtimes.TESTED if opt.gpu == "auto" else (opt.gpu,)
+    usable = [card for card in cards if models.fit(spec["size"], card) != "no"]
+    if not usable:
+        raise RuntimeError(f"{opt.model} 有 {spec['size']/1e9:.1f} GB，{'、'.join(cards)} 装不下。请换一个更小的版本。")
+    if opt.gpu == "auto" and len(usable) < len(cards):
+        opt.gpu, = usable
+    print(f"{opt.model} 未经测试，可能无法正常聊天或改文件。下载 {spec['size']/1e9:.1f} GB。", file=sys.stderr)
 
 
 def show_status(name, current):
@@ -175,6 +189,11 @@ def main(argv):
             return doctor.setup()
         doctor.check()
         return sp.call(["colab", "usage"])
+    if command == "check":
+        if len(argv) != 2 or argv[1].startswith("-"):
+            raise ValueError("请运行 cogpu check 作者/模型，例如 cogpu check unsloth/Qwen3.8-27B-GGUF")
+        print(models.report(models.check(argv[1])))
+        return 0
     if command in ("settings", "--settings", "config", "--config"):
         return show_help() if argv[1:] in (["--help"], ["-h"]) else settings(command, argv[1:])
     if command in ("status", "monitor", "stop", "help", "version"):
@@ -198,6 +217,8 @@ def main(argv):
     doctor.check([agent] if opt.action == "chat" else [])
     if opt.action != "chat":
         return manage(opt)
+    if models.custom(opt.model):
+        use_model(opt)
     return chats.chat(opt.gpu, opt.wait, opt.drive, opt.model, opt.context, opt.minutes, *opt.args,
                       agent=agent, mode=opt.mode)
 

@@ -12,6 +12,7 @@ from unittest.mock import patch, Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"lib"))
 import cli
+import models
 import owner
 sys.path.pop(0)
 
@@ -133,7 +134,7 @@ class LauncherTests(unittest.TestCase):
                 patch.object(chats, "active", side_effect=[self.folder, None]), \
                 patch.object(chats.time, "sleep") as sleep, self.assertRaisesRegex(RuntimeError, "retried"):
             try:
-                chats.chat("auto", "yes", "no", owner.NORMAL, "auto", "60")
+                chats.chat("auto", "yes", "no", models.NORMAL, "auto", "60")
             finally:
                 self.assertEqual(inventory.call_count, 2)
                 sleep.assert_called_once_with(.5)
@@ -194,7 +195,7 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(shown.getvalue(), reason or "")
 
     def test_harmless_option_combinations(self):
-        for argv, model in ((["--normal", "--model", owner.NORMAL], owner.NORMAL), (["--atomic", "--atomic"], owner.ATOMIC)):
+        for argv, model in ((["--normal", "--model", models.NORMAL], models.NORMAL), (["--atomic", "--atomic"], models.ATOMIC)):
             self.assertEqual(cli.options(argv).model, model)
         for argv in (["--status", "--drive"], ["--status", "--normal"], ["--stop", "--drive"], ["--monitor", "--atomic"]):
             cli.options(argv)
@@ -204,6 +205,19 @@ class LauncherTests(unittest.TestCase):
         with redirect_stdout(StringIO()) as shown:
             self.assertEqual(cli.main(["--gpu", ""]), 0)
         self.assertIn("A100", shown.getvalue())
+
+    def test_named_model_must_fit_before_a_request(self):
+        big = dict(model="org/Big-GGUF:Q8_0", size=30e9)
+        for gpu, expected in (("auto", "A100"), ("A100", "A100"), ("L4", None)):
+            opt = cli.options(["--model", "org/big-gguf", "--gpu", gpu])
+            with patch.object(models, "load", return_value=big), redirect_stderr(StringIO()) as shown:
+                if expected:
+                    cli.use_model(opt)
+                    self.assertEqual((opt.gpu, opt.model), (expected, "org/Big-GGUF:Q8_0"))
+                    self.assertIn("未经测试", shown.getvalue())
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "L4 装不下"):
+                        cli.use_model(opt)
 
     def test_failed_usage_query_says_how_to_log_in(self):
         with patch.object(cli.doctor, "check"), patch.object(cli.runtimes, "inventory", return_value={}), \
@@ -297,7 +311,7 @@ class LauncherTests(unittest.TestCase):
         output = StringIO()
         with patch.object(owner, "colab", side_effect=account), patch.object(owner, "pause", side_effect=skip), \
                 patch.object(owner.time, "sleep"), redirect_stderr(output), self.assertRaisesRegex(Exception, error):
-            owner.service(self.folder, gpu, wait, "no", owner.NORMAL, "auto", "60")
+            owner.service(self.folder, gpu, wait, "no", models.NORMAL, "auto", "60")
         return output.getvalue()
 
     def test_stop_survives_failed_status_checks(self):
@@ -401,7 +415,7 @@ class LauncherTests(unittest.TestCase):
             return Mock(pid=os.getpid())
         with patch.object(chats, "HOME", self.root), patch.object(chats, "ACTIVE", self.root/"active"), \
                 patch.object(chats.sp, "Popen", side_effect=spawn):
-            chats.register("A100", "yes", "no", owner.NORMAL)
+            chats.register("A100", "yes", "no", models.NORMAL)
         self.assertEqual([entry.name for entry in seen], [self.client.name])
 
     def test_service_lifecycle(self):
@@ -421,9 +435,9 @@ class LauncherTests(unittest.TestCase):
                     patch("progress.sync_status", return_value="NONE"), patch.object(owner, "pause"), patch.object(owner, "stop") as stop, \
                     patch.object(owner, "allocate", return_value=None) as allocate, \
                     patch.object(owner.ssh_bridge, "tunnel", tunnel), \
-                    patch.object(owner.chats, "model_info", return_value={"id":owner.NORMAL}), \
+                    patch.object(owner.chats, "model_info", return_value={"id":models.NORMAL}), \
                     patch.object(owner.chats, "hold", return_value=0) as hold:
-                args = (self.folder, "A100", "no", "no", owner.NORMAL, "auto", "60")
+                args = (self.folder, "A100", "no", "no", models.NORMAL, "auto", "60")
                 if fail:
                     with self.assertRaisesRegex(RuntimeError, "mock"):
                         owner.service(*args)
@@ -466,6 +480,6 @@ class LauncherTests(unittest.TestCase):
         (self.folder/"port").write_text("12345")
         with patch.object(owner.chats.sp, "Popen") as spawn:
             spawn.return_value.wait.return_value = 0
-            self.assertEqual(owner.chats.run_client(self.folder, owner.NORMAL, ["-p", "你好"]), 0)
-            self.assertEqual(spawn.call_args.args[0], ["claude", "--model", owner.NORMAL, "-p", "你好"])
+            self.assertEqual(owner.chats.run_client(self.folder, models.NORMAL, ["-p", "你好"]), 0)
+            self.assertEqual(spawn.call_args.args[0], ["claude", "--model", models.NORMAL, "-p", "你好"])
             self.assertEqual(spawn.call_args.kwargs["env"]["ANTHROPIC_BASE_URL"], "http://127.0.0.1:12345")

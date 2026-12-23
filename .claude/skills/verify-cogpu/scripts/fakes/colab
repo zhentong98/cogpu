@@ -62,7 +62,7 @@ elif op == "exec":
     env = dict(args[i + 1].split("=", 1) for i, a in enumerate(args) if a == "--env")
     if "CC_STARTED" in code:
         log(op="launch", name=option("-s"), model=env["CC_MODEL"], context=env["CC_CONTEXT"],
-            drive=env["CC_DRIVE"], reuse=env["CC_REUSE"])
+            drive=env["CC_DRIVE"], reuse=env["CC_REUSE"], spec=json.loads(env["CC_SPEC"] or "null"))
         (root / "model").write_text(env["CC_MODEL"])
         print("CC_STARTED")
     elif "CC_RESUMED" in code:

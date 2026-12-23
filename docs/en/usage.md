@@ -23,6 +23,19 @@ The default new allocation tries A100 then L4, prioritizing the last successful 
 
 cogpu passes the model and connection for that chat only and does not change the tool's own settings. Without `--safe` or YOLO, each tool follows its own permission rules. OpenCode runs commands without asking by default. Use `cogpu opencode --safe` to approve each action. `cogpu codex --safe` starts in a read-only sandbox. Codex's web search needs OpenAI's servers and is off. Codex shows a warning about missing model metadata, which is expected.
 
+## Other models
+
+Any public GGUF model on Hugging Face can run with llama.cpp. Only the two built-in models have been tested. Check a model first:
+
+```sh
+cogpu check unsloth/Qwen3.8-27B-GGUF
+cogpu --model unsloth/Qwen3.8-27B-GGUF:Q4_K_M --wait
+```
+
+`cogpu check` contacts Hugging Face, not Colab. It picks a common 4-bit version unless you add one after a colon. It refuses models that need a Hugging Face login, support less than 64K of context or are not GGUF, and suggests GGUF versions where it can. The fit is an estimate from the file size. **Tight** means that some layers may run on the CPU, which is slower.
+
+The check pins the exact files, and later chats use the same ones. Run it again to pick up a newer upload. Each chat gets 64K of context. With `--drive`, each version is cached separately. To make a model your default, run `cogpu config model unsloth/Qwen3.8-27B-GGUF`. To return to Qwen4, run `cogpu config model normal`.
+
 ## Waiting for a GPU
 
 `cogpu --wait` uses the saved limit, initially 60 minutes. Set a positive whole number of minutes for one run with `cogpu --gpu L4 --wait 90` or `--wait=90`. Put a positional prompt after `--`. To save a limit, run `cogpu config wait 90` or use option **4** in `cogpu settings`. This does not enable waiting by itself. Joining an existing request keeps its original deadline.
@@ -38,7 +51,7 @@ Open `cogpu settings` in your terminal. Choose **1** for the model, **2** for co
 | Command | Effect |
 | --- | --- |
 | `cogpu config` | Show settings locally |
-| `cogpu config model atomic` | Prefer AtomicChat. Use `normal` for vLLM |
+| `cogpu config model atomic` | Prefer AtomicChat. Use `normal` for vLLM or `OWNER/NAME` for another model |
 | `cogpu config context 128k` | Prefer 128K on A100 AtomicChat. Use `auto` to follow the runtime |
 | `cogpu config bypass on` | Enable YOLO immediately for future chats |
 | `cogpu config bypass off` | Stop requesting bypass mode |

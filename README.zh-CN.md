@@ -69,7 +69,7 @@ cogpu --status
 
 | 设置 | 首次安装 | 只改本次聊天 |
 | --- | --- | --- |
-| 模型 | 普通版（vLLM） | `--atomic` 或 `--normal` |
+| 模型 | 普通版（vLLM） | `--atomic`、`--normal` 或 `--model 作者/模型` |
 | 上下文 | 自动 | A100 上的 AtomicChat 可用 `--context 128k` |
 | YOLO | 关闭 | `--bypass` 或 `--safe` |
 | 等卡上限 | 启用等待后默认 60 分钟 | `--wait 90` |
@@ -98,6 +98,9 @@ cogpu --status
 | --- | --- | ---: |
 | `cogpu` 或 `cogpu --normal` | Qwen4 社区 AWQ 量化版，vLLM | 45.5 GB |
 | `cogpu --atomic` | AtomicChat 社区 GGUF 修改版，llama.cpp | 36.3 GB |
+| `cogpu --model 作者/模型` | Hugging Face 上任意公开的 GGUF 模型，llama.cpp，未测试 | 用 `cogpu check` 查看 |
+
+**其他模型** · 先运行 `cogpu check unsloth/Qwen3.8-27B-GGUF`，免费查看下载大小，以及 A100、L4 装不装得下。它不会申请显卡，也不能保证模型能正常聊天或改文件。详见[其他模型](docs/zh-CN/usage.md#其他模型)。
 
 **图片识别** · 用 `cogpu --atomic` 发送截图，默认 vLLM 仅启用文字。图片会随请求传至云端。
 

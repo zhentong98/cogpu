@@ -13,11 +13,12 @@ import tempfile
 import time
 
 if __package__:
-    from . import agents, runtimes
+    from . import agents, models, runtimes
     from .drive import mount
     from .progress import live_console
 else:
     import agents
+    import models
     import runtimes
     from drive import mount
     from progress import live_console
@@ -133,7 +134,7 @@ def model_info(port, header):
 
 def context_limit(model, port, header):
     # n_ctx is per slot. n_ctx_train is the architecture limit, not runtime capacity.
-    if model == "qwen4-atomic":
+    if model == models.ATOMIC:
         info = model_info(port, header)
         meta = info.get("meta")
         if info.get("id")==model and isinstance(meta,dict):
@@ -153,8 +154,7 @@ def check_join(folder, gpu, wait, model):
         target = gpu if gpu != "auto" else "A100"
         raise RuntimeError(f"原窗口还在选卡，无法保证拿到 {target}。没有另开申请，请查看原窗口。")
     if selected != model:
-        hint = "cogpu --atomic" if selected == "qwen4-atomic" else "cogpu --normal"
-        raise RuntimeError(f"其他窗口正在使用 {selected}。请用 {hint} 加入，原窗口不受影响。")
+        raise RuntimeError(f"其他窗口正在使用 {selected}。请用 cogpu {models.flag(selected)} 加入，原窗口不受影响。")
 
 
 class ServiceClosing(RuntimeError):

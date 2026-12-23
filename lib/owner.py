@@ -1,5 +1,6 @@
 """Own one GPU: allocate it, prepare the model, hold the SSH tunnel, arm the timer or release it."""
 import contextlib
+import json
 import os
 from pathlib import Path
 import re
@@ -11,13 +12,12 @@ import sys
 import time
 
 import chats
+import models
 from progress import Progress, clock, track_save
 import runtimes
 import ssh_bridge
 
 LIB = Path(__file__).resolve().parent
-NORMAL = "qwen4:35b-a3b"
-ATOMIC = "qwen4-atomic"
 
 
 def colab(*args, source=None, timeout=45, folder=None, **env):
@@ -375,7 +375,7 @@ def run_service(folder, gpu, wait, drive, model, context, minutes, ui):
         chats.check_gpu(gpu, wait, card)
         if reuse:
             ui.note("找到上次的显卡，正在核对模型。")
-        engine = "AtomicChat · llama.cpp" if model == ATOMIC else "原版 Qwen4 · vLLM"
+        engine = models.title(model)
         ui.note(f"使用 {engine} · 最多 1024 个思考 token")
         cancelled(folder)
         (folder/"hardware").write_text(card)
@@ -388,7 +388,8 @@ def run_service(folder, gpu, wait, drive, model, context, minutes, ui):
         remote, header = prepare(folder, name, job, ui, endpoint, CC_MODEL=model, CC_DRIVE=drive,
             CC_CONTEXT=context if card == "A100" or context == "65536" else "auto",
             CC_SAMPLE_SRC=(LIB/"metrics.py").read_text(), CC_STATS=os.getenv("COGPU_STATS", "0"),
-            CC_REUSE="yes" if reuse else "no")
+            CC_REUSE="yes" if reuse else "no",
+            CC_SPEC=json.dumps(models.load(model)) if models.custom(model) else "")
         (tunnel/"header").write_text(header)
         ui.show("正在建立 SSH 连接")
         with ssh_bridge.tunnel(tunnel, name, endpoint, remote) as (port, thread):
@@ -427,9 +428,8 @@ def run_service(folder, gpu, wait, drive, model, context, minutes, ui):
             raise RuntimeError("无法确认自动关机任务已启动，改为立即关闭。")
         ours.clear()
         ui.end()
-        resume = "cogpu --atomic" if model == ATOMIC else "cogpu --normal"
         (folder/"result").write_text("已断开连接。显卡保留 15 分钟，若云盘还没存完则最多保留 40 分钟，期间计费。"
-                                    f"要继续用就输入 {resume} --gpu {card}，立即关机请输入 cogpu --stop --gpu {card}。\n")
+                                    f"要继续用就输入 cogpu {models.flag(model)} --gpu {card}，立即关机请输入 cogpu --stop --gpu {card}。\n")
     finally:
         try:
             if ours:

@@ -45,7 +45,7 @@ flowchart LR
 | --- | --- |
 | 客户端 | 本机上的 Claude Code、OpenCode 或 Codex，由 `lib/agents.py` 生成各自的临时设置 |
 | 模型名称 | `qwen4:35b-a3b` 是本工具的服务别名，只支持文本 |
-| 权重 | [Qwen4 35B-A3B AWQ INT4 社区量化快照](https://huggingface.co/Ar4ikov/Qwen4-35B-A3B-AWQ-INT4-W4A16/tree/aa7f894d9af58db35e1a9ca69ffc715ebbce4ac2) |
+| 权重 | [Qwen4 35B-A3B AWQ INT4 社区量化快照](https://huggingface.co/Ar4ikov/Qwen4-35B-A3B-AWQ-INT4-W4A16-ASYM/tree/aa7f894d9af58db35e1a9ca69ffc715ebbce4ac2) |
 | 推理环境 | [固定 vLLM 构建](https://github.com/vllm-project/vllm/tree/1b13e120aeebc21026c222cd832dc688e8282e9b)，Linux x86_64，NVIDIA GPU |
 | 上下文 | 65,536 token，启用前缀缓存，A100 最多两条并发，其他卡一条，沿用兼容分词模板 |
 | 推理策略 | 轻度思考 `low`，默认思考预算 1,024 token |

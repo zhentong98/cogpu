@@ -34,7 +34,8 @@ AtomicChat 缓存位于 `我的云端硬盘/cogpu/atomic/<模型版本>/`，原�
 | `--no-drive` | 兼容旧命令，效果与默认相同。不能与 `--drive` 同用 |
 | `--normal` | 选择默认的 vLLM |
 | `--atomic` | 选择 AtomicChat 社区修改版和 llama.cpp |
-| `--model` | 也可显式指定 `qwen4-atomic` 或 `qwen4:35b-a3b` |
+| `--model 作者/模型` | 使用 Hugging Face 上的其他 GGUF 模型，见下方[其他模型](#其他模型) |
+| `check 作者/模型` | 免费检查模型的格式和大小，不申请显卡 |
 | `--resume` | 在原项目目录选择聊天。原版用 `cogpu --normal --resume`。可在末尾加会话 ID |
 | `--monitor` | 另开终端实时看负载；加 `--once` 只输出一屏 |
 | `--status` | 显示当前会话、账号用量，以及可用时最近收到的保存进度 |
@@ -58,6 +59,19 @@ COGPU_STATS=1 cogpu --gpu L4
 # 在空目录验证单次对话，不保存本次 Claude 会话
 cogpu --wait -- -p '你好' --no-session-persistence
 ```
+
+## 其他模型
+
+Hugging Face 上公开的 GGUF 模型都可以试，用 llama.cpp 运行。只有内置的两个模型经过测试。先检查，再使用：
+
+```sh
+cogpu check unsloth/Qwen3.8-27B-GGUF
+cogpu --model unsloth/Qwen3.8-27B-GGUF:Q4_K_M --wait
+```
+
+`cogpu check` 只联系 Hugging Face，不联系 Colab。没有在冒号后写版本时，会选常见的 4-bit 版本。需要登录才能下载、上下文不到 64K 或不是 GGUF 格式的模型会被拒绝，并尽量给出可用的 GGUF 版本。装不装得下是按文件大小估算的。**偏紧**表示部分计算可能要放到 CPU，速度较慢。
+
+检查时会记住具体的文件，以后聊天都用同一份。想换成作者新上传的文件，再检查一次即可。每个聊天的上下文为 64K。加 `--drive` 时，每个版本分开缓存。要设为默认模型，运行 `cogpu config model unsloth/Qwen3.8-27B-GGUF`。改回 Qwen4 用 `cogpu config model normal`。
 
 ## 在另一个终端看负载
 
@@ -99,7 +113,7 @@ cogpu --wait -- -p '你好' --no-session-persistence
 | 命令 | 效果 |
 | --- | --- |
 | `cogpu config` | 查看本机偏好 |
-| `cogpu config model atomic` | 默认使用 AtomicChat。换回普通版请用 `normal` |
+| `cogpu config model atomic` | 默认使用 AtomicChat。换回普通版请用 `normal`，其他模型写 `作者/模型` |
 | `cogpu config context 128k` | 在兼容的 A100 上优先使用 128K。用 `auto` 跟随服务实际容量 |
 | `cogpu config bypass on` | 直接开启 YOLO，下次启动聊天生效 |
 | `cogpu config bypass off` | 不再默认请求跳过权限确认 |
