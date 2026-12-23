@@ -277,7 +277,7 @@ def run_client(tmp, model, args, context="auto", agent="claude", mode=None):
     for key in ["NO_PROXY","no_proxy"]:
         env[key]="127.0.0.1,localhost,"+env.get(key,"")
     start=time.monotonic()
-    child = sp.Popen([agents.find(agent) if agents.WINDOWS else agent, *args],env=env)
+    child = sp.Popen([agents.WINDOWS and agents.find(agent) or agent, *args],env=env)
     while True:
         try:
             rc = child.wait()

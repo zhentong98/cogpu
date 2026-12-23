@@ -49,6 +49,13 @@ assert os.environ["ANTHROPIC_CUSTOM_HEADERS"] == "X-CC-Session: "+"a"*64
 assert sys.argv[1:] == ["--model","qwen4:35b-a3b","-p","two words & more"]
 print("FAKE_CLAUDE_OK")
 '''
+CODEX = r'''
+import os, sys
+assert os.environ["COGPU_SESSION"] == "a"*64
+assert "model_providers.cogpu.wire_api=responses" in sys.argv
+assert sys.argv[-4:] == ["--model","qwen4:35b-a3b","exec","two words & more"], sys.argv
+print("FAKE_CODEX_OK")
+'''
 
 
 @unittest.skipUnless(os.name == "nt", "Requires Windows executables")
@@ -157,3 +164,9 @@ globals().update(vars(app))
             self.assertEqual(log.count("new"), 1)
             self.assertEqual(log.count("stop"), 1)
             self.assertEqual(log.count("exec"), 3)
+            # npm installs Codex as a .cmd file. Claude Code is not needed for it.
+            (root/"claude.exe").unlink()
+            (root/"codex.py").write_text(CODEX, encoding="utf8")
+            (root/"codex.cmd").write_text(f'@"{sys.executable}" "%~dp0codex.py" %*\n', encoding="utf8")
+            self.assertIn("FAKE_CODEX_OK", invoke("codex", "--gpu", "L4", "--", "exec", "two words & more"))
+            invoke("--stop")
