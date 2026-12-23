@@ -483,6 +483,12 @@ fi
 progress "查看有没有能继续用的显卡"
 current=$(state) || { end_progress; fail "$login_hint"; }
 end_progress
+# A failed check says nothing about the GPU. Ask again until the deadline.
+ask_again() {
+  ((SECONDS < deadline)) || return 1
+  [[ -n $phase ]] || progress "暂时无法核对显卡，正在重试" "请检查网络和登录"
+  sleep 5
+}
 allocate() {
   local card result sessions reason attempt=0 retries=${COLAB_CLI_ASSIGN_RETRIES:-3}
   if [[ $wait_mode == yes ]]; then
@@ -550,13 +556,16 @@ allocate() {
           echo "[$card] Google 暂时限制申请频率（429），本轮不再尝试其他显卡。" >&2
           break ;;
         *"HTTP 503"*|*"Service Unavailable"*) reason="Google 暂时分配不了这张卡（503）" ;;
-        *"HTTP 502"*|*"HTTP 504"*) reason="暂时连不上 Google" ;;
+        *"HTTP 502"*|*"HTTP 504"*|*"ConnectionError"*) reason="暂时连不上 Google" ;;
         *"Backend rejected accelerator"*) denied=$((denied+1)); reason="账号暂时不能用这张卡，可能是权限或额度限制" ;;
         *"Allocation refused"*) reason="Google 未分配显卡，可能已达到使用上限" ;;
         *) printf '%s\n' "$result" | tail -n 8 >&2; exit 1 ;;
       esac
       echo "[$card] ${reason}，正在确认显卡…" >&2
-      sessions=$(colab sessions </dev/null) || fail "无法核对分配结果，停止换卡"
+      until sessions=$(colab sessions </dev/null 2>/dev/null); do
+        if [[ $wait_mode != yes ]] || ! ask_again; then fail "无法核对分配结果，停止换卡。$login_hint"; fi
+      done
+      end_progress
       if [[ $sessions == *"[${runtime}] "* ]]; then
         echo "找到可用的显卡了，继续。" >&2
         return 0
@@ -583,7 +592,10 @@ allocate() {
     end_progress
     retry_at=
     ((SECONDS < deadline)) || break
-    current=$(state) || fail "无法确认显卡状态，已停止申请。$login_hint"
+    until current=$(state); do
+      ask_again || fail "无法确认显卡状态，已停止申请。$login_hint"
+    done
+    end_progress
     if [[ $current != off ]]; then return 0; fi
   done
   fail "已到 ${wait_minutes} 分钟等待上限，停止申请。"
@@ -605,7 +617,11 @@ else
   echo "找到上次的显卡，正在核对模型。" >&2
 fi
 step="确认显卡"
-current=$(state) || fail "无法核对新会话"
+for n in 1 2 3 4 5; do
+  current=$(state) && break
+  ((n < 5)) || fail "无法核对新会话"
+  sleep 4
+done
 [[ $current == "[${runtime}] "* ]] || fail "运行时已不可用"
 if [[ $current =~ Hardware:[[:space:]]*(A100|H100|G4|L4|T4)[[:space:]] ]]; then
   actual_gpu=${BASH_REMATCH[1]}

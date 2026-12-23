@@ -34,5 +34,4 @@ Preconditions:
 
 ## Gotchas
 
-- Known failure: `wait-network-blip`. One failed status check ends the whole wait.
 - Run cogpu under an interactive shell, as `Terminal` does. If cogpu itself leads the terminal session, its exit closes the terminal and hides leftover processes.
