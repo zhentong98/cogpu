@@ -1,7 +1,7 @@
 {
   "name": "@chentong98/cogpu",
-  "version": "0.1.0-beta.7",
-  "description": "Run Qwen4 on Google Colab GPUs from Claude Code on macOS or Windows over SSH",
+  "version": "0.1.0",
+  "description": "Run Qwen4 on Google Colab GPUs from Claude Code on macOS, Linux or Windows over SSH",
   "license": "MIT",
   "repository": {
     "type": "git",

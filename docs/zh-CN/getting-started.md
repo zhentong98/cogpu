@@ -4,7 +4,7 @@
 
 ## Windows
 
-安装 Node.js、Python 3.13 和 Windows OpenSSH 客户端。在 PowerShell 运行 `npm.cmd install -g @chentong98/cogpu`，再用 `cogpu.cmd --version` 确认版本至少为 `0.1.0-beta.7`。缺少 Python 时运行 `winget install Python.Python.3.13`，然后重新打开 PowerShell。Windows 原生模式下，`cogpu setup` 经确认后在用户目录 `%USERPROFILE%\AppData\Local\cogpu\venv` 安装 Colab CLI，或通过 WinGet 安装 Claude Code。已有工具会保留。安装后运行 `cogpu doctor`，首次使用运行 `cogpu login` 完成 Google 授权。即使没有 Claude Code，仍可用 `cogpu --stop` 关停现有会话。
+安装 Node.js、Python 3.13 和 Windows OpenSSH 客户端。在 PowerShell 运行 `npm.cmd install -g @chentong98/cogpu`，再用 `cogpu.cmd --version` 确认版本至少为 `0.1.0`。缺少 Python 时运行 `winget install Python.Python.3.13`，然后重新打开 PowerShell。Windows 原生模式下，`cogpu setup` 经确认后在用户目录 `%USERPROFILE%\AppData\Local\cogpu\venv` 安装 Colab CLI，或通过 WinGet 安装 Claude Code。已有工具会保留。安装后运行 `cogpu doctor`，首次使用运行 `cogpu login` 完成 Google 授权。即使没有 Claude Code，仍可用 `cogpu --stop` 关停现有会话。
 
 在 PowerShell 中运行以下命令检查依赖和登录状态，不会申请显卡。
 
@@ -41,12 +41,12 @@ cogpu.cmd --status
 
 设置和会话保存在该 Linux 用户目录中。监控和关停 GPU 时请使用同一个发行版。如果 WSL 无法访问，请直接到 Colab 核对并关停运行时。首次聊天请在空目录中运行。Windows 用户可跳过下方 macOS 安装步骤。
 
-## macOS · 确认本机环境
+## macOS 和 Linux · 确认本机环境
 
 在 Mac 终端执行。下面的命令只检查环境和账号，不分配新显卡。
 
 ```sh
-command -v bash python3 curl ssh ssh-keygen colab claude
+command -v bash python3 ssh ssh-keygen colab claude
 colab version
 colab ssh --help
 claude --version
@@ -57,7 +57,7 @@ colab usage
 
 Colab CLI 0.8.1 通过 `colab usage` 触发登录，凭据由系统钥匙串管理。看到授权提示时按 CLI 指引操作。确认账号、余额和当前用量。不要把验证码、授权链接或密钥发给他人。
 
-## macOS · 选择一种安装方式
+## macOS 和 Linux · 选择一种安装方式
 
 ### 用 npm 安装
 
@@ -101,9 +101,9 @@ cogpu --status
 | `~/.local/share/cogpu/save-status` | 最近一次云盘状态摘要，可能滞后 |
 | `${ZDOTDIR:-$HOME}/.zshrc`，`$SHELL` 为 bash 时是 `~/.bashrc` | 带 `# cogpu` 标记的 PATH 检查，不写模型地址或令牌 |
 
-## Windows 和 macOS · 在空目录测试
+## 在空目录测试
 
-这一步开始会申请显卡。先新建并进入一个空目录。以下命令在 PowerShell 和 macOS 终端都能使用，不要求 Google Drive 授权。Claude Code 仍可能附带全局设置、工具定义和插件上下文。
+这一步开始会申请显卡。先新建并进入一个空目录。以下命令在 PowerShell、macOS 和 Linux 终端都能使用，不要求 Google Drive 授权。Claude Code 仍可能附带全局设置、工具定义和插件上下文。
 
 ```sh
 cogpu --wait

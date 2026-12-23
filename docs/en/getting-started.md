@@ -4,7 +4,7 @@
 
 ## Windows
 
-Install Node.js, Python 3.13 and the OpenSSH Client optional feature. In PowerShell, run `npm.cmd install -g @chentong98/cogpu` and check `cogpu.cmd --version` (at least `0.1.0-beta.7`). If Python is missing, run `winget install Python.Python.3.13` and restart PowerShell. Native `cogpu setup` asks before installing Colab CLI into `%USERPROFILE%\AppData\Local\cogpu\venv` or installing Claude Code via WinGet. Existing tools are reused. Run `cogpu doctor` and then `cogpu login` to authorize Google. You can still stop a session without Claude Code.
+Install Node.js, Python 3.13 and the OpenSSH Client optional feature. In PowerShell, run `npm.cmd install -g @chentong98/cogpu` and check `cogpu.cmd --version` (at least `0.1.0`). If Python is missing, run `winget install Python.Python.3.13` and restart PowerShell. Native `cogpu setup` asks before installing Colab CLI into `%USERPROFILE%\AppData\Local\cogpu\venv` or installing Claude Code via WinGet. Existing tools are reused. Run `cogpu doctor` and then `cogpu login` to authorize Google. You can still stop a session without Claude Code.
 
 Run these checks in PowerShell. They do not allocate a GPU.
 
@@ -41,12 +41,12 @@ cogpu.cmd --status
 
 Settings and sessions live in the selected Linux user account. Keep using the same distribution to monitor and stop GPUs. If WSL is inaccessible, check active sessions in Colab directly. Run chats from an empty folder. Skip the macOS installation steps below.
 
-## macOS · Check dependencies
+## macOS and Linux · Check dependencies
 
-Install Git, curl, OpenSSH, Python 3.12 or later, [Claude Code](https://code.claude.com/docs/en/setup) and the [Google Colab CLI](https://github.com/googlecolab/google-colab-cli). The Colab CLI sets the Python version. cogpu itself needs only 3.10. Use zsh for the automatic PATH setup. Run these checks before spending compute units.
+Install Git, OpenSSH, Python 3.12 or later, [Claude Code](https://code.claude.com/docs/en/setup) and the [Google Colab CLI](https://github.com/googlecolab/google-colab-cli). The Colab CLI sets the Python version. cogpu itself needs only 3.10. The source installer sets up PATH for zsh and Bash. Run these checks before spending compute units.
 
 ```sh
-command -v git bash curl ssh ssh-keygen python3 colab claude
+command -v git bash ssh ssh-keygen python3 colab claude
 python3 --version
 colab version
 colab ssh --help
@@ -56,7 +56,7 @@ colab usage
 
 Look for `--proxy-mode` and `--identity`. Sign in through Google's own prompt. Never paste login codes into issues. Review the [Colab FAQ](https://research.google.com/colaboratory/faq.html) for remote-access restrictions and plan eligibility.
 
-## macOS · Choose one installation method
+## macOS and Linux · Choose one installation method
 
 ### Install with npm
 
@@ -90,7 +90,7 @@ cogpu --status
 | `~/.zshrc`, or `~/.bashrc` if `$SHELL` is bash | PATH check, added once. ZDOTDIR can move `.zshrc` |
 | Source checkout | Executable code. Keep it mounted and only install trusted changes |
 
-## First chat on Windows or macOS
+## First chat
 
 > [!WARNING]
 > Open an empty folder in PowerShell or Terminal. This step can incur charges. A new runtime downloads about 45.5 GB for the default build. Even a short greeting can include project instructions and tool definitions.
@@ -111,7 +111,7 @@ colab sessions
 
 **npm** · Repeat the npm install command to update. To remove the package, run `npm uninstall -g @chentong98/cogpu`. This leaves local preferences and any source checkout intact. Stop your active runtimes before removing the command.
 
-**macOS source install** · Run `git status` before updating. For a clean main checkout, use `git pull --ff-only`. Rerun the installer if the checkout moves. Existing processes keep their prior configuration.
+**Source install** · Run `git status` before updating. For a clean main checkout, use `git pull --ff-only`. Rerun the installer if the checkout moves. Existing processes keep their prior configuration.
 
 Before uninstalling, stop the runtimes you own and verify the account. Inspect `readlink ~/bin/cogpu` before removing the symlink and its launcher directory. Keep the PATH entry if other scripts use it. Removing the launcher leaves Google Drive files and account logins intact.
 

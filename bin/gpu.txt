@@ -1,7 +1,7 @@
 Supported GPU choices (availability depends on your account and capacity)
   auto   Reuse an existing runtime or request A100, then L4
   A100   Tested with Claude Code
-  L4     Tested with vLLM and CPU offload
+  L4     Tested with Claude Code, slower
   G4     Inference not yet verified
   H100   Inference not yet verified
 

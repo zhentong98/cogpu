@@ -2,7 +2,7 @@
 
 # Performance notes
 
-These are individual observations from December 12, 2026. Prices and availability vary. Use `colab usage` for current account details.
+These are individual observations from December 12 and 23, 2026. Prices and availability vary. Use `colab usage` for current account details.
 
 ## Time to an answer
 
@@ -10,10 +10,11 @@ These are individual observations from December 12, 2026. Prices and availabilit
 | --- | --- | --- |
 | A100 40 GB | Cold launch and greeting | 24m 43s to launch including about 11m waiting, then about 8s to answer |
 | A100 40 GB | Warm request with 15,292 input tokens and 12 tools | First text at 2.82s, complete at 3.79s |
+| L4 | Cold launch and greeting in Claude Code | 38m in total, including about 21m waiting for a card |
 | L4 | Direct vLLM request, 151 input tokens | 5.78s |
 | L4 | Direct vLLM request, 15,152 synthetic input tokens | 26.11s |
 
-The A100 and L4 rates observed were 9.59 and 2.73 compute units per hour respectively. The workloads differ. The warm A100 sample did not emit reasoning. Historical measurements include an earlier transport. The current SSH path has separately completed an A100 conversation.
+The A100 and L4 rates observed were 9.59 and 2.73 compute units per hour respectively. The workloads differ. The warm A100 sample did not emit reasoning. Historical measurements include an earlier transport. The current SSH path has separately completed A100 and L4 conversations.
 
 ## Decode speed on A100
 

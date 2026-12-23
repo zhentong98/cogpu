@@ -2,13 +2,13 @@
 
 # GPU selection
 
-**Start with A100** for a configuration that has completed a Claude Code chat. L4 uses less GPU memory and offloads some work to system RAM. The available choices change with account access and capacity.
+**Start with A100.** It answers fastest of the two tested cards. L4 also completes Claude Code chats for about 30% of the compute units per hour. It uses less GPU memory and offloads some work to system RAM. The available choices change with account access and capacity.
 
 | Colab option | Representative hardware | VRAM | Peak bandwidth | Evidence |
 | --- | --- | ---: | ---: | --- |
 | A100 | Ampere | 40 GB | 1,600 GB/s | Claude Code chat |
 | A100 | Ampere | 80 GB | 1,900 GB/s | Capacity cannot be selected separately |
-| L4 | Ada Lovelace | 24 GB | 300 GB/s | Direct vLLM requests with CPU offload |
+| L4 | Ada Lovelace | 24 GB | 300 GB/s | Claude Code chat with CPU offload |
 | G4 | RTX PRO 6000 Blackwell Server Edition | 96 GB | 1,597 GB/s | Inference unverified |
 | H100 | Hopper | 80 GB | 3,350 GB/s | Inference unverified |
 | T4 | Turing | 16 GB | 320 GB/s | Disabled in the launcher |
