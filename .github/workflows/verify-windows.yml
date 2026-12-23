@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        command: [run, setup]
+        command: [probe]
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
@@ -23,7 +23,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Drive cogpu
-        run: python -B .claude/skills/verify-cogpu/scripts/verify_windows.py ${{ matrix.command }} --evidence evidence
+        env:
+          PROBE_OUT: ${{ github.workspace }}/evidence
+          PYTHONUTF8: "1"
+        run: python -B .claude/skills/verify-cogpu/scripts/probe_console.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
