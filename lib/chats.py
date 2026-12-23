@@ -216,6 +216,8 @@ def register(gpu, wait, drive, model, context="auto", wait_minutes="60"):
                 return legacy, "legacy"
             folder = Path(tempfile.mkdtemp(prefix="hub-", dir=HOME))
             (folder/"request").write_text(f"{gpu} {wait} {model}")
+            # The Windows owner cancels as soon as it finds no live client.
+            (folder/f"client-{os.getpid()}").touch()
             args = ["/bin/bash", str(LAUNCHER), "--gpu", gpu, "--model", model, "--context", context]
             if os.name == "nt":
                 args = [sys.executable, "-B", "-X", "utf8", str(SELF.with_name("windows.py")),
@@ -233,7 +235,7 @@ def register(gpu, wait, drive, model, context="auto", wait_minutes="60"):
             ACTIVE.write_text(folder.name)
         else:
             check_join(folder, gpu, wait, model)
-        (folder/f"client-{os.getpid()}").touch()
+            (folder/f"client-{os.getpid()}").touch()
     return folder, proc
 
 

@@ -101,17 +101,37 @@ def state(name):
     raise RuntimeError(f"无法核对 {name}，请用 cogpu status 检查。")
 
 
+def settle(folder, name, deadline, ui):
+    """Return the session once Colab answers. A failed check does not mean that there is none."""
+    while True:
+        try:
+            current = state(name)
+            ui.end()
+            return current
+        except (RuntimeError, OSError, sp.TimeoutExpired):
+            if time.monotonic() >= deadline:
+                raise
+            ui.show("暂时联系不上 Colab，稍后再核对显卡")
+            pause(folder, 4)
+
+
 def stop(name, endpoint):
+    """Release one session. After a lost reply its endpoint is None, so take the first one seen."""
     for attempt in range(1, 4):
-        print(f"[关机 {attempt}/3] 正在释放显卡，请稍等…", file=sys.stderr)
-        current = state(name)
-        if not current:
-            return
-        if current[0] != endpoint:
-            raise RuntimeError("同名会话已更换，保留新会话，请检查 cogpu status。")
-        colab("stop", "-s", name)
-        if not state(name):
-            return
+        try:
+            current = state(name)
+            if current and current[0] == (endpoint or current[0]):
+                endpoint = current[0]
+                print(f"[关机 {attempt}/3] 正在释放显卡，请稍等…", file=sys.stderr)
+                colab("stop", "-s", name)
+                current = state(name)
+        except (RuntimeError, OSError, sp.TimeoutExpired):
+            pass
+        else:
+            if not current:
+                return
+            if current[0] != endpoint:
+                raise RuntimeError("同名会话已更换，保留新会话，请检查 cogpu status。")
         time.sleep(2)
     raise RuntimeError(f"无法确认 {name} 已关闭，请立即运行 cogpu status 核对计费。")
 
@@ -169,6 +189,8 @@ def rpc(name, job, operation, **env):
 
 
 def cancelled(folder):
+    if not chats.clients(folder):
+        (folder/"closing").touch()
     if (folder/"closing").exists() or (folder/"stopping").exists():
         raise RuntimeError("已取消")
 
@@ -180,8 +202,13 @@ def pause(folder, seconds):
         time.sleep(min(.4, max(0, end-time.monotonic())))
 
 
-def allocate(folder, name, gpu, wait, minutes, ui=None):
+def allocate(folder, name, gpu, wait, minutes, ui=None, ours=None):
+    """Return None for a GPU requested here, or the session that appeared from elsewhere.
+
+    ours holds None from each request until an answer shows that it left no GPU.
+    """
     ui = ui or Progress()
+    ours = [] if ours is None else ours
     deadline = time.monotonic() + int(minutes)*60
     cards = [gpu] if gpu != "auto" else list(runtimes.CARDS[:2] if wait == "yes" else runtimes.CARDS)
     last = folder.parent/"last-gpu"
@@ -212,6 +239,7 @@ def allocate(folder, name, gpu, wait, minutes, ui=None):
             if card == "L4":
                 ui.note("这张卡可能需要借用云端机器的内存，第一次回答会慢一些。")
             ui.show(f"正在申请 {card}（第 {index}/{len(cards)} 张）")
+            ours[:] = [None]
             result = colab("new", "-s", name, "--gpu", card, timeout=120, COLAB_CLI_ASSIGN_RETRIES=retries)
             ui.end()
             if not result.returncode:
@@ -228,6 +256,7 @@ def allocate(folder, name, gpu, wait, minutes, ui=None):
                 if hint and len(hint[1]) > 9:
                     raise RuntimeError("Google 要求的暂停时间超过本次等卡上限。")
                 delay = max(cooldown, int(hint[1]) if hint else 0)
+                ours.clear()
                 break
             if not re.search("HTTP 50[234]|Service Unavailable|Backend rejected accelerator|Allocation refused", text):
                 raise RuntimeError("无法核对分配结果，请用 cogpu status 检查后再试。")
@@ -248,6 +277,7 @@ def allocate(folder, name, gpu, wait, minutes, ui=None):
                 return
             if not ("No active sessions found on server." in sessions.stdout or " | Hardware: " in sessions.stdout):
                 raise RuntimeError("无法识别 Colab 的运行时列表，停止换卡。")
+            ours.clear()
         cancelled(folder)
         if wait == "no":
             raise RuntimeError(f"这次没拿到显卡（{order}），请稍后再试。")
@@ -261,7 +291,7 @@ def allocate(folder, name, gpu, wait, minutes, ui=None):
                 retry=(time.monotonic()+delay, deadline))
         pause(folder, delay)
         ui.end()
-        existing = state(name)
+        existing = settle(folder, name, deadline, ui)
         if existing:
             return existing
 
@@ -385,20 +415,21 @@ def run_service(folder, gpu, wait, drive, model, context, minutes, ui):
     current = state(name)
     ui.end()
     reuse = current is not None
-    managed = False
-    endpoint = None
+    ours = []  # The endpoint that this process must release on failure
     try:
         if not reuse:
-            appeared = allocate(folder, name, gpu, wait, minutes, ui)
-            reuse = appeared is not None
-            current = appeared if reuse else state(name)
+            current = allocate(folder, name, gpu, wait, minutes, ui, ours)
+            reuse = current is not None
+            if not reuse:
+                current = settle(folder, name, time.monotonic()+60, ui)
             if not current:
                 raise RuntimeError("无法核对新会话，请用 cogpu status 检查。")
         endpoint, card, _ = current
+        if not reuse:
+            ours[:] = [endpoint]
         if card not in runtimes.CARDS:
-            raise RuntimeError(f"不支持的显卡型号 {card}，已保留原会话。")
+            raise RuntimeError(f"不支持的显卡型号 {card}，{'已保留原会话' if reuse else '已释放'}。")
         chats.check_gpu(gpu, wait, card)
-        managed = not reuse
         if reuse:
             ui.note("找到上次的显卡，正在核对模型。")
         engine = "AtomicChat · llama.cpp" if model == ATOMIC else "原版 Qwen4 · vLLM"
@@ -436,7 +467,7 @@ def run_service(folder, gpu, wait, drive, model, context, minutes, ui):
             if reuse:
                 if "CC_RESUMED" not in rpc(name, job, "resume"):
                     raise RuntimeError("无法确认旧倒计时已取消，请检查 cogpu status。")
-                managed = True
+                ours[:] = [endpoint]
                 ui.note(f"已重新连接 {engine}，并取消旧关机倒计时。")
             (folder.parent/"monitor").write_text(f"{endpoint} {tunnel}")
             (folder.parent/"last-gpu").write_text(card)
@@ -451,17 +482,19 @@ def run_service(folder, gpu, wait, drive, model, context, minutes, ui):
             raise RuntimeError("原运行时已不在，跳过保留。")
         if "CC_ARMED" not in rpc(name, job, "idle"):
             raise RuntimeError("无法确认自动关机任务已启动，改为立即关闭。")
-        managed = False
+        ours.clear()
         ui.end()
         resume = "cogpu --atomic" if model == ATOMIC else "cogpu --normal"
         (folder/"result").write_text("已断开连接。显卡保留 15 分钟，若云盘还没存完则最多保留 40 分钟，期间计费。"
                                     f"要继续用就输入 {resume} --gpu {card}，立即关机请输入 cogpu --stop --gpu {card}。\n")
     finally:
-        (folder.parent/"monitor").unlink(missing_ok=True)
-        shutil.rmtree(tunnel, ignore_errors=True)
-        if managed and not (folder/"stopping").exists():
-            ui.end()
-            stop(name, endpoint)
+        try:
+            if ours:
+                ui.end()
+                stop(name, ours[0])
+        finally:
+            (folder.parent/"monitor").unlink(missing_ok=True)
+            shutil.rmtree(tunnel, ignore_errors=True)
 
 
 def main(argv):
