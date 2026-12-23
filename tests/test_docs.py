@@ -4,6 +4,8 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+# Agent configuration is not part of the bilingual public guide.
+AGENT_DOCS = ("AGENTS.md", "GLOSSARY.md", "docs/agents/", "docs/adr/")
 
 
 class GuideTests(unittest.TestCase):
@@ -13,10 +15,12 @@ class GuideTests(unittest.TestCase):
             with self.subTest(page=page.relative_to(ROOT)):
                 text = page.read_text()
                 self.assertEqual(text.count("```") % 2, 0)
-                chinese = "zh-CN" in str(page.relative_to(ROOT))
-                if not chinese:
-                    self.assertNotRegex(text.replace("[简体中文]", ""), r"[\u4e00-\u9fff]")
-                self.assertIn("[English]" if chinese else "[简体中文]", text)
+                name = page.relative_to(ROOT).as_posix()
+                if not name.startswith(AGENT_DOCS):
+                    chinese = "zh-CN" in name
+                    if not chinese:
+                        self.assertNotRegex(text.replace("[简体中文]", ""), r"[\u4e00-\u9fff]")
+                    self.assertIn("[English]" if chinese else "[简体中文]", text)
                 for url in re.findall(r"\]\(([^)]+)\)", text):
                     if url.startswith(("https://", "#")):
                         continue
