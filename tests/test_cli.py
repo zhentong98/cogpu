@@ -76,6 +76,7 @@ class LauncherTests(unittest.TestCase):
         self.assertTrue((self.home/"bin/cogpu").is_symlink())
 
     def test_install_and_unplug(self):
+        self.env["SHELL"] = "/bin/zsh"
         self.install()
         self.assertTrue((self.home / "bin/cogpu").is_symlink())
         rc = (self.home / ".zshrc").read_text()

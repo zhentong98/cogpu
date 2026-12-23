@@ -86,6 +86,12 @@ class WatchdogTests(unittest.TestCase):
 
 
 class ContactTests(unittest.TestCase):
+    def setUp(self):
+        # HTTPServer looks up its own host name, which can take 35 seconds on a hosted Mac.
+        lookup = patch("socket.getfqdn", return_value="localhost")
+        lookup.start()
+        self.addCleanup(lookup.stop)
+
     @unittest.skipIf(os.name == "nt", "Remote code runs on Linux")
     def test_only_authenticated_requests_count(self):
         with tempfile.TemporaryDirectory() as temp:
