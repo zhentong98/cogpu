@@ -305,16 +305,18 @@ echo OK
         self.assertEqual(self.invoke().stdout.strip(),"--model qwen4-atomic")
 
     def test_saved_context_never_forces_a_second_gpu(self):
-        self.fake_runtime()
+        self.simulate_allocations(["HTTP 503"])
         self.stub("claude", 'echo "$@"')
         self.assertEqual(self.invoke("config","context","256k").returncode,0)
         result = self.invoke("--atomic")
         self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn("new -s cogpu --gpu G4",self.log.read_text())
+        self.assertIn("new -s cogpu --gpu L4",self.log.read_text())
         self.assertIn("CC_CONTEXT=auto",self.log.read_text())
         self.assertNotIn("new -s cogpu-a100",self.log.read_text())
         self.assertEqual(self.invoke("--stop").returncode,0)
         self.log.unlink()
+        self.fake_runtime()
+        self.stub("claude", 'echo "$@"')
         self.assertEqual(self.invoke("--normal","--gpu","L4").returncode,0)
         self.assertIn("CC_CONTEXT=auto",self.log.read_text())
 
@@ -395,17 +397,23 @@ echo OK
         lines=self.log.read_text().splitlines()
         self.assertEqual([l for l in lines if l.startswith("pause ")],
                          ["pause 120","pause 300","pause 480","pause 600","pause 600"])
-        self.assertEqual([l.split()[-1] for l in lines if l.startswith("new ")],["G4"]*6)
+        self.assertEqual([l.split()[-1] for l in lines if l.startswith("new ")],["A100"]*6)
         self.assertEqual(lines.count("retries=0"),6)
         self.assertNotIn("stop -s",self.log.read_text())
 
-    def test_503_moves_to_next_card_then_waits_one_minute(self):
+    def test_without_a_wait_only_tested_cards_are_tried(self):
+        self.simulate_allocations(["HTTP 503","HTTP 503"])
+        self.assertNotEqual(self.invoke().returncode,0)
+        lines = self.log.read_text().splitlines()
+        self.assertEqual([l.split()[-1] for l in lines if l.startswith("new ")],["A100","L4"])
+
+    def test_503_waits_one_minute_between_rounds(self):
         self.simulate_allocations(["HTTP 503","HTTP 503"])
         result = self.invoke("--wait","90")
         self.assertEqual(result.returncode,0,result.stderr)
         lines=self.log.read_text().splitlines()
-        self.assertEqual([l for l in lines if l.startswith("pause ")],["pause 60"])
-        self.assertEqual([l.split()[-1] for l in lines if l.startswith("new ")],["G4","A100","G4"])
+        self.assertEqual([l for l in lines if l.startswith("pause ")],["pause 60"]*2)
+        self.assertEqual([l.split()[-1] for l in lines if l.startswith("new ")],["A100"]*3)
 
     def test_short_deadline_does_not_retry_or_stop(self):
         self.simulate_allocations(["HTTP 429 Retry-After: 300"])

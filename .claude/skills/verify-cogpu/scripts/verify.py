@@ -300,10 +300,10 @@ def chat(new):
 def waiting(new):
     busy = "HTTP 503 Service Unavailable"
     box = new("retry")
-    box.fault("new", busy, busy)
+    box.fault("new", busy)
     code, _, _ = box.cogpu("--wait", "--", "-p", "hi", label="wait")
     order = [item["gpu"] for item in box.events("new")]
-    yield "wait-retry", code == 0 and order == ["G4", "A100", "G4"] and [p["seconds"] for p in box.events("pause")] == [60], f"tried {order}"
+    yield "wait-retry", code == 0 and order == ["A100", "A100"] and [p["seconds"] for p in box.events("pause")] == [60], f"tried {order}"
 
     for name, action in (("cancel", "Ctrl+C"), ("close-window", "closing the terminal")):
         box = new(name)

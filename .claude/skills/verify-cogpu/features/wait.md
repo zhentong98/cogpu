@@ -4,7 +4,7 @@ A user waits for a scarce GPU, cancels at any point, or loses the terminal or ne
 
 ## Sub-features
 
-- `wait-retry` tries G4 then A100 and pauses for 60 seconds between rounds.
+- `wait-retry` waits for an A100 and pauses for 60 seconds between rounds.
 - `wait-cancel` ends the request on Ctrl+C.
 - `wait-close-window` ends the request when the terminal closes.
 - `cancel-setup` releases a GPU on Ctrl+C during the model download.
@@ -25,7 +25,7 @@ Preconditions:
 
 - `box.fault("new", ...)` makes the first requests fail with a 503. Pauses of 60 seconds take 3.
 
-- **Wait.** Run `verify.py run wait`. `wait-retry` reports the order `G4, A100, G4` and one `pause` event of 60.
+- **Wait.** Run `verify.py run wait`. `wait-retry` reports the order `A100, A100` and one `pause` event of 60.
 - **Cancel.** Ctrl+C in an interactive shell during the pause. The owner process ends, the log keeps one `new`, and no GPU remains.
 - **Cancel a download.** Ctrl+C at `10%`. The log shows `stop` and no GPU remains.
 - **Lose the client.** Send SIGHUP to a client whose output goes to a file. No further `new` appears.

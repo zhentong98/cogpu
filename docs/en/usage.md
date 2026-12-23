@@ -9,13 +9,13 @@
 | Explore safely | `cogpu --help` or `cogpu --gpu` | Local help only |
 | Start or reconnect | `cogpu` | Prefer a matching model and reuse the current runtime |
 | Choose a GPU | `cogpu --gpu A100` | Request this model of GPU if unavailable locally |
-| Wait for capacity | `cogpu --wait` | Try G4 then A100 for up to 60 minutes by default |
+| Wait for capacity | `cogpu --wait` | Wait for an A100, up to 60 minutes by default |
 | Wait for one type | `cogpu --gpu G4 --wait` | Only request G4 |
 | Use the alternative model | `cogpu --atomic` | Select AtomicChat with llama.cpp |
 | Restore a chat | `cogpu --resume` | Open the local history picker in the current project |
 | Forward Claude arguments | `cogpu -- -p 'Hello'` | Pass arguments after the separator unchanged |
 
-The default new allocation tries G4, A100, H100 and L4, prioritizing the last successful type. Waiting ignores this preference. An in-flight request may finish after the deadline. Unknown options can reach Claude after allocation. Use `claude --help` for Claude's flags.
+The default new allocation tries A100 then L4, prioritizing the last successful type. G4 and H100 have not been tested with a model, so request them with `--gpu`. Waiting ignores this preference. An in-flight request may finish after the deadline. Unknown options can reach Claude after allocation. Use `claude --help` for Claude's flags.
 
 ## Waiting for a GPU
 
@@ -91,8 +91,8 @@ Omit `--once` for continuous monitoring. Ctrl+C in the monitor only closes the m
 | --- | --- |
 | GPU allocated, including setup and authorization | Running |
 | Last chat exits normally | Running for another 15 minutes |
-| Upload still active after 15 minutes | May run for up to 40 minutes total after exit |
-| Computer asleep, offline or powered off, before or during a chat | Runs until 30 minutes without contact, then requests shutdown. Unsaved uploads are lost |
+| Upload still active after 15 minutes | May run for up to 40 minutes total after exit. Colab can end it sooner |
+| Computer asleep, offline or powered off, before or during a chat | Ends after at most 30 minutes without contact. Colab can end it sooner, about 19 minutes in one L4 test. Unsaved uploads are lost |
 | `cogpu --stop` | Stops the sole managed VM. With several, select a GPU |
 | `cogpu --stop --all` | Stops all reserved sessions and interrupts uploads |
 
