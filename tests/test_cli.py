@@ -380,6 +380,39 @@ echo OK
         self.assertEqual(sum(l.startswith("new ") for l in lines),1)
         self.assertFalse(any(l.startswith(("stop ","pause ")) for l in lines))
 
+    def fail_calls(self, **calls):
+        script = self.home/"bin/colab"
+        lines = [f'if [[ $1 == {op} && " {numbers} " == *" $(grep -cE "^{op}( |$)" "$HOME/events") "* ]]; then '
+                 'echo "blip" >> "$HOME/events"; echo "Connection reset by peer" >&2; exit 1; fi'
+                 for op, numbers in calls.items()]
+        script.write_text(script.read_text().replace("case $1 in", "\n".join([*lines, "case $1 in"]), 1))
+
+    def test_wait_survives_failed_checks(self):
+        self.simulate_allocations(["HTTP 503"])
+        # The check after the 503, the one after the pause and the one after the allocation.
+        self.fail_calls(sessions="2 3", status="2 3 5")
+        result = self.invoke("--gpu","A100","--wait")
+        self.assertEqual(result.returncode,0,result.stderr)
+        events = [l for l in self.log.read_text().splitlines() if not l.startswith("retries=")]
+        self.assertEqual(events.count("blip"),5)
+        requests = [i for i,l in enumerate(events) if l.startswith("new ")]
+        self.assertEqual(len(requests),2)
+        self.assertNotIn("blip",[events[i-1] for i in requests])
+        self.assertFalse(any(l.startswith("stop ") for l in events))
+
+    def test_wait_survives_a_lost_connection_during_a_request(self):
+        self.simulate_allocations(["requests.exceptions.ConnectionError: Max retries exceeded"])
+        result = self.invoke("--gpu","A100","--wait")
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(sum(l.startswith("new ") for l in self.log.read_text().splitlines()),2)
+
+    def test_unconfirmed_allocation_is_released(self):
+        self.simulate_allocations(["HTTP 503"])
+        self.fail_calls(sessions="2")
+        result = self.invoke("--gpu","A100")
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn("stop -s cogpu-a100",self.log.read_text())
+
     def start(self, *args):
         client = subprocess.Popen(["cogpu", *args], env=self.env, cwd=self.home, text=True,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
