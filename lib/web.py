@@ -150,7 +150,7 @@ class Control:
             sys.stderr.detach()
             sys.stderr = terminal
             signal.signal(signal.SIGINT, self.quit)  # Leaving a chat ignores Ctrl+C.
-            self.server = None
+            self.server = self.cards = None  # A request in progress can look like a GPU that is on.
             self.busy = False
             self.look.set()
 
@@ -185,6 +185,7 @@ class Control:
         """Ask Colab while someone is looking. Every answer takes a few seconds."""
         while True:
             if time.monotonic()-self.seen < 60:
+                busy = self.busy
                 try:
                     cards = {name: card for name, card in runtimes.inventory().items() if card in runtimes.CARDS}
                     shown = sp.run(["colab", "usage"], capture_output=True, text=True, stdin=sp.DEVNULL, timeout=20)
@@ -192,7 +193,8 @@ class Control:
                         self.usage = {key: float(value.replace(",", "")) for key, value in (
                             ("balance", monitor.field(shown.stdout, "Current balance")),
                             ("rate", monitor.field(shown.stdout, "Usage rate"))) if value != "—"}
-                    self.cards = cards
+                    if busy == self.busy:
+                        self.cards = cards
                 except FAILURES:
                     pass
             self.look.wait(20)

@@ -96,6 +96,19 @@ class WebTests(unittest.TestCase):
                     self.assertEqual(release.call_count, ended)
                 self.assertEqual("自动关机" in control.error, ended)
 
+    def test_a_failed_request_is_not_shown_as_a_gpu_that_is_on(self):
+        control = web.Control(options(gpu="A100"))
+        control.busy, control.cards = True, {web.chats.SESSION: "A100"}  # Seen while the request was open
+        with patch.object(web.chats, "chat", side_effect=SystemExit(1)), patch.object(web.signal, "signal"):
+            control.run()
+        self.assertEqual(control.state()["phase"], "checking")
+        with patch.object(web.runtimes, "inventory", side_effect=lambda: setattr(control, "busy", False) or {"cogpu-a100": "A100"}), \
+                patch.object(web.sp, "run", return_value=MagicMock(returncode=1)), \
+                patch.object(control.look, "wait", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            control.busy = True
+            control.watch()
+        self.assertIsNone(control.cards)
+
     def test_a_closed_terminal_does_not_interrupt_the_chat(self):
         terminal = MagicMock()
         terminal.buffer.write.side_effect = OSError("gone")
