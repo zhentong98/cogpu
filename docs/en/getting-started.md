@@ -19,7 +19,7 @@ To update, repeat the npm install command. To uninstall, first verify your runti
 
 ### Optional WSL 2 mode
 
-Set `$env:COGPU_WINDOWS_BACKEND = 'wsl'` in PowerShell. Install the missing tools below in Ubuntu.
+Set `$env:COGPU_WINDOWS_BACKEND = 'wsl'` in PowerShell. Install the missing tools below in Ubuntu 24.04 or later. The Colab CLI needs Python 3.12, which older releases do not include.
 
 ```bash
 sudo apt update
@@ -43,7 +43,7 @@ Settings and sessions live in the selected Linux user account. Keep using the sa
 
 ## macOS · Check dependencies
 
-Install Git, curl, OpenSSH, Python 3.10 or later, [Claude Code](https://code.claude.com/docs/en/setup) and the [Google Colab CLI](https://github.com/googlecolab/google-colab-cli). Use zsh for the automatic PATH setup. Run these checks before spending compute units.
+Install Git, curl, OpenSSH, Python 3.12 or later, [Claude Code](https://code.claude.com/docs/en/setup) and the [Google Colab CLI](https://github.com/googlecolab/google-colab-cli). The Colab CLI sets the Python version. cogpu itself needs only 3.10. Use zsh for the automatic PATH setup. Run these checks before spending compute units.
 
 ```sh
 command -v git bash curl ssh ssh-keygen python3 colab claude
@@ -68,7 +68,7 @@ cogpu --version
 cogpu --help
 ```
 
-To install the development version directly from GitHub instead, use `npm install -g github:zhentong98/cogpu`. Both methods install the launcher and its Python modules. You still need the Colab CLI, Claude Code and Python 3.10+. No GPU is requested at install time. If you already installed from source, use `type -a cogpu` to check which copy your shell finds first.
+To install the development version directly from GitHub instead, use `npm install -g github:zhentong98/cogpu`. Both methods install the launcher and its Python modules. You still need the Colab CLI, Claude Code and Python 3.12+. No GPU is requested at install time. If you already installed from source, use `type -a cogpu` to check which copy your shell finds first.
 
 ### Install from source
 
