@@ -529,6 +529,7 @@ def serve_gateway(tag, sync, root, low_budget):
         def handle_api(self):
             if not secrets.compare_digest(self.headers.get("X-CC-Session",""),key):
                 return self.send_error(403)
+            pathlib.Path("/tmp/cogpu.alive").touch()
             route = urlsplit(self.path).path
             if self.command == "GET" and route == "/cc-monitor":
                 self.send_response(200)
@@ -600,8 +601,36 @@ except Exception as exc:
     detail = str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__
     report("CC_ERROR="+stage+" / "+detail.splitlines()[0][:200])
 """
+# The computer can lose power, sleep or go offline without starting the idle timer.
+# Polls and authenticated gateway requests touch cogpu.alive. Release the VM after
+# 30 minutes without either. A parked VM belongs to the timer in idle.py.
+watchdog = r"""
+import fcntl, pathlib, time
+from google.colab import runtime
+LIMIT = 1800
+alive = pathlib.Path("/tmp/cogpu.alive")
+idle = pathlib.Path("/tmp/cogpu.idle")
+seen = None
+while not pathlib.Path("close").exists():
+    with open("/tmp/cogpu.lock","a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        contact = alive.stat().st_mtime_ns
+        if contact != seen or idle.exists():
+            seen = contact
+            since = time.monotonic()
+        elif time.monotonic()-since > LIMIT:
+            try:
+                runtime.unassign()
+            except Exception as exc:
+                print(type(exc).__name__, flush=True)
+    time.sleep(15)
+"""
+pathlib.Path("/tmp/cogpu.alive").touch()
 if not job_dir.exists():
     job_dir.mkdir(mode=0o700)
+    with (job_dir/"watchdog.log").open("w") as log:
+        subprocess.Popen([sys.executable, "-c", watchdog], cwd=job_dir,
+            start_new_session=True, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
     (job_dir/"metrics.py").write_text(os.environ.pop("CC_SAMPLE_SRC"))
     with (job_dir/"worker.log").open("w") as log:
         proc = subprocess.Popen([sys.executable, "-u", "-c", worker], cwd=job_dir,

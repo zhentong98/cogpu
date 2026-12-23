@@ -21,6 +21,7 @@ HOME = runtimes.directory(SESSION)
 ACTIVE = HOME/"active"
 SELF = Path(__file__).resolve()
 LAUNCHER = SELF.parents[1]/"bin/cogpu"
+CONTACT = 60  # The remote watchdog releases a GPU after 30 minutes without contact.
 
 
 @contextlib.contextmanager
@@ -65,6 +66,7 @@ def hold(folder, tmp, gpu, model=None):
         ready = f"{tmp} {gpu}" if model is None else f"{tmp} {gpu} {model}"
         (folder/"ready.new").write_text(ready)
         (folder/"ready.new").replace(folder/"ready")
+    contact = time.monotonic()
     while True:
         with gate():
             if (folder/"stopping").exists():
@@ -72,6 +74,10 @@ def hold(folder, tmp, gpu, model=None):
             if not clients(folder):
                 (folder/"closing").touch()
                 break
+        if time.monotonic() >= contact:
+            with contextlib.suppress(OSError, ValueError):
+                model_info(int((Path(tmp)/"port").read_text()), (Path(tmp)/"header").read_text())
+            contact = time.monotonic()+CONTACT
         time.sleep(.4)
     return 0
 
