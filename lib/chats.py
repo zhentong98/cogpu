@@ -254,11 +254,14 @@ def leave(folder, proc, seen):
         if ACTIVE.exists() and ACTIVE.read_text()==folder.name:
             ACTIVE.unlink()
         status = int((folder/"done").read_text() or "1") if (folder/"done").exists() else 1
+        explained = (folder/"result").exists()
         for name in ("ready","request","hardware","startup","done","closing","pid","alive","result","stopping","mount"):
             (folder/name).unlink(missing_ok=True)
         with contextlib.suppress(OSError):
             folder.rmdir()
     if status and not isinstance(sys.exc_info()[1], KeyboardInterrupt):
+        if explained:  # The owner already said what went wrong.
+            sys.exit(1)
         raise RuntimeError("连接服务没有正常结束，请用 cogpu --status 检查。")
 
 

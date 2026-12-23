@@ -420,6 +420,8 @@ echo OK
         result = self.invoke("--wait","2")
         self.assertNotEqual(result.returncode,0)
         self.assertIn("上限 2 分钟",result.stderr)
+        self.assertNotIn("没有正常结束",result.stderr)
+        self.assertNotIn("无法启动共享服务",result.stderr)
         lines=self.log.read_text().splitlines()
         self.assertEqual(sum(l.startswith("new ") for l in lines),1)
         self.assertFalse(any(l.startswith(("stop ","pause ")) for l in lines))
