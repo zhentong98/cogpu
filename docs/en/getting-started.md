@@ -87,7 +87,7 @@ cogpu --status
 | --- | --- |
 | `~/bin/cogpu` | Symlink to the local launcher |
 | `~/.local/share/cogpu/` | Launcher, local session state and monitoring pointers |
-| `~/.zshrc` | PATH check, added once unless ZDOTDIR selects another file |
+| `~/.zshrc`, or `~/.bashrc` if `$SHELL` is bash | PATH check, added once. ZDOTDIR can move `.zshrc` |
 | Source checkout | Executable code. Keep it mounted and only install trusted changes |
 
 ## First chat on Windows or macOS

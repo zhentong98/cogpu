@@ -26,7 +26,7 @@ STUB
 chmod 755 "$stub"
 [[ -L "$link" ]] || ln -s "$stub" "$link"
 rc="${ZDOTDIR:-$HOME}/.zshrc"
-if [[ ${SHELL:-} == */bash && -n ${WSL_DISTRO_NAME:-} ]]; then rc="$HOME/.bashrc"; fi
+if [[ ${SHELL:-} == */bash ]]; then rc="$HOME/.bashrc"; fi
 line='case ":$PATH:" in *":$HOME/bin:"*) ;; *) export PATH="$HOME/bin:$PATH" ;; esac # cogpu'
 grep -Fqx "$line" "$rc" 2>/dev/null || printf '\n%s\n' "$line" >> "$rc"
 echo 'Installed. Open a new terminal or run export PATH="$HOME/bin:$PATH"'
