@@ -78,6 +78,16 @@ class Machine(Box):
         shutil.copy2(self.root / "background.log", self.evidence / f"{self.name}-window.log")
 
 
+def family(pid):
+    """A process and all its descendants. npm's cogpu starts Python, which starts Claude."""
+    rows = [tuple(map(int, row.split())) for row in
+            sp.run(["ps", "-axo", "pid=,ppid="], capture_output=True, text=True).stdout.splitlines()]
+    found = [pid]
+    for parent in found:
+        found += [child for child, owner in rows if owner == parent]
+    return found
+
+
 def timer(user):
     first, opened = user.open("one")
     yield "real-ssh-chat", opened and claude_calls((user.root / "background.log").read_text())[0]["reply"]["reply"] == "pong", "a message crosses a real SSH tunnel and the real gateway"
@@ -97,8 +107,9 @@ def lost_computer(user):
     time.sleep(25)
     yield "idle-chat-kept", opened and user.running() and user.ask() == "pong", "an idle open chat stays past 30 minutes"
     tunnels = user.tunnels()
-    for pid in [client.pid, *user.owners()]:
+    for pid in {*family(client.pid), *user.owners()}:
         os.kill(pid, signal.SIGKILL)
+    client.wait()
     began = time.monotonic()
     yield "no-orphan-ssh", tunnels and wait(lambda: not any(map(alive, tunnels)), 5), "SSH ends with the process that started it"
     kept = user.running()
