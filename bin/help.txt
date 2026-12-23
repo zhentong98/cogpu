@@ -35,4 +35,5 @@ cogpu 0.1.0   Run Qwen4 on Colab from Claude Code, OpenCode or Codex
   cogpu -- ARGS             Pass remaining arguments to Claude Code, OpenCode or Codex
 
 Each GPU bills separately. The last chat leaves its GPU running for 15 minutes
-(up to 40 during an upload). Verify shutdown with cogpu --status.
+(up to 40 during an upload). Start another model in that time to change the model
+without waiting for a GPU again. Verify shutdown with cogpu --status.

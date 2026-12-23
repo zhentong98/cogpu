@@ -121,6 +121,13 @@ def confirm(name, job, operation, reply):
     return False
 
 
+def take_over(name, job, endpoint, ours):
+    """Cancel the shutdown timer of a parked GPU. From here on this process must release it."""
+    if not confirm(name, job, "resume", "CC_RESUMED"):
+        raise RuntimeError("无法确认旧倒计时已取消，请检查 cogpu status。")
+    ours[:] = [endpoint]
+
+
 def cancelled(folder):
     if not chats.clients(folder):
         (folder/"closing").touch()
@@ -230,7 +237,7 @@ def allocate(folder, name, gpu, wait, minutes, ui=None, ours=None):
             return existing
 
 
-def prepare(folder, name, job, ui, endpoint, **params):
+def prepare(folder, name, job, ui, endpoint, ours, **params):
     ui.show("正在连接显卡，准备运行模型")
     seen = set()
     op = "launch"
@@ -255,7 +262,7 @@ def prepare(folder, name, job, ui, endpoint, **params):
                     ui.note("[远端推理] " + value)
                 seen.add(key)
             reply = next((line for line in reversed(lines) if line.startswith(
-                ("CC_READY=", "CC_ERROR=", "CC_PROGRESS=", "CC_MOUNT", "CC_STARTED", "CC_MISSING"))), "")
+                ("CC_READY=", "CC_ERROR=", "CC_PROGRESS=", "CC_MOUNT", "CC_SWAP=", "CC_STARTED", "CC_MISSING"))), "")
         except (RuntimeError, sp.TimeoutExpired):
             reply = ""
         if not reply or reply == "CC_MISSING":
@@ -293,6 +300,12 @@ def prepare(folder, name, job, ui, endpoint, **params):
                 if "校验失败" in reply:
                     raise RuntimeError("模型文件不完整。可用 cogpu --no-drive 重新下载。")
                 raise RuntimeError("这一步出了问题：" + reply[9:])
+            if reply.startswith("CC_SWAP=") and not ours:
+                ui.end()
+                ui.note(f"这张卡上是 {models.title(reply[8:])}，5 秒后换成 {models.title(params['CC_MODEL'])}。"
+                        "不用重新等卡，但要重新下载模型。现在按 Ctrl+C 可保留原来的模型。")
+                pause(folder, 5)
+                take_over(name, job, endpoint, ours)
             if reply == "CC_MOUNT":
                 mounts += 1
                 if mounts > 2 or params["CC_DRIVE"] != "yes":
@@ -394,7 +407,7 @@ def run_service(folder, gpu, wait, drive, model, context, minutes, ui):
                 notify_gpu(card)
             ui.note("已选择 Google 云盘缓存，请留意授权提示。" if drive == "yes" else
                     "直接下载到 Colab 临时磁盘，不连接 Google 云盘。")
-        remote, header = prepare(folder, name, job, ui, endpoint, CC_MODEL=model, CC_DRIVE=drive,
+        remote, header = prepare(folder, name, job, ui, endpoint, ours, CC_MODEL=model, CC_DRIVE=drive,
             CC_CONTEXT=context if card == "A100" or context == "65536" else "auto",
             CC_SAMPLE_SRC=(LIB/"metrics.py").read_text(), CC_STATS=os.getenv("COGPU_STATS", "0"),
             CC_REUSE="yes" if reuse else "no",
@@ -417,10 +430,8 @@ def run_service(folder, gpu, wait, drive, model, context, minutes, ui):
             else:
                 raise RuntimeError("本机暂时连不上这台机器，或没有找到模型。")
             ui.end()
-            if reuse:
-                if not confirm(name, job, "resume", "CC_RESUMED"):
-                    raise RuntimeError("无法确认旧倒计时已取消，请检查 cogpu status。")
-                ours[:] = [endpoint]
+            if reuse and not ours:
+                take_over(name, job, endpoint, ours)
                 ui.note(f"已重新连接 {engine}，并取消旧关机倒计时。")
             (folder.parent/"monitor").write_text(f"{endpoint} {tunnel}")
             (folder.parent/"last-gpu").write_text(card)

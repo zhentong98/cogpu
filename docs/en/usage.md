@@ -56,6 +56,12 @@ cogpu --model unsloth/Qwen3.8-27B-GGUF:Q4_K_M --wait
 
 The check pins the exact files, and later chats use the same ones. Run it again to pick up a newer upload. Each chat gets 64K of context. With `--drive`, each version is cached separately. To make a model your default, run `cogpu config model unsloth/Qwen3.8-27B-GGUF`. To return to Qwen4, run `cogpu config model normal`.
 
+### Change the model on the same GPU
+
+Leave every chat on the GPU, then start cogpu with another model within 15 minutes, for example `cogpu --model google/gemma-4-26B-A4B-it-qat-q4_0-gguf`. cogpu keeps the GPU, removes the old model from it and downloads the new one, so you do not wait for a GPU again. Setup is billed as on a new GPU.
+
+cogpu names both models and waits 5 seconds first. Press Ctrl+C in that time to keep the old model and its shutdown timer. After that, a cancelled or failed change releases the GPU. A model that another window is using is never replaced. An unfinished Drive upload is completed first.
+
 ## Waiting for a GPU
 
 `cogpu --wait` uses the saved limit, initially 60 minutes. Set a positive whole number of minutes for one run with `cogpu --gpu L4 --wait 90` or `--wait=90`. Put a positional prompt after `--`. To save a limit, run `cogpu config wait 90` or use option **4** in `cogpu settings`. This does not enable waiting by itself. Joining an existing request keeps its original deadline.
@@ -130,6 +136,7 @@ Omit `--once` for continuous monitoring. Ctrl+C in the monitor only closes the m
 | --- | --- |
 | GPU allocated, including setup and authorization | Running |
 | Last chat exits normally | Running for another 15 minutes |
+| Changing the model in that time | Running, with the timer cancelled. A cancelled or failed change releases the GPU |
 | Upload still active after 15 minutes | May run for up to 40 minutes total after exit. Colab can end it sooner |
 | Computer asleep, offline or powered off, before or during a chat | Ends after at most 30 minutes without contact. Colab can end it sooner, about 19 minutes in one L4 test. Unsaved uploads are lost |
 | `cogpu --stop` | Stops the sole managed VM. With several, select a GPU |

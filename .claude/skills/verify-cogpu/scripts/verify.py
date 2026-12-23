@@ -268,6 +268,22 @@ def chat(new):
     code, out, _ = box.cogpu("--gpu", "L4", "--", "-p", "again", label="second-chat")
     yield "chat-reuse", code == 0 and len(box.events("new")) == 1 and len(box.events("resume")) == 1, "reconnecting reuses the GPU and cancels the timer"
 
+    box.fault("poll", "CC_SWAP=" + model)
+    terminal = Terminal(box, "--gpu", "L4", "--atomic")
+    asked = terminal.until(lambda: "5 秒后换成" in terminal.text)
+    terminal.send("\x03")
+    code = terminal.finish()
+    yield "chat-change-model-cancel", asked and code != 0 and box.cards() == ["cogpu-l4"] and len(box.events("resume")) == 1 \
+        and len(box.events("park")) == 2 and not box.events("stop"), "Ctrl+C within 5 seconds keeps the old model and its timer"
+    box.fault("poll", "CC_SWAP=" + model)
+    code, out, text = box.cogpu("--gpu", "L4", "--atomic", "--", "-p", "hi", label="change-model")
+    calls = claude_calls(out)
+    yield "chat-change-model", code == 0 and "不用重新等卡" in text and calls[0]["args"][:2] == ["--model", "qwen4-atomic"] \
+        and [len(box.events(op)) for op in ("new", "resume", "park", "stop")] == [1, 2, 3, 0], "another model runs on the same GPU"
+    box.fault("poll", "CC_SWAP=qwen4-atomic", "CC_ERROR=broken")
+    code, _, text = box.cogpu("--gpu", "L4", label="change-model-fails")
+    yield "chat-change-model-fails", code == 1 and "broken" in text and not box.cards(), "a failed change releases the GPU"
+
     box = new("agents", fakes=("colab", "ssh", "opencode", "codex"))
     for agent, given in (("opencode", ["run", "hi"]), ("codex", ["exec", "hi"])):
         code, out, _ = box.cogpu(agent, "--gpu", "L4", "--", *given, label=agent)

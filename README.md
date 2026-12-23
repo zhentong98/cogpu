@@ -133,7 +133,7 @@ A new A100 running AtomicChat defaults to **256K per chat** with two slots. Othe
 | `cogpu --status` | List managed GPUs and account usage |
 | `cogpu --stop --all` | Stop all managed runtimes, interrupting uploads and chats |
 
-Multiple chats can share one model. A different GPU can run a different model. Reserve the names `cogpu`, `cogpu-a100`, `cogpu-g4`, `cogpu-h100` and `cogpu-l4` for this tool. It manages and can terminate sessions with these names.
+Multiple chats can share one model. To [change the model](docs/en/usage.md#change-the-model-on-the-same-gpu) without waiting for a GPU again, leave every chat and start cogpu with another model within 15 minutes. A different GPU can run a different model. Reserve the names `cogpu`, `cogpu-a100`, `cogpu-g4`, `cogpu-h100` and `cogpu-l4` for this tool. It manages and can terminate sessions with these names.
 
 A100 and L4 have completed Claude Code conversations from macOS. OpenCode, Codex and the control page have run Qwen4 on an A100. The three other listed models have run on an L4 in all three tools. Linux and Windows are tested with stand-ins for Google and the GPU. G4, H100, simultaneous live GPUs and cross-runtime Drive restores still need validation. CI uses local fixtures and does not allocate GPUs.
 

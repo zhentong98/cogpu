@@ -9,8 +9,10 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 REMOTE = Path(__file__).resolve().parents[1] / "lib/remote"
@@ -269,6 +271,51 @@ with ThreadPoolExecutor(2) as pool:
             done = subprocess.run([sys.executable, "-c", script], cwd=tmp, capture_output=True, text=True)
             self.assertEqual((done.returncode, done.stderr[-300:]), (0, ""))
             self.assertEqual([path.name for path in Path(tmp).iterdir()], ["status"])
+
+    @unittest.skipUnless(sys.platform == "linux", "Remote code runs on Linux")
+    def test_changing_the_model_of_a_parked_machine(self):
+        source = WORKER.split("\ntry:\n    prepare()")[0].replace("        configure_llama()", "        raise RuntimeError('install')")
+        script = "import subprocess, time; subprocess.Popen(['sleep', '60']); print(flush=True); time.sleep(60)"
+        for case, error in (("parked", "install"), ("in use", "--normal"), ("unknown process", "--normal"),
+                            ("no answer", "没有等到电脑确认")):
+            with self.subTest(case), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                job, old, idle, sync = base/"cogpu.job", base/"cogpu-vllm", base/"cogpu.idle", base/"cogpu.save"
+                job.mkdir()
+                (old/"model").mkdir(parents=True)
+                sync.write_text("DONE")
+                if case != "in use":
+                    idle.write_text("owner")
+                server = subprocess.Popen([sys.executable, "-c", script], cwd=tmp if case == "unknown process" else job,
+                                          start_new_session=True, stdout=subprocess.PIPE)
+                self.addCleanup(server.stdout.close)
+                self.addCleanup(server.wait)
+                self.addCleanup(lambda pid=server.pid: subprocess.run(["pkill", "-9", "-s", str(pid)]))
+                server.stdout.readline()
+                (old/"server.pid").write_text(str(server.pid))
+                asked = []
+
+                def report(message):
+                    if message.startswith("CC_SWAP="):
+                        asked.append((message, server.poll(), old.exists()))
+                        if case == "parked":
+                            (job/"joined").touch()
+                ns = {}
+                exec(source.replace("/tmp/cogpu", tmp+"/cogpu"), ns)
+                ns["report"] = report
+                with patch.dict(os.environ, CC_MODEL="qwen4-atomic", CC_REUSE="yes", CC_CONTEXT="auto"), \
+                        patch("pathlib.Path.cwd", return_value=job), patch("os.sysconf", return_value=2**20), \
+                        patch("subprocess.check_output", return_value="NVIDIA A100"), \
+                        patch("urllib.request.urlopen") as models, \
+                        patch.object(time, "sleep", side_effect=lambda _, wait=time.sleep: wait(.01)), \
+                        self.assertRaisesRegex(RuntimeError, error):
+                    models.return_value.__enter__.return_value.read.return_value = b'{"data":[{"id":"qwen4:35b-a3b"}]}'
+                    ns["prepare"]()
+                left = subprocess.run(["pgrep", "-s", str(server.pid), "sleep"], capture_output=True).stdout
+                gone = case == "parked"
+                self.assertEqual((old.exists(), sync.exists(), bool(left)), (not gone,)*3)
+                # The old model is still running while the machine waits for the computer
+                self.assertEqual(asked, [("CC_SWAP=qwen4:35b-a3b", None, True)] if case in ("parked", "no answer") else [])
 
     def test_named_model_launch(self):
         import os

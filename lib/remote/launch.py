@@ -232,6 +232,41 @@ def prepare():
     def model_ready():
         return running_model() == tag
 
+    def remove_model(other):
+        # Only a parked service, which every chat has left. The computer first takes over the shutdown
+        # timer, so a setup that fails or is cancelled releases the GPU as on a new machine.
+        import contextlib, signal
+        old = pathlib.Path("/tmp/cogpu-vllm" if other=="qwen4:35b-a3b" else "/tmp/cogpu-atomic")
+        try:
+            pid = int((old/"server.pid").read_text())
+            task = pathlib.Path("/proc")/str(pid)
+            ours = os.getpgid(pid)==pid and (task/"cwd").resolve().name.startswith("cogpu.")
+        except (OSError,ValueError):
+            ours = False
+        if not ours or not pathlib.Path("/tmp/cogpu.idle").is_file():
+            hint = {"qwen4:35b-a3b": "--normal", "qwen4-atomic": "--atomic"}.get(other,f"--model {other}")
+            raise RuntimeError(f"这台机器正在运行 {other}，请用 cogpu {hint} 重连。未关闭显卡，原倒计时不变")
+        report("CC_SWAP="+other)
+        for _ in range(300):
+            if (root/"joined").exists():
+                break
+            time.sleep(1)
+        else:
+            raise RuntimeError("没有等到电脑确认，未更换模型，原倒计时不变")
+        while saving():
+            report("正在等上一个模型存好，再更换模型")
+            time.sleep(3)
+        report("正在移除上一个模型")
+        os.killpg(pid,signal.SIGTERM)
+        for _ in range(60):
+            if not (task/"cmdline").exists() or not (task/"cmdline").read_bytes():
+                break
+            time.sleep(.5)
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(pid,signal.SIGKILL)  # Its helpers can hold GPU memory
+        shutil.rmtree(old)
+        sync.unlink(missing_ok=True)
+
     def execution_args(hardware):
         # Only the A100 has been validated for single-request graph replay.
         if "A100" in hardware:
@@ -265,6 +300,7 @@ def prepare():
                         raise RuntimeError("显存不足，请用 --wait 等待 G4 或 A100")
                     raise RuntimeError("vLLM 启动失败，请确认显卡、驱动和内存是否符合要求")
                 if model_ready():
+                    (engine_dir/"server.pid").write_text(str(server.pid))
                     if "A100" in gpu_info:
                         log = (root/"vllm.log").read_text(errors="ignore")
                         captured = ("Graph capturing finished" in log or
@@ -357,16 +393,18 @@ def prepare():
         raise RuntimeError("当前运行时不支持指定的上下文")
     tag = model
     sync = pathlib.Path("/tmp/cogpu.save")
+    def saving():
+        return sync.exists() and sync.read_text().startswith("BUSY ")
     if os.environ["CC_REUSE"] == "yes":
         report("正在检查原来运行的模型")
-        if not model_ready():
-            other = running_model()
-            hint = {"qwen4:35b-a3b": "--normal", "qwen4-atomic": "--atomic"}.get(other,f"--model {other}")
-            raise RuntimeError((f"这台机器正在运行 {other}，请用 cogpu {hint} 重连" if other else
-                                f"没有找到 {model}，服务可能未就绪")+"。未关闭显卡，原倒计时不变")
-        if atomic and requested not in ("auto","65536"):
-            grow_parked_atomic(int(requested))
-        return serve_gateway(tag, sync, root, low_budget)
+        other = running_model()
+        if other is None:
+            raise RuntimeError(f"没有找到 {model}，服务可能未就绪。未关闭显卡，原倒计时不变")
+        if other == tag:
+            if atomic and requested not in ("auto","65536"):
+                grow_parked_atomic(int(requested))
+            return serve_gateway(tag, sync, root, low_budget)
+        remove_model(other)
     if "T4" in gpu_info or ram < 24:
         raise RuntimeError("这台机器不支持当前模型配置，请重新申请 L4、A100 或 G4")
     if llama:
@@ -425,8 +463,6 @@ def prepare():
         repo_id, revision, files = spec["repo"], spec["revision"], spec["files"]
         # Versions of one model share a revision but not their files.
         cache = drive_root/"MyDrive"/"cogpu"/"custom"/revision/spec["model"].partition(":")[2]
-    def saving():
-        return sync.exists() and sync.read_text().startswith("BUSY ")
     def record(message):
         pending = root/"upload.new"
         value = message if message=="DONE" or message.startswith("ERROR ") else "BUSY "+message

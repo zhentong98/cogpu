@@ -177,7 +177,7 @@ class LauncherTests(unittest.TestCase):
                 request.unlink()
         with patch.object(owner, "rpc", side_effect=[["CC_MOUNT"], ["CC_READY=8888:"+"a"*64]]), \
                 patch.object(owner, "pause", side_effect=pause):
-            owner.prepare(self.folder, "cogpu", "job", Mock(), "ep", CC_DRIVE="yes")
+            owner.prepare(self.folder, "cogpu", "job", Mock(), "ep", [], CC_DRIVE="yes")
         self.assertEqual(asked, [self.client.name, other.name])
 
     def test_every_window_learns_why_setup_failed(self):
@@ -248,15 +248,35 @@ class LauncherTests(unittest.TestCase):
                     patch.object(owner, "state", return_value=current), patch.object(owner, "pause"), \
                     self.assertRaisesRegex(RuntimeError, error):
                 try:
-                    owner.prepare(self.folder, "cogpu", "job", Mock(), "ep")
+                    owner.prepare(self.folder, "cogpu", "job", Mock(), "ep", [])
                 finally:
                     self.assertEqual([c.args[2] for c in rpc.call_args_list], ["launch", "poll"])
+
+    def test_changing_the_model_takes_over_the_parked_gpu_first(self):
+        ready = ["CC_READY=8888:"+"a"*64]
+        for stay, replies, taken in ((True, [["CC_RESUMED"], ["CC_SWAP=qwen4-atomic"], ready], ["ep"]), (False, [], [])):
+            ours, ui = [], Mock()
+
+            def pause(folder, seconds):
+                if seconds == 5 and not stay:
+                    raise RuntimeError("已取消")
+            with patch.object(owner, "rpc", side_effect=[["CC_STARTED"], ["CC_SWAP=qwen4-atomic"], *replies]) as rpc, \
+                    patch.object(owner, "pause", side_effect=pause):
+                if stay:
+                    owner.prepare(self.folder, "cogpu", "job", ui, "ep", ours, CC_MODEL=models.NORMAL)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "已取消"):
+                        owner.prepare(self.folder, "cogpu", "job", ui, "ep", ours, CC_MODEL=models.NORMAL)
+            self.assertEqual([c.args[2] for c in rpc.call_args_list].count("resume"), int(stay))
+            self.assertEqual(ours, taken)
+            shown = "".join(c.args[0] for c in ui.note.call_args_list)
+            self.assertEqual((shown.count("AtomicChat"), shown.count("原版 Qwen4")), (1, 1))
 
     def test_transient_failure_resumes_same_poll(self):
         with patch.object(owner, "rpc", side_effect=[["CC_STARTED"], sp.TimeoutExpired("colab", 45),
                 ["CC_READY=8888:"+"a"*64]]) as rpc, patch.object(owner, "pause"), \
                 patch.object(owner, "state", side_effect=[RuntimeError(), ("ep", "L4", "")]):
-            self.assertEqual(owner.prepare(self.folder, "cogpu", "job", Mock(), "ep")[0], 8888)
+            self.assertEqual(owner.prepare(self.folder, "cogpu", "job", Mock(), "ep", [])[0], 8888)
             self.assertEqual([c.args[2] for c in rpc.call_args_list], ["launch", "poll", "poll"])
 
     def test_drive_prompt_split_before_newline(self):
