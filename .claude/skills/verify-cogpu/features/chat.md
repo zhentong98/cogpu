@@ -33,5 +33,5 @@ Preconditions:
 ## Gotchas
 
 - The timer itself runs on the Colab machine. `park` proves that cogpu asked for it, not that the machine shut down.
-- If the computer loses power or its network during a chat, nothing starts the timer. This harness cannot show that.
+- `verify.py` cannot show a timer that fires or a computer that loses power. See [Machine](./machine.md).
 - Set `COGPU_FAKE_WINDOW` to keep a stand-in chat open. Create `close-<name>` in the fake folder to end it.

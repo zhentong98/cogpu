@@ -1,6 +1,7 @@
 """Shorten the pauses between allocation rounds to 3 seconds. Python loads this file through PYTHONPATH.
 
 The clock jumps to the end of such a pause, so deadlines and countdowns stay correct. Other sleeps are real.
+COGPU_FAKE_SPEED makes the owner contact its machine that many times as often.
 """
 import json
 import os
@@ -27,4 +28,10 @@ def sleep(seconds):
     real_sleep(seconds)
 
 
-time.sleep, time.monotonic = sleep, lambda: real_clock() + skipped
+
+def clock():
+    holding = sys._getframe(1).f_code.co_name == "hold"
+    return (real_clock() + skipped) * (int(os.environ.get("COGPU_FAKE_SPEED", 1)) if holding else 1)
+
+
+time.sleep, time.monotonic = sleep, clock

@@ -1,0 +1,37 @@
+# Machine
+
+A user's messages cross an SSH tunnel to a rented machine. That machine must shut itself down after the last chat, or after the user's computer disappears.
+
+## Sub-features
+
+- `real-ssh-chat` carries a message over a real SSH connection to the real gateway.
+- `timer-armed`, `timer-cancelled` and `timer-shutdown` keep the machine on exit, cancel the timer on reconnect and end the machine 15 minutes after the last chat.
+- `timer-no-stop` shows that the machine ended itself.
+- `idle-chat-kept` keeps an open chat that sends nothing for longer than 30 minutes.
+- `lost-computer` ends the machine 30 minutes after every local process is killed.
+- `host-key` saves the machine's key, and `ssh-reconnect` restores a dropped connection on the same port.
+- `monitor`, `ssh-status` and `stop` work against the running machine.
+
+## How to get to it (user POV)
+
+- Run `cogpu`, leave it, and run it again within 15 minutes.
+- Close the laptop or lose power during a chat.
+- Lose the network for a moment during a chat.
+
+## Driving it with verify_colab.py
+
+Preconditions:
+
+- Docker is running. Each GPU is a container with cogpu's own code from `lib/remote/`, OpenSSH and a stand-in model server.
+- The user's home has spaces in its path.
+
+- **Leave and return.** Run `verify_colab.py timer`. The timer runs 45 times faster. `timer-events.jsonl` has two `proxy` entries, one per SSH connection, and no `stop`.
+- **Lose power.** Run `verify_colab.py lost-computer`. The watchdog runs 90 times faster. The client, the owner and SSH get SIGKILL, then the container ends.
+- **Lose the connection.** Run `verify_colab.py reconnect`. Only SSH gets SIGKILL. `reconnect-02-status.txt` shows the connection again.
+- **Proof.** Keep `report.json`, the event logs and the `-window.log` transcripts.
+
+## Gotchas
+
+- `runtime.unassign()` ends the container. Google's own call and billing are not covered.
+- The model is already on the machine. Installing vLLM and downloading the model are not covered.
+- The user side runs on this computer only.

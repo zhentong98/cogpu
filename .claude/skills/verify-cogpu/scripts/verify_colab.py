@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""Drive cogpu against a container that plays the Colab machine. No Google account and no GPU.
+
+  verify_colab.py [CASE ...]    timer, lost-computer and reconnect, all by default
+Options: --evidence DIR
+
+The SSH client and server, cogpu's remote code, its gateway and both shutdown timers are real. The timers
+run faster. Needs Docker.
+"""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import http.client
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess as sp
+import sys
+import tempfile
+import time
+
+from verify import HERE, REPO, Box, claude_calls, copy_repo, wait
+
+DOCKER = shutil.which("docker")
+IMAGE = "cogpu-verify:colab"
+
+
+class Machine(Box):
+    """A user whose Colab account is this computer's Docker."""
+
+    def __init__(self, name, speed, work, evidence):
+        super().__init__("user with spaces", name, work, evidence, work / "prefix", fakes=("claude",))
+        self.label = f"cogpu-verify-{os.getpid()}-{name}"
+        shutil.copy2(HERE / "machine/colab", self.root / "tools")
+        endpoint = sp.run([DOCKER, "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], capture_output=True, text=True).stdout.strip()
+        self.env.update(COGPU_FAKE_DOCKER=DOCKER, COGPU_FAKE_IMAGE=IMAGE, COGPU_FAKE_LABEL=self.label,
+                        COGPU_FAKE_SPEED=str(speed), DOCKER_HOST=os.environ.get("DOCKER_HOST") or endpoint)
+
+    def running(self):
+        return bool(sp.run([DOCKER, "ps", "-q", "--filter", "label=" + self.label], capture_output=True, text=True, check=True).stdout)
+
+    def open(self, window, *args):
+        client = self.start("--gpu", "A100", *args, COGPU_FAKE_WINDOW=window)
+        return client, wait((self.fake / f"open-{window}").exists, 60)
+
+    def leave(self, window, client):
+        (self.fake / f"close-{window}").touch()
+        return wait(lambda: client.poll() is not None, 60) and client.returncode == 0
+
+    def tunnel(self):
+        return next((self.home / ".local/share/cogpu").rglob("hub-*/tunnel"))
+
+    def ask(self):
+        """Send a message through the forwarded port, as Claude Code does."""
+        port, header = ((self.tunnel() / name).read_text() for name in ("port", "header"))
+        client = http.client.HTTPConnection("127.0.0.1", int(port), timeout=5)
+        try:
+            client.request("POST", "/v1/messages", json.dumps({"model": "any"}), dict([header.strip().split(": ")]))
+            return json.load(client.getresponse()).get("reply")
+        except (OSError, http.client.HTTPException, ValueError):
+            return None
+        finally:
+            client.close()
+
+    def tunnels(self):
+        """Processes of this user's SSH connection."""
+        rows = sp.run(["ps", "-axo", "pid=,args="], capture_output=True, text=True).stdout.splitlines()
+        return [int(row.split()[0]) for row in rows if str(self.home) in row and "colab-runtime" in row]
+
+    def finish(self):
+        super().finish()
+        names = sp.run([DOCKER, "ps", "-aq", "--filter", "label=" + self.label], capture_output=True, text=True).stdout.split()
+        if names:
+            sp.run([DOCKER, "rm", "-f", *names], capture_output=True)
+        shutil.copy2(self.root / "background.log", self.evidence / f"{self.name}-window.log")
+
+
+def timer(user):
+    first, opened = user.open("one")
+    yield "real-ssh-chat", opened and claude_calls((user.root / "background.log").read_text())[0]["reply"]["reply"] == "pong", "a message crosses a real SSH tunnel and the real gateway"
+    yield "timer-armed", user.leave("one", first) and user.running(), "leaving keeps the machine"
+    second, opened = user.open("two")
+    time.sleep(24)
+    yield "timer-cancelled", opened and user.running() and user.ask() == "pong", "reconnecting cancels the timer. The chat outlives the 15 minutes"
+    left, began = user.leave("two", second), time.monotonic()
+    early = not user.running()
+    ended = wait(lambda: not user.running(), 60)
+    yield "timer-shutdown", left and not early and ended, f"the machine shuts itself down 15 minutes after the last chat ({(time.monotonic() - began) * 45 / 60:.0f} minutes at 45x speed)"
+    yield "timer-no-stop", not user.events("stop"), "the machine did it, not this computer"
+
+
+def lost_computer(user):
+    client, opened = user.open("one")
+    time.sleep(25)
+    yield "idle-chat-kept", opened and user.running() and user.ask() == "pong", "an idle open chat stays past 30 minutes"
+    doomed = [client.pid, *user.owners(), *user.tunnels()]
+    for pid in doomed:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    began = time.monotonic()
+    kept = user.running()
+    ended = wait(lambda: not user.running(), 75)
+    yield "lost-computer", kept and ended and not user.events("stop"), f"after a power cut the machine shuts itself down ({(time.monotonic() - began) * 90 / 60:.0f} minutes at 90x speed)"
+
+
+def reconnect(user):
+    client, opened = user.open("one")
+    port = (user.tunnel() / "port").read_text() if opened else None
+    code, shown, _ = user.cogpu("--monitor", "--once", label="monitor")
+    yield "monitor", code == 0 and "37.6 / 40.0 GiB" in shown, "--monitor reads the machine through the open tunnel"
+    hosts = user.tunnel() / "hosts"
+    yield "host-key", hosts.exists() and "ssh-ed25519" in hosts.read_text(), "the machine's host key is saved for the checks on reconnect"
+    dropped = user.tunnels()
+    for pid in dropped:
+        os.kill(pid, signal.SIGKILL)
+    down = user.ask() is None
+    back = wait(lambda: user.ask() == "pong", 45)
+    yield "ssh-reconnect", bool(opened and dropped and down and back) and port == (user.tunnel() / "port").read_text(), "a dropped connection comes back on the same port"
+    _, shown, _ = user.cogpu("--status", label="status")
+    yield "ssh-status", "SSH 已连接" in shown, "--status shows the connection"
+    code, _, _ = user.cogpu("--stop", label="stop")
+    yield "stop", code == 0 and not user.running(), "--stop ends the machine under an open chat"
+    user.leave("one", client)
+
+
+CASES = {"timer": (timer, 45), "lost-computer": (lost_computer, 90), "reconnect": (reconnect, 30)}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("cases", nargs="*")
+    parser.add_argument("--evidence", type=Path)
+    opt = parser.parse_args()
+    if set(opt.cases) - set(CASES):
+        parser.error(f"choose from {', '.join(CASES)}")
+    if not DOCKER or sp.run([DOCKER, "info"], capture_output=True).returncode:
+        sys.exit("Start Docker first.")
+    evidence = (opt.evidence or REPO / ".scratch/verify" / f"colab-{time.strftime('%Y%m%d-%H%M%S')}").resolve()
+    work = Path(tempfile.mkdtemp(prefix="cogpu-verify-")).resolve()
+    began = time.monotonic()
+    try:
+        copy_repo(work / "source")
+        base = Box("setup", "package", work, evidence, work / "prefix")
+        for label, command in (("pack", ["npm", "pack", "--silent", "--ignore-scripts", "--pack-destination", str(work)]),
+                               ("install", ["npm", "install", "-g", "--offline", "--no-audit", "--no-fund"])):
+            code, _, text = base.run(*command, *map(str, work.glob("*.tgz")) if label == "install" else (), cwd=work / "source", label=label)
+            if code:
+                sys.exit(f"Cannot package cogpu:\n{text}")
+        built = sp.run([DOCKER, "build", "-q", "-t", IMAGE, str(HERE / "machine")], capture_output=True, text=True)
+        if built.returncode:
+            sys.exit(built.stderr[-1500:])
+
+        def one(name):
+            check, speed = CASES[name]
+            user, checks = Machine(name, speed, work, evidence), []
+            try:
+                checks += [(f"{name}/{key}", bool(passed), detail) for key, passed, detail in check(user)]
+            except Exception as exc:
+                checks.append((name + "/harness", False, f"{type(exc).__name__}: {exc}"))
+            finally:
+                user.finish()
+            return checks
+
+        names = opt.cases or list(CASES)
+        with ThreadPoolExecutor(len(names)) as pool:
+            checks = [check for result in pool.map(one, names) for check in result]
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    for key, passed, detail in checks:
+        print(f"{'PASS' if passed else 'FAIL'}  {key:32} {detail}")
+    failed = sum(not passed for _, passed, _ in checks)
+    (evidence / "report.json").write_text(json.dumps(checks, indent=2, ensure_ascii=False))
+    print(f"{len(checks) - failed} passed, {failed} failed in {time.monotonic() - began:.0f}s. Evidence: {evidence}")
+    return bool(failed)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
