@@ -51,6 +51,9 @@ elif op == "status":
 elif op == "new":
     log(op=op, name=option("-s"), gpu=option("--gpu"))
     broken = fault("new")
+    if broken == "lost reply":
+        # The GPU was assigned, but the answer never reached the computer.
+        (root / ("card-" + option("-s"))).write_text(option("--gpu"))
     if broken:
         sys.exit(broken)
     (root / ("card-" + option("-s"))).write_text(option("--gpu"))
