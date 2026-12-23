@@ -569,6 +569,13 @@ def serve_gateway(tag, sync, root, low_budget):
     from urllib.parse import urlsplit
     from metrics import sample
     key = secrets.token_hex(32)
+    def first_event(head):
+        # The first event that carries an answer or an error, once it is complete.
+        for block in head.split(b"\n\n")[:-1]:
+            name = re.match(rb"event: (\S+)",block)
+            name = name[1].decode() if name else "" if block.startswith(b"data:") else None
+            if name not in (None,"message_start","response.created","response.in_progress"):
+                return name
     class Gateway(http.server.BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
@@ -608,15 +615,30 @@ def serve_gateway(tag, sync, root, low_budget):
                     body = json.dumps(low_budget(payload),ensure_ascii=False).encode()
                 except (TypeError,ValueError,AttributeError):
                     return self.send_error(400)
-            upstream = http.client.HTTPConnection("127.0.0.1",18992,timeout=900)
+            headers = {h:self.headers[h] for h in ("Content-Type","anthropic-version","anthropic-beta","Accept") if h in self.headers}
+            # A model can open its answer in a format that llama.cpp rejects, as gpt-oss often does.
+            # The client has seen nothing yet, so ask again instead of ending its chat.
+            for attempt in range(5):
+                upstream = http.client.HTTPConnection("127.0.0.1",18992,timeout=900)
+                try:
+                    upstream.request(self.command,route,body=body,headers=headers)
+                    response = upstream.getresponse()
+                    head = b""
+                    if response.getheader("Content-Type","").startswith("text/event-stream"):
+                        while first_event(head) is None and (data := response.read1(65536)):
+                            head += data
+                except BaseException:
+                    upstream.close()
+                    raise
+                if first_event(head) != "error" or attempt == 4:
+                    break
+                upstream.close()
             try:
-                headers = {h:self.headers[h] for h in ("Content-Type","anthropic-version","anthropic-beta","Accept") if h in self.headers}
-                upstream.request(self.command,route,body=body,headers=headers)
-                response = upstream.getresponse()
                 self.send_response(response.status)
                 self.send_header("Content-Type",response.getheader("Content-Type","application/json"))
                 self.send_header("Cache-Control","no-store")
                 self.end_headers()
+                self.wfile.write(head)
                 while data := response.read1(65536):
                     self.wfile.write(data)
             finally:
