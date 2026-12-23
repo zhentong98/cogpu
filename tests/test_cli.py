@@ -433,6 +433,22 @@ echo OK
         self.assertTrue(self.eventually(lambda: not (self.home/"cogpu-a100.card").exists()))
         self.assertTrue(self.eventually(lambda: self.services("done")))
 
+    def test_cancel_during_allocation_releases_the_gpu(self):
+        # Google assigns the GPU first. colab saves its name once the reply arrives.
+        self.fake_runtime()
+        script = self.home/"bin/colab"
+        script.write_text(script.read_text().replace(
+            'new) echo "$5" > "$HOME/$3.card" ;;',
+            'new) echo "$5" > "$HOME/assigned"; /bin/sleep 1; mv "$HOME/assigned" "$HOME/$3.card" ;;'))
+        client = self.start("--gpu","A100","--wait")
+        self.assertTrue(self.eventually((self.home/"assigned").exists))
+        client.send_signal(signal.SIGINT)
+        _, err = client.communicate(timeout=20)
+        self.assertEqual(client.returncode,130,err)
+        self.assertFalse((self.home/"assigned").exists())
+        self.assertFalse((self.home/"cogpu-a100.card").exists())
+        self.assertIn("stop -s cogpu-a100",self.log.read_text())
+
     def test_second_window_keeps_the_wait_alive(self):
         self.simulate_allocations(["HTTP 503"])
         self.pause_until_resumed()
