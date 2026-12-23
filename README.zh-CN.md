@@ -6,7 +6,7 @@
 
 **本机用 Claude Code、OpenCode 或 Codex，Google Colab 跑 Qwen4。电脑无需独立显卡。**
 
-[![npm](https://img.shields.io/npm/v/%40chentong98%2Fcogpu?color=cb3837)](https://www.npmjs.com/package/@chentong98/cogpu) &nbsp; [![CI](https://github.com/zhentong98/cogpu/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/zhentong98/cogpu/actions/workflows/test.yml) &nbsp; [![MIT](https://img.shields.io/badge/license-MIT-2563eb)](LICENSE) &nbsp; ![Windows](https://img.shields.io/badge/Windows-experimental-0078d4) &nbsp; ![macOS](https://img.shields.io/badge/macOS-supported-555)
+[![npm](https://img.shields.io/npm/v/%40chentong98%2Fcogpu?color=cb3837)](https://www.npmjs.com/package/@chentong98/cogpu) &nbsp; [![CI](https://github.com/zhentong98/cogpu/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/zhentong98/cogpu/actions/workflows/test.yml) &nbsp; [![MIT](https://img.shields.io/badge/license-MIT-2563eb)](LICENSE) &nbsp; ![Windows](https://img.shields.io/badge/Windows-experimental-0078d4) &nbsp; ![macOS](https://img.shields.io/badge/macOS-supported-555) &nbsp; ![Linux](https://img.shields.io/badge/Linux-supported-555)
 
 [快速开始](#快速开始) · [显卡选择](docs/zh-CN/hardware.md) · [文档导航](#文档导航) · [English](README.md)
 
@@ -16,7 +16,7 @@
 
 </div>
 
-**macOS · Linux · Windows 原生实验版** · 安装后，在项目目录运行 `cogpu`。Claude Code 在本机工作，提示词、工具定义和它读取的项目内容可能通过 SSH 发往 Colab。
+**macOS · Linux · Windows 原生实验版** · 安装后，在项目目录运行 `cogpu`。聊天工具在本机工作，提示词、工具定义和它读取的项目内容可能通过 SSH 发往 Colab。
 
 > [!WARNING]
 > **拿到显卡就开始计费。** 安装、下载和空闲时间也会消耗计算单位。免费 Colab 对远程控制有限制，使用前请查看 [Google 的使用限制](https://research.google.com/colaboratory/faq.html)并核对付费方案和余额。
@@ -49,7 +49,7 @@ cogpu --version
 cogpu --help
 ```
 
-也可改用 `npm install -g github:zhentong98/cogpu` 安装 GitHub 上的开发版。两种方式都会安装启动器和配套的 Python 模块。仍需自行安装 Colab CLI、Claude Code 和 Python 3.12 以上版本。安装过程不申请显卡。已经用源码安装的用户可用 `type -a cogpu` 检查终端优先使用哪个版本。
+也可改用 `npm install -g github:zhentong98/cogpu` 安装 GitHub 上的开发版。两种方式都会安装启动器和配套的 Python 模块。仍需自行安装 Colab CLI、聊天工具和 Python 3.12 以上版本。安装过程不申请显卡。已经用源码安装的用户可用 `type -a cogpu` 检查终端优先使用哪个版本。
 
 ### macOS 和 Linux · 从源码安装
 
@@ -75,7 +75,7 @@ cogpu --status
 | 等卡上限 | 启用等待后默认 60 分钟 | `--wait 90` |
 
 > [!WARNING]
-> YOLO 会跳过大部分权限确认，Claude Code 可直接在本机执行命令和修改文件。仅在隔离环境中使用。详见[个人设置](docs/zh-CN/usage.md#个人设置)。
+> YOLO 会跳过大部分权限确认，聊天工具可直接在本机执行命令和修改文件。仅在隔离环境中使用。详见[个人设置](docs/zh-CN/usage.md#个人设置)。
 
 ### 第一次聊天
 
@@ -107,19 +107,20 @@ cogpu --status
 
 | 想做什么 | 命令 |
 | --- | --- |
+| 继续用现有显卡，没有就先试 A100，再试 L4 | `cogpu` |
 | 本地查看支持的显卡 | `cogpu --gpu` |
 | 改用 OpenCode 或 Codex 聊天 | `cogpu opencode`、`cogpu codex` |
 | 等待 A100，默认最多 60 分钟 | `cogpu --wait` |
 | 在新机器上启用云盘缓存 | `cogpu --drive` |
 | 保存以后等卡的上限为 90 分钟 | `cogpu config wait 90` |
-| 保留 A100，另等一张 G4，分别计费 | `cogpu --gpu G4 --wait` |
+| 保留 A100，另等一张 L4，分别计费 | `cogpu --gpu L4 --wait` |
 | 查看 A100 负载 | `cogpu --monitor --gpu A100` |
 | 看所有受管机器和账号用量 | `cogpu --status` |
 | 关闭全部受管机器，中断上传和聊天 | `cogpu --stop --all` |
 
 同一张卡可以开多个聊天，共用一个模型。不同卡可以跑不同模型。请将 `cogpu`、`cogpu-a100`、`cogpu-g4`、`cogpu-h100` 和 `cogpu-l4` 这些会话名留给启动器。
 
-A100 和 L4 已在 macOS 上完成 Claude Code 对话。Linux 和 Windows 用模拟的 Google 和显卡测试。G4、H100、真实多卡并行和跨机器云盘恢复仍待验证。自动测试只用本地模拟环境，不申请 Colab 显卡。
+A100 和 L4 已在 macOS 上完成 Claude Code 对话。OpenCode 和 Codex 只用本机的小型 Qwen 测过，尚未在 Colab 上配合 Qwen4 测试。Linux 和 Windows 用模拟的 Google 和显卡测试。G4、H100、真实多卡并行和跨机器云盘恢复仍待验证。自动测试只用本地模拟环境，不申请 Colab 显卡。
 
 ## 文档导航
 

@@ -10,12 +10,12 @@
 | Start or reconnect | `cogpu` | Prefer a matching model and reuse the current runtime |
 | Choose a GPU | `cogpu --gpu A100` | Request this model of GPU if unavailable locally |
 | Wait for capacity | `cogpu --wait` | Wait for an A100, up to 60 minutes by default |
-| Wait for one type | `cogpu --gpu G4 --wait` | Only request G4 |
+| Wait for one type | `cogpu --gpu L4 --wait` | Only request L4 |
 | Use the alternative model | `cogpu --atomic` | Select AtomicChat with llama.cpp |
 | Restore a chat | `cogpu --resume` | Open the local history picker in the current project |
-| Forward Claude arguments | `cogpu -- -p 'Hello'` | Pass arguments after the separator unchanged |
+| Forward arguments to the chat tool | `cogpu -- -p 'Hello'` | Pass arguments after the separator unchanged |
 
-The default new allocation tries A100 then L4, prioritizing the last successful type. G4 and H100 have not been tested with a model, so request them with `--gpu`. Waiting ignores this preference. An in-flight request may finish after the deadline. Unknown options can reach Claude after allocation. Use `claude --help` for Claude's flags.
+The default new allocation tries A100 then L4, prioritizing the last successful type. G4 and H100 have not been tested with a model, so request them with `--gpu`. Waiting ignores this preference. An in-flight request may finish after the deadline. Unknown options can reach the chat tool after allocation. Use `claude --help` for Claude's flags.
 
 ## OpenCode and Codex
 
@@ -25,7 +25,7 @@ cogpu passes the model and connection for that chat only and does not change the
 
 ## Waiting for a GPU
 
-`cogpu --wait` uses the saved limit, initially 60 minutes. Set a positive whole number of minutes for one run with `cogpu --gpu G4 --wait 90` or `--wait=90`. Put a positional Claude prompt after `--`. To save a limit, run `cogpu config wait 90` or use option **4** in `cogpu settings`. This does not enable waiting by itself. Joining an existing request keeps its original deadline.
+`cogpu --wait` uses the saved limit, initially 60 minutes. Set a positive whole number of minutes for one run with `cogpu --gpu L4 --wait 90` or `--wait=90`. Put a positional prompt after `--`. To save a limit, run `cogpu config wait 90` or use option **4** in `cogpu settings`. This does not enable waiting by itself. Joining an existing request keeps its original deadline.
 
 Ordinary rounds pause for 60 seconds after trying the selected cards. Each card may involve several API calls. [Colab limits vary](https://research.google.com/colaboratory/faq.html). No fixed hourly allocation allowance is assumed. If the allocation command reports HTTP 429, the current round stops. In wait mode, consecutive throttles pause for 2, 4, 8 and then 10 minutes, or longer if the CLI exposes a larger numeric Retry-After value. A 503 can indicate temporary capacity problems. SSH 429 errors are handled separately.
 
@@ -45,9 +45,9 @@ Open `cogpu settings` in your terminal. Choose **1** for the model, **2** for co
 | `cogpu config wait 90` | Wait up to 90 minutes when `--wait` is used |
 | `cogpu config reset` | Restore normal, auto, bypass off and 60 minutes |
 
-Settings apply to new clients, including resumed chats, across projects for this user. Source and npm installations share `~/.local/share/cogpu/settings.json`. On native Windows, the file is `%USERPROFILE%\.local\share\cogpu\settings.json`. WSL uses the Linux home directory. Until the first save, an existing `default-model` file is honored. These commands never allocate a GPU or change standalone Claude settings.
+Settings apply to new clients, including resumed chats, across projects for this user. Source and npm installations share `~/.local/share/cogpu/settings.json`. On native Windows, the file is `%USERPROFILE%\.local\share\cogpu\settings.json`. WSL uses the Linux home directory. Until the first save, an existing `default-model` file is honored. These commands never allocate a GPU or change the chat tools' own settings.
 
-**Per-chat overrides** take precedence. Choose `--atomic`, `--normal` or `--model` for the model. Use `--bypass` (alias `--yolo`) to skip most local prompts or `--safe` (alias `--no-bypass`) for manual permissions. Native Claude permission flags override saved defaults. Do not combine them with these shortcuts.
+**Per-chat overrides** take precedence. Choose `--atomic`, `--normal` or `--model` for the model. Use `--bypass` (alias `--yolo`) to skip most local prompts or `--safe` (alias `--no-bypass`) for manual permissions. The chat tool's own permission flags override saved defaults. Do not combine them with these shortcuts.
 
 > [!WARNING]
 > Your computer executes tools even when inference runs on Colab. YOLO can change files and run commands without asking. Use an isolated environment. It cannot remove managed restrictions, change model refusals or fix API errors.
@@ -70,9 +70,9 @@ A smaller request caps only the new client. To grow a smaller running server, ex
 
 ## One card or two?
 
-Open another terminal in the same or a different project and repeat the same model and GPU selection. Each Claude process has separate history. The last chat to leave starts the idle timer. On A100 up to two requests can generate together. Further requests queue.
+Open another terminal in the same or a different project and repeat the same model and GPU selection. Each chat has separate history. The last chat to leave starts the idle timer. On A100 up to two requests can generate together. Further requests queue.
 
-To keep an A100 and request another GPU, open a second terminal and run `cogpu --gpu G4 --wait`. A second allocation depends on capacity and account limits. Each runtime has its own model, SSH connection and timer. Their memory does not combine.
+To keep an A100 and request another GPU, open a second terminal and run `cogpu --gpu L4 --wait`. A second allocation depends on capacity and account limits. Each runtime has its own model, SSH connection and timer. Their memory does not combine.
 
 ## Storage
 

@@ -6,7 +6,7 @@
 
 **Use Claude Code, OpenCode or Codex on your computer. Run Qwen4 on Google Colab. No local GPU required.**
 
-[![npm](https://img.shields.io/npm/v/%40chentong98%2Fcogpu?color=cb3837)](https://www.npmjs.com/package/@chentong98/cogpu) &nbsp; [![CI](https://github.com/zhentong98/cogpu/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/zhentong98/cogpu/actions/workflows/test.yml) &nbsp; [![MIT](https://img.shields.io/badge/license-MIT-2563eb)](LICENSE) &nbsp; ![Windows](https://img.shields.io/badge/Windows-experimental-0078d4) &nbsp; ![macOS](https://img.shields.io/badge/macOS-supported-555)
+[![npm](https://img.shields.io/npm/v/%40chentong98%2Fcogpu?color=cb3837)](https://www.npmjs.com/package/@chentong98/cogpu) &nbsp; [![CI](https://github.com/zhentong98/cogpu/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/zhentong98/cogpu/actions/workflows/test.yml) &nbsp; [![MIT](https://img.shields.io/badge/license-MIT-2563eb)](LICENSE) &nbsp; ![Windows](https://img.shields.io/badge/Windows-experimental-0078d4) &nbsp; ![macOS](https://img.shields.io/badge/macOS-supported-555) &nbsp; ![Linux](https://img.shields.io/badge/Linux-supported-555)
 
 [Quick start](#quick-start) · [GPU choices](docs/en/hardware.md) · [Documentation](#documentation) · [简体中文](README.zh-CN.md)
 
@@ -23,7 +23,7 @@ Running a model requires an eligible paid Colab plan with compute units. The two
 - On macOS or Linux install Git, Bash, Python 3.12+, OpenSSH, the [Google Colab CLI](https://github.com/googlecolab/google-colab-cli) and one of [Claude Code](https://code.claude.com/docs/en/setup), [OpenCode](https://opencode.ai/docs) or [Codex](https://developers.openai.com/codex/cli). On Windows, follow the PowerShell steps below. The source installer adds `~/bin` to your PATH in `.zshrc`, or `.bashrc` if your shell is Bash. The npm option also needs Node.js and npm.
 - Review [Colab resource restrictions](https://research.google.com/colaboratory/faq.html). Free runtimes restrict remote control. Use an eligible paid plan with a positive compute-unit balance. Availability varies.
 - **Billing starts when a GPU is allocated.** Downloads, startup and idle time count. After the last chat exits, the GPU stays allocated for 15 minutes, or up to 40 minutes during a Drive upload. Check shutdown even after an error.
-- Start in an empty folder. Your code, credentials and other context may be exposed to the runtime if Claude reads them. Do not use a project whose contents must stay local.
+- Start in an empty folder. Your code, credentials and other context may be exposed to the runtime if the chat tool reads them. Do not use a project whose contents must stay local.
 
 ## Quick start
 
@@ -51,7 +51,7 @@ cogpu --version
 cogpu --help
 ```
 
-To install the development version directly from GitHub instead, use `npm install -g github:zhentong98/cogpu`. Both methods install the launcher and its Python modules. You still need the Colab CLI, Claude Code and Python 3.12+. No GPU is requested at install time. If you already installed from source, use `type -a cogpu` to check which copy your shell finds first.
+To install the development version directly from GitHub instead, use `npm install -g github:zhentong98/cogpu`. Both methods install the launcher and its Python modules. You still need the Colab CLI, a chat tool and Python 3.12+. No GPU is requested at install time. If you already installed from source, use `type -a cogpu` to check which copy your shell finds first.
 
 ### macOS and Linux · Install from source
 
@@ -81,7 +81,7 @@ Run `cogpu settings` to choose a model, context size, permission mode and GPU wa
 | GPU wait limit | 60 minutes when waiting | `--wait 90` |
 
 > [!WARNING]
-> YOLO lets Claude Code run commands and change files on your computer without most prompts. Only use it in an isolated environment. See [settings and overrides](docs/en/usage.md#personal-defaults).
+> YOLO lets the chat tool run commands and change files on your computer without most prompts. Only use it in an isolated environment. See [settings and overrides](docs/en/usage.md#personal-defaults).
 
 ### First chat
 
@@ -115,19 +115,20 @@ A new A100 running AtomicChat defaults to **256K per chat** with two slots. Othe
 
 | Command | Behavior |
 | --- | --- |
+| `cogpu` | Reuse the current GPU, or request an A100 and then an L4 |
 | `cogpu --gpu` | List GPU options locally |
 | `cogpu opencode`, `cogpu codex` | Chat in OpenCode or Codex instead of Claude Code |
 | `cogpu --wait` | Wait for an A100, up to 60 minutes by default |
 | `cogpu --drive` | Opt into Google Drive caching on a new runtime |
 | `cogpu config wait 90` | Save a 90-minute limit for future `--wait` requests |
-| `cogpu --gpu G4 --wait` | Wait for G4 while keeping an existing A100. Each GPU bills separately |
+| `cogpu --gpu L4 --wait` | Wait for an L4 while keeping an existing A100. Each GPU bills separately |
 | `cogpu --monitor --gpu A100` | Show load and aggregate throughput |
 | `cogpu --status` | List managed GPUs and account usage |
 | `cogpu --stop --all` | Stop all managed runtimes, interrupting uploads and chats |
 
 Multiple chats can share one model. A different GPU can run a different model. Reserve the names `cogpu`, `cogpu-a100`, `cogpu-g4`, `cogpu-h100` and `cogpu-l4` for this tool. It manages and can terminate sessions with these names.
 
-A100 and L4 have completed Claude Code conversations from macOS. Linux and Windows are tested with stand-ins for Google and the GPU. G4, H100, simultaneous live GPUs and cross-runtime Drive restores still need validation. CI uses local fixtures and does not allocate GPUs.
+A100 and L4 have completed Claude Code conversations from macOS. OpenCode and Codex have been tested with a small local Qwen, not yet with Qwen4 on Colab. Linux and Windows are tested with stand-ins for Google and the GPU. G4, H100, simultaneous live GPUs and cross-runtime Drive restores still need validation. CI uses local fixtures and does not allocate GPUs.
 
 ## Documentation
 
