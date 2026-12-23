@@ -279,7 +279,32 @@ def client_gone(new):
     yield "wait-client-gone", len(user.events("new")) == 1, f"no request after the client is killed ({len(user.events('new'))} requests, GPUs {user.cards()})"
 
 
-def console_case(name, plan, command, reached, action):
+def live(new):
+    user = new("live")
+    user.fault("poll", *[LOADING] * 3)
+    console = user.console("cogpu.cmd --gpu L4", COGPU_FAKE_WINDOW="one")
+    opened = wait(lambda: (user.fake / "open-one").exists())
+    times = sorted(set(re.findall(r"总用时 (\d\d:\d\d)", console.text)))
+    yield "live-progress", opened and "1.0 / 10.0 GB" in console.text and len(times) > 2, f"the window shows the download and redraws it every second {times}"
+    (user.fake / "close-one").touch()
+    wait(console.prompt, 40)
+    yield "live-exit", "正在断开连接并设置自动关机" in console.text and "显卡保留 15 分钟" in console.text, "the window says that the timer is set"
+
+
+def drive_enter(new):
+    user = new("drive-enter")
+    user.fault("poll", "CC_MOUNT")
+    console = user.console("cogpu.cmd --gpu L4 --drive", COGPU_FAKE_WINDOW="one")
+    asked = wait(lambda: "按一次回车" in console.text and user.events("drivemount"))
+    time.sleep(2)
+    early = user.events("enter")
+    console.send("\r")
+    opened = wait(lambda: (user.fake / "open-one").exists())
+    typed = [event["line"] for event in user.events("enter")]
+    yield "drive-enter", bool(asked and not early and typed == ["\n"] and opened), f"Enter in the window answers the Drive prompt (asked {bool(asked)}, received {typed}, chat opened {opened})"
+
+
+def console_case(name, plan, command, reached, action, prompt=True):
     def scenario(new):
         user = new(name)
         for key, lines in plan.items():
@@ -301,19 +326,22 @@ def console_case(name, plan, command, reached, action):
         safe = bool(ready and owners and settled) and (parked or not cards)
         state = f"reached {ready}, before {before}, owner ended {settled}, timer {parked}, still billing {cards}"
         yield name, safe, state
-        if left is not None and before:
+        if prompt and left is not None and before:
             yield name + "-prompt", not left, f"the prompt returns after the release (billing at the prompt: {left})"
     return scenario
 
 
 WAITING = dict(plan={"new": [BUSY]}, command="cogpu.cmd --gpu A100 --wait", reached=lambda u: u.events("new"))
 DOWNLOAD = dict(plan={"poll": [LOADING] * 99}, command="cogpu.cmd --gpu L4", reached=lambda u: u.events("launch"))
+DRIVE = dict(plan={"poll": ["CC_MOUNT"]}, command="cogpu.cmd --gpu L4 --drive", reached=lambda u: u.events("drivemount"))
 CHATTING = dict(plan={}, command="cogpu.cmd --gpu L4", reached=lambda u: (u.fake / "open-one").exists())
-SCENARIOS = [chat, stop_blip, lost_reply, lost_status, wait_blip, client_gone,
+SCENARIOS = [chat, stop_blip, lost_reply, lost_status, wait_blip, client_gone, live, drive_enter,
              console_case("cancel-wait", action="cancel", **WAITING),
              console_case("cancel-download", action="cancel", **DOWNLOAD),
+             console_case("cancel-drive", action="cancel", prompt=False, **DRIVE),
              console_case("close-window-wait", action="close", **WAITING),
              console_case("close-window-download", action="close", **DOWNLOAD),
+             console_case("close-window-drive", action="close", **DRIVE),
              console_case("close-window-chat", action="close", **CHATTING)]
 
 
