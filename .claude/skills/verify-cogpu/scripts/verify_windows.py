@@ -161,7 +161,7 @@ class User:
         self.fake.mkdir()
         self.env = dict(os.environ, USERPROFILE=str(self.home), HOME=str(self.home), COGPU_FAKE=str(self.fake),
                         LOCALAPPDATA=str(self.home / "AppData/Local"), APPDATA=str(self.home / "AppData/Roaming"),
-                        COGPU_PYTHON=sys.executable, PYTHONUTF8="1",
+                        COGPU_PYTHON=str(work / "venv/Scripts/python.exe"), PYTHONUTF8="1",
                         PATH=os.pathsep.join(map(str, (work / "prefix", work / "tools", Path(shutil.which("node")).parent,
                                                        SYSTEM, SYSTEM / "OpenSSH", POWERSHELL.parent))))
         found = shutil.which("colab.exe", path=self.env["PATH"])
@@ -309,7 +309,7 @@ def cancel_output(new):
     user = new("cancel-output")
     user.fault("poll", *[LOADING] * 99)
     launcher = Path(user.env["PATH"].split(os.pathsep)[0]) / "node_modules/@chentong98/cogpu/lib/windows.py"
-    console = user.console(f'& "{sys.executable}" -B -X utf8 "{launcher}" --gpu L4')
+    console = user.console(f'& "{user.env["COGPU_PYTHON"]}" -B -X utf8 "{launcher}" --gpu L4')
     wait(lambda: "1.0 / 10.0 GB" in console.text)
     console.mark = len(console.text)
     console.send("\x03")
@@ -386,6 +386,8 @@ def tools(work):
     from pip._vendor.distlib.scripts import ScriptMaker
     (work / "source").mkdir()
     (work / "tools").mkdir()
+    # `cogpu setup` installs a virtual environment. Its python.exe runs the real one as a child process.
+    sp.run([sys.executable, "-m", "venv", "--without-pip", str(work / "venv")], check=True)
     maker = ScriptMaker(str(work / "source"), str(work / "tools"))
     maker.executable = sys.executable
     for name in ("colab", "ssh", "claude"):
