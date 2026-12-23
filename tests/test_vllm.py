@@ -68,6 +68,14 @@ class WorkerTests(unittest.TestCase):
             self.assertNotIn("thinking", short)
             self.assertFalse(short["chat_template_kwargs"]["enable_thinking"])
 
+    def test_codex_effort_never_reaches_the_template(self):
+        ns = extract()
+        for atomic in (False, True):
+            ns["atomic"] = atomic
+            payload = ns["low_budget"]({"input": "hi", "reasoning": {"effort": "medium"}, "tools": [1]})
+            self.assertNotIn("reasoning", payload)
+            self.assertEqual((payload["input"], payload["tools"]), ("hi", [1]))
+
     def test_atomic_snapshot_and_request(self):
         ns = extract()
         self.assertEqual(sum(size for size, _ in ns["gguf"].values()), 36333509568)

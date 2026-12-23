@@ -1,0 +1,18 @@
+#!/usr/bin/env python3
+"""Offline stand-in for Codex. Sends one request with the provider cogpu configured."""
+import json, os, sys, urllib.request
+
+if "--version" in sys.argv:
+    print("2.0.0 (offline stand-in)")
+    sys.exit()
+args, settings = sys.argv[1:], {}
+while args[0] == "-c":
+    name, value = args[1].split("=", 1)
+    settings[name], args = value, args[2:]
+provider = "model_providers." + settings["model_provider"]
+header = provider + ".env_http_headers."
+headers = {name[len(header):]: os.environ[value] for name, value in settings.items() if name.startswith(header)}
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+request = urllib.request.Request(f"{settings[provider + '.base_url']}/{settings[provider + '.wire_api']}",
+                                 json.dumps({"model": args[args.index("--model") + 1]}).encode(), headers)
+print("AGENT " + json.dumps({"args": args, "reply": json.load(opener.open(request, timeout=20))}), flush=True)

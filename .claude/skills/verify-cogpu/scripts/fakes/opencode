@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+"""Offline stand-in for OpenCode. Sends one request with the provider cogpu configured."""
+import json, os, sys, urllib.request
+
+if "--version" in sys.argv:
+    print("2.0.0 (offline stand-in)")
+    sys.exit()
+config = json.loads(os.environ["OPENCODE_CONFIG_CONTENT"])
+provider, model = config["model"].split("/", 1)
+options = config["provider"][provider]["options"]
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+request = urllib.request.Request(options["baseURL"] + "/messages", json.dumps({"model": model}).encode(), options["headers"])
+print("AGENT " + json.dumps({"args": sys.argv[1:], "reply": json.load(opener.open(request, timeout=20))}), flush=True)

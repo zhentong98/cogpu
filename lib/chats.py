@@ -13,10 +13,11 @@ import tempfile
 import time
 
 if __package__:
-    from . import runtimes
+    from . import agents, runtimes
     from .drive import mount
     from .progress import live_console
 else:
+    import agents
     import runtimes
     from drive import mount
     from progress import live_console
@@ -259,7 +260,7 @@ def leave(folder, proc, seen):
         raise RuntimeError("连接服务没有正常结束，请用 cogpu --status 检查。")
 
 
-def run_client(tmp, model, args, context="auto"):
+def run_client(tmp, model, args, context="auto", agent="claude", mode=None):
     port = int((Path(tmp)/"port").read_text())
     header = (Path(tmp)/"header").read_text().strip()
     if not 1 <= port <= 65535 or not re.fullmatch(r"X-CC-Session: [0-9a-f]{64}",header):
@@ -270,15 +271,13 @@ def run_client(tmp, model, args, context="auto"):
         print(f"请求 {int(context)//1024}K，当前服务可用 {capacity//1024}K。本窗口按实际容量运行。"
               "如需扩容，请先正常退出这张卡的所有聊天，再在保留期内用相同命令重连。",file=sys.stderr)
     print(f"当前聊天上下文 {limit:,} token，单次输出上限 8,192。",file=sys.stderr)
-    env = dict(os.environ, ANTHROPIC_BASE_URL=f"http://127.0.0.1:{port}",
-               CLAUDE_CODE_MAX_CONTEXT_TOKENS=str(limit),
-               CLAUDE_CODE_MAX_OUTPUT_TOKENS="8192",
-               ANTHROPIC_AUTH_TOKEN="vllm", ANTHROPIC_API_KEY="", ANTHROPIC_CUSTOM_HEADERS=header)
+    args, extra = agents.command(agent, f"http://127.0.0.1:{port}", header.split(": ")[1], model, limit, mode, args)
+    env = dict(os.environ, **extra)
     env.setdefault("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE","75")
     for key in ["NO_PROXY","no_proxy"]:
         env[key]="127.0.0.1,localhost,"+env.get(key,"")
     start=time.monotonic()
-    child = sp.Popen(["claude","--model",model,*args],env=env)
+    child = sp.Popen([agents.find(agent) if agents.WINDOWS else agent, *args],env=env)
     while True:
         try:
             rc = child.wait()
@@ -315,7 +314,7 @@ def select_session(cards, gpu, wait, model):
     return waiting or fallback
 
 
-def chat(gpu, wait, drive, model, context, wait_minutes, *args):
+def chat(gpu, wait, drive, model, context, wait_minutes, *args, agent="claude", mode=None):
     print("正在核对现有显卡…",file=sys.stderr)
     requested = gpu
     deadline = time.monotonic() + min(130, int(wait_minutes)*60)
@@ -355,7 +354,7 @@ def chat(gpu, wait, drive, model, context, wait_minutes, *args):
         check_gpu(gpu, wait, actual)
         if selected != model:
             raise RuntimeError("无法核对当前模型，请检查原窗口。")
-        print(f"已连接 {actual}，正在打开 Claude Code。",file=sys.stderr)
-        return run_client(tmp, model, args, context if actual == "A100" else "auto")
+        print(f"已连接 {actual}，正在打开 {agents.AGENTS[agent].title}。",file=sys.stderr)
+        return run_client(tmp, model, args, context if actual == "A100" else "auto", agent, mode)
     finally:
         leave(folder, proc, seen)

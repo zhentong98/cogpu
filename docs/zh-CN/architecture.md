@@ -7,7 +7,7 @@
 ```mermaid
 flowchart LR
   subgraph Client
-    A[Claude Code] --> B[本机 SSH 端口]
+    A[Claude Code、OpenCode 或 Codex] --> B[本机 SSH 端口]
   end
   subgraph Colab
     C[验证请求] --> D[vLLM 或 llama.cpp]

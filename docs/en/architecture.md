@@ -5,7 +5,7 @@
 ```mermaid
 flowchart LR
   subgraph Client
-    A[Claude Code] --> B[Local SSH port]
+    A[Claude Code, OpenCode or Codex] --> B[Local SSH port]
   end
   subgraph Colab
     C[Authenticated gateway] --> D[vLLM or llama.cpp]
@@ -37,7 +37,7 @@ On A100 the AtomicChat server starts with two 262,144-token slots. If the load p
 
 ## Client boundaries
 
-The gateway allows model discovery, messages, token counting and read-only status routes. It requires a random session header. Claude configuration only applies to child processes. Interrupted requests are not automatically replayed. Keep the checkout, runtime and local plugins trusted.
+The gateway allows model discovery, messages, responses for Codex, token counting and read-only status routes. It requires a random session header. Agent configuration only applies to child processes. Interrupted requests are not automatically replayed. Keep the checkout, runtime and local plugins trusted.
 
 ---
 

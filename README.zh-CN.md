@@ -4,7 +4,7 @@
 
 # cogpu
 
-**本机用 Claude Code，Google Colab 跑 Qwen4。电脑无需独立显卡。**
+**本机用 Claude Code、OpenCode 或 Codex，Google Colab 跑 Qwen4。电脑无需独立显卡。**
 
 [![npm](https://img.shields.io/npm/v/%40chentong98%2Fcogpu?color=cb3837)](https://www.npmjs.com/package/@chentong98/cogpu) &nbsp; [![CI](https://github.com/zhentong98/cogpu/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/zhentong98/cogpu/actions/workflows/test.yml) &nbsp; [![MIT](https://img.shields.io/badge/license-MIT-2563eb)](LICENSE) &nbsp; ![Windows](https://img.shields.io/badge/Windows-experimental-0078d4) &nbsp; ![macOS](https://img.shields.io/badge/macOS-supported-555)
 
@@ -23,7 +23,7 @@
 
 ## 快速开始
 
-macOS 和 Linux 用户请准备好 [Colab CLI](https://github.com/googlecolab/google-colab-cli)、[Claude Code](https://code.claude.com/docs/en/setup)、Git、Python 3.12 以上版本、Bash 和 OpenSSH。下面的命令只安装启动器和检查账号，不申请显卡。
+macOS 和 Linux 用户请准备好 [Colab CLI](https://github.com/googlecolab/google-colab-cli)、[Claude Code](https://code.claude.com/docs/en/setup)、[OpenCode](https://opencode.ai/docs) 或 [Codex](https://developers.openai.com/codex/cli) 其中一个、Git、Python 3.12 以上版本、Bash 和 OpenSSH。下面的命令只安装启动器和检查账号，不申请显卡。
 
 ### Windows 原生安装（实验版）
 
@@ -37,7 +37,7 @@ cogpu.cmd login
 cogpu.cmd --status
 ```
 
-缺少 Colab CLI 或 Claude Code 时，聊天会在申请 GPU 之前停止。setup 会逐项询问是否安装，doctor 只检查本机。login 通过 Google 授权查询用量。详见 [Windows 指南](docs/zh-CN/getting-started.md#windows)。下方安装步骤适用于 macOS 和 Linux。
+缺少 Colab CLI 或聊天工具时，聊天会在申请 GPU 之前停止。setup 会逐项询问是否安装，doctor 只检查本机。login 通过 Google 授权查询用量。详见 [Windows 指南](docs/zh-CN/getting-started.md#windows)。下方安装步骤适用于 macOS 和 Linux。
 
 ### macOS 和 Linux · 用 npm 安装
 
@@ -108,6 +108,7 @@ cogpu --status
 | 想做什么 | 命令 |
 | --- | --- |
 | 本地查看支持的显卡 | `cogpu --gpu` |
+| 改用 OpenCode 或 Codex 聊天 | `cogpu opencode`、`cogpu codex` |
 | 等待 A100，默认最多 60 分钟 | `cogpu --wait` |
 | 在新机器上启用云盘缓存 | `cogpu --drive` |
 | 保存以后等卡的上限为 90 分钟 | `cogpu config wait 90` |

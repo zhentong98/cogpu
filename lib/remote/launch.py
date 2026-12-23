@@ -268,6 +268,7 @@ def prepare():
         # Match the tested Anthropic endpoint. Small requests must reserve
         # room for the answer; token counting has no generation budget.
         j.pop("reasoning_effort",None)
+        j.pop("reasoning",None)  # The template rejects some Codex effort names.
         if isinstance(j.get("output_config"),dict):
             j["output_config"].pop("effort",None)
             if not j["output_config"]:
@@ -546,7 +547,7 @@ def serve_gateway(tag, sync, root, low_budget):
                 self.wfile.write(state.encode())
                 return
             allowed = {"GET": ("/v1/models",),
-                       "POST": ("/v1/messages","/v1/messages/count_tokens")}
+                       "POST": ("/v1/messages","/v1/messages/count_tokens","/v1/responses")}
             if route not in allowed[self.command]:
                 return self.send_error(404)
             if self.headers.get("Transfer-Encoding"):

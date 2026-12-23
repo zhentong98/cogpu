@@ -34,6 +34,7 @@
 !/bin/gpu.txt
 !/tests/windows.test.cjs
 !/lib/cli.py
+!/lib/agents.py
 !/lib/owner.py
 !/lib/doctor.py
 !/lib/drive.py

@@ -39,7 +39,12 @@ AtomicChat 缓存位于 `我的云端硬盘/cogpu/atomic/<模型版本>/`，原�
 | `--monitor` | 另开终端实时看负载；加 `--once` 只输出一屏 |
 | `--status` | 显示当前会话、账号用量，以及可用时最近收到的保存进度 |
 | `--stop` | 只有一台时关闭，多台时提示指定型号 |
-| `--` | 停止解析启动器参数，其后参数原样传入 Claude Code |
+| `--` | 停止解析启动器参数，其后参数原样传入聊天工具 |
+| `opencode`、`codex` | 写在最前面，改用 OpenCode 或 Codex 聊天，见下方说明 |
+
+`cogpu opencode` 和 `cogpu codex` 会打开对应的工具，其他 cogpu 参数用法不变，例如 `cogpu codex --gpu L4 --wait`。工具自己的参数写在 `--` 后面，例如 `cogpu opencode -- run '你好'` 或 `cogpu codex -- resume`。不同工具可以在各自的窗口里共用一张显卡。
+
+模型和连接设置只对这次聊天有效，不会改动工具自己的设置。没有加 `--safe` 或开启 YOLO 时，权限按工具自己的规则。**OpenCode 默认不询问就会执行命令**，需要逐项确认请用 `cogpu opencode --safe`。`cogpu codex --safe` 从只读沙盒开始。Codex 的网页搜索依赖 OpenAI 的服务器，所以已关闭。Codex 会提示缺少模型资料，属于正常现象。
 
 模型自动选择推理后端。不需要指定 `--backend`，传入它会在申请显卡前收到提示。未识别的选项会传给 Claude，**拼错启动器参数也可能触发申请**。要查看 Claude 本身的选项，直接运行 `claude --help`。
 

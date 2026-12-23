@@ -17,6 +17,12 @@
 
 The default new allocation tries A100 then L4, prioritizing the last successful type. G4 and H100 have not been tested with a model, so request them with `--gpu`. Waiting ignores this preference. An in-flight request may finish after the deadline. Unknown options can reach Claude after allocation. Use `claude --help` for Claude's flags.
 
+## OpenCode and Codex
+
+`cogpu opencode` and `cogpu codex` open those tools instead of Claude Code. Every cogpu option works the same way, for example `cogpu codex --gpu L4 --wait`. Put the tool's own arguments after `--`, such as `cogpu opencode -- run 'Hello'` or `cogpu codex -- resume`. Different tools can share one GPU in separate windows.
+
+cogpu passes the model and connection for that chat only and does not change the tool's own settings. Without `--safe` or YOLO, each tool follows its own permission rules. OpenCode runs commands without asking by default. Use `cogpu opencode --safe` to approve each action. `cogpu codex --safe` starts in a read-only sandbox. Codex's web search needs OpenAI's servers and is off. Codex shows a warning about missing model metadata, which is expected.
+
 ## Waiting for a GPU
 
 `cogpu --wait` uses the saved limit, initially 60 minutes. Set a positive whole number of minutes for one run with `cogpu --gpu G4 --wait 90` or `--wait=90`. Put a positional Claude prompt after `--`. To save a limit, run `cogpu config wait 90` or use option **4** in `cogpu settings`. This does not enable waiting by itself. Joining an existing request keeps its original deadline.

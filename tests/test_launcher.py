@@ -116,7 +116,7 @@ class LauncherTests(unittest.TestCase):
     def test_context_and_permissions(self):
         args = cli.options(["--atomic", "--context", "128k", "--safe", "--", "-p", "a & b"])
         self.assertEqual((args.gpu, args.context), ("A100", "131072"))
-        self.assertEqual(args.args, ["--permission-mode", "manual", "-p", "a & b"])
+        self.assertEqual((args.mode, args.args), ("off", ["-p", "a & b"]))
         for args in (["--context", "128k"], ["--stop", "--all", "--gpu", "L4"],
                      ["--safe", "--bypass"], ["--wait", "0"], ["--gpu", "T4"]):
             with self.assertRaises(SystemExit), redirect_stderr(StringIO()):

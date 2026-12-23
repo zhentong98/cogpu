@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess as sp
 import sys
 
+import agents
 import chats
 import doctor
 import monitor
@@ -16,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FAILURES = (RuntimeError, ValueError, OSError, sp.SubprocessError)
 
 
-def options(argv):
+def options(argv, agent="claude"):
     parser = argparse.ArgumentParser(prog="cogpu", allow_abbrev=False, add_help=False)
     parser.error = lambda message: sys.exit("cogpu: " + message)
     action = parser.add_mutually_exclusive_group()
@@ -76,15 +77,14 @@ def options(argv):
         if opt.model != owner.ATOMIC or opt.gpu not in ("auto", "A100"):
             parser.error("超过 64K 只支持 A100 的 AtomicChat")
         opt.gpu = "A100"
-    native = any(a.split("=")[0] in ("--permission-mode", "--dangerously-skip-permissions",
-                 "--allow-dangerously-skip-permissions") for a in opt.args)
+    title, _, _, native, _ = agents.AGENTS[agent]
+    native = any(a.split("=")[0] in native for a in opt.args)
     if native and opt.mode:
-        parser.error("请勿同时指定 Claude 权限参数和 --safe 或 --bypass")
-    if opt.mode == "off":
-        opt.args[:0] = ["--permission-mode", "manual"]
-    elif not native and (opt.mode or saved["bypass"]) == "on":
+        parser.error(f"请勿同时指定 {title} 权限参数和 --safe 或 --bypass")
+    if not native and opt.mode is None and saved["bypass"] == "on":
+        opt.mode = "on"
+    if opt.mode == "on":
         print(preferences.WARNING, file=sys.stderr)
-        opt.args.insert(0, "--dangerously-skip-permissions")
     return opt
 
 
@@ -160,6 +160,10 @@ def show_help():
 
 def main(argv):
     command = argv[0] if argv else ""
+    agent = "claude"
+    if command in agents.AGENTS:
+        agent, *argv = argv
+        command = argv[0] if argv else ""
     if command == "doctor":
         return doctor.doctor()
     if command in ("setup", "login"):
@@ -169,7 +173,7 @@ def main(argv):
             raise ValueError("请单独运行 setup 或 login")
         if command == "setup":
             return doctor.setup()
-        doctor.check(False)
+        doctor.check()
         return sp.call(["colab", "usage"])
     if command in ("settings", "--settings", "config", "--config"):
         return show_help() if argv[1:] in (["--help"], ["-h"]) else settings(command, argv[1:])
@@ -190,11 +194,12 @@ def main(argv):
             return 0
         if flag in ("--settings", "--config"):
             raise ValueError("请单独运行 cogpu settings 或 cogpu config")
-    opt = options(argv)
-    doctor.check(opt.action == "chat")
+    opt = options(argv, agent)
+    doctor.check([agent] if opt.action == "chat" else [])
     if opt.action != "chat":
         return manage(opt)
-    return chats.chat(opt.gpu, opt.wait, opt.drive, opt.model, opt.context, opt.minutes, *opt.args)
+    return chats.chat(opt.gpu, opt.wait, opt.drive, opt.model, opt.context, opt.minutes, *opt.args,
+                      agent=agent, mode=opt.mode)
 
 
 if __name__ == "__main__":

@@ -265,6 +265,15 @@ def chat(new):
     code, out, _ = box.cogpu("--gpu", "L4", "--", "-p", "again", label="second-chat")
     yield "chat-reuse", code == 0 and len(box.events("new")) == 1 and len(box.events("resume")) == 1, "reconnecting reuses the GPU and cancels the timer"
 
+    box = new("agents", fakes=("colab", "ssh", "opencode", "codex"))
+    for agent, given in (("opencode", ["run", "hi"]), ("codex", ["exec", "hi"])):
+        code, out, _ = box.cogpu(agent, "--gpu", "L4", "--", *given, label=agent)
+        calls = [json.loads(line[6:]) for line in out.splitlines() if line.startswith("AGENT ")]
+        yield f"chat-{agent}", code == 0 and len(calls) == 1 and calls[0]["reply"] == {"reply": "pong", "asked": model} \
+            and [arg for arg in calls[0]["args"] if arg in given] == given, f"{agent} chats through the same port without Claude Code"
+    code, _, text = box.cogpu("doctor")
+    yield "doctor-agents", code == 0 and "codex:" in text and "opencode:" in text, "passes without Claude Code when another agent is installed"
+
     box = new("drive")
     box.fault("poll", "CC_MOUNT")
     terminal = Terminal(box, "--gpu", "L4", "--drive", "--", "-p", "hi")
