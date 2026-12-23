@@ -19,7 +19,7 @@ cogpu.cmd --status
 
 ### 可选的 WSL 2 模式
 
-如需使用 Ubuntu，在 PowerShell 设置 `$env:COGPU_WINDOWS_BACKEND = 'wsl'`。在 Ubuntu 终端补齐以下依赖。
+如需使用 Ubuntu，在 PowerShell 设置 `$env:COGPU_WINDOWS_BACKEND = 'wsl'`。在 Ubuntu 24.04 或更新版本的终端补齐以下依赖。Colab CLI 需要 Python 3.12，更早的版本没有自带。
 
 ```bash
 sudo apt update
@@ -53,7 +53,7 @@ claude --version
 colab usage
 ```
 
-每个命令应该都有对应路径。确认 SSH 子命令列出了 `--proxy-mode` 和 `--identity`。无需预先创建个人 SSH 密钥。缺什么就先按 [Google Colab CLI](https://github.com/googlecolab/google-colab-cli) 或 [Claude Code 安装说明](https://code.claude.com/docs/en/setup) 安装。实测组合为 Colab CLI 0.8.1、Claude Code 2.1.322。新版 CLI 若改了输出格式，先核对 `colab status -s cogpu`。
+每个命令应该都有对应路径。Colab CLI 需要 Python 3.12 以上版本，cogpu 自身只需 3.10。确认 SSH 子命令列出了 `--proxy-mode` 和 `--identity`。无需预先创建个人 SSH 密钥。缺什么就先按 [Google Colab CLI](https://github.com/googlecolab/google-colab-cli) 或 [Claude Code 安装说明](https://code.claude.com/docs/en/setup) 安装。实测组合为 Colab CLI 0.8.1、Claude Code 2.1.322。新版 CLI 若改了输出格式，先核对 `colab status -s cogpu`。
 
 Colab CLI 0.8.1 通过 `colab usage` 触发登录，凭据由系统钥匙串管理。看到授权提示时按 CLI 指引操作。确认账号、余额和当前用量。不要把验证码、授权链接或密钥发给他人。
 
@@ -69,7 +69,7 @@ cogpu --version
 cogpu --help
 ```
 
-也可改用 `npm install -g github:zhentong98/cogpu` 安装 GitHub 上的开发版。两种方式都会安装启动器和配套的 Python 模块。仍需自行安装 Colab CLI、Claude Code 和 Python 3.10 以上版本。安装过程不申请显卡。已经用源码安装的用户可用 `type -a cogpu` 检查终端优先使用哪个版本。
+也可改用 `npm install -g github:zhentong98/cogpu` 安装 GitHub 上的开发版。两种方式都会安装启动器和配套的 Python 模块。仍需自行安装 Colab CLI、Claude Code 和 Python 3.12 以上版本。安装过程不申请显卡。已经用源码安装的用户可用 `type -a cogpu` 检查终端优先使用哪个版本。
 
 ### 从源码安装
 
@@ -99,7 +99,7 @@ cogpu --status
 | `~/.local/share/cogpu/launch` | 记录仓库脚本位置；外接盘不在时仍能提示 |
 | `~/.local/share/cogpu/last-gpu` | 上次成功使用的显卡型号 |
 | `~/.local/share/cogpu/save-status` | 最近一次云盘状态摘要，可能滞后 |
-| `${ZDOTDIR:-$HOME}/.zshrc` | 带 `# cogpu` 标记的 PATH 检查，不写模型地址或令牌 |
+| `${ZDOTDIR:-$HOME}/.zshrc`，`$SHELL` 为 bash 时是 `~/.bashrc` | 带 `# cogpu` 标记的 PATH 检查，不写模型地址或令牌 |
 
 ## Windows 和 macOS · 在空目录测试
 
@@ -137,7 +137,7 @@ cogpu --wait -p '你好' --no-session-persistence
 
 - 更新代码前先检查 `git status`。启动器直接运行仓库里的脚本，路径没变就无需重装。已启动的进程不会自动切换版本。
 - 更换硬盘或目录后，在新位置执行 `./install.sh`。即使目录含空格，也要给完整路径加上引号。
-- 卸载前先运行 `cogpu --stop` 并检查 `colab sessions`。核对软链接指向上表的启动器后，删除该软链接和本工具的本机目录。若其他工具也依赖 `~/bin`，保留 PATH 设置。否则可从 zsh 启动文件删除带 `# cogpu` 的那一行。
+- 卸载前先运行 `cogpu --stop` 并检查 `colab sessions`。核对软链接指向上表的启动器后，删除该软链接和本工具的本机目录。若其他工具也依赖 `~/bin`，保留 PATH 设置。否则可从上表的 shell 启动文件删除带 `# cogpu` 的那一行。
 - 卸载本机启动器不会删除 Google Drive 的模型副本，也不会注销 Google 或 Claude 账号。
 
 ---

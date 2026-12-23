@@ -3,6 +3,7 @@ import os
 import json
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -75,6 +76,7 @@ class LauncherTests(unittest.TestCase):
         self.assertTrue((self.home/"bin/cogpu").is_symlink())
 
     def test_install_and_unplug(self):
+        self.env["SHELL"] = "/bin/zsh"
         self.install()
         self.assertTrue((self.home / "bin/cogpu").is_symlink())
         rc = (self.home / ".zshrc").read_text()
@@ -82,6 +84,12 @@ class LauncherTests(unittest.TestCase):
         self.assertNotIn("ANTHROPIC", rc)
         self.project.rename(self.home / "offline")
         self.assertIn("Reconnect the drive", self.invoke().stderr)
+
+    def test_install_writes_the_file_that_bash_reads(self):
+        self.env["SHELL"] = "/bin/bash"
+        self.install()
+        self.install()
+        self.assertEqual((self.home / ".bashrc").read_text().count("# cogpu"), 1)
 
     def test_help_and_validation_do_not_allocate(self):
         self.stub("colab", 'touch "$HOME/events"; exit 1')
@@ -378,6 +386,126 @@ echo OK
         lines=self.log.read_text().splitlines()
         self.assertEqual(sum(l.startswith("new ") for l in lines),1)
         self.assertFalse(any(l.startswith(("stop ","pause ")) for l in lines))
+
+    def fail_calls(self, **calls):
+        script = self.home/"bin/colab"
+        lines = [f'if [[ $1 == {op} && " {numbers} " == *" $(grep -cE "^{op}( |$)" "$HOME/events") "* ]]; then '
+                 'echo "blip" >> "$HOME/events"; echo "Connection reset by peer" >&2; exit 1; fi'
+                 for op, numbers in calls.items()]
+        script.write_text(script.read_text().replace("case $1 in", "\n".join([*lines, "case $1 in"]), 1))
+
+    def test_wait_survives_failed_checks(self):
+        self.simulate_allocations(["HTTP 503"])
+        # The check after the 503, the one after the pause and the one after the allocation.
+        self.fail_calls(sessions="2 3", status="2 3 5")
+        result = self.invoke("--gpu","A100","--wait")
+        self.assertEqual(result.returncode,0,result.stderr)
+        events = [l for l in self.log.read_text().splitlines() if not l.startswith("retries=")]
+        self.assertEqual(events.count("blip"),5)
+        requests = [i for i,l in enumerate(events) if l.startswith("new ")]
+        self.assertEqual(len(requests),2)
+        self.assertNotIn("blip",[events[i-1] for i in requests])
+        self.assertFalse(any(l.startswith("stop ") for l in events))
+
+    def test_wait_survives_a_lost_connection_during_a_request(self):
+        self.simulate_allocations(["requests.exceptions.ConnectionError: Max retries exceeded"])
+        result = self.invoke("--gpu","A100","--wait")
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(sum(l.startswith("new ") for l in self.log.read_text().splitlines()),2)
+
+    def test_unconfirmed_allocation_is_released(self):
+        self.simulate_allocations(["HTTP 503"])
+        self.fail_calls(sessions="2")
+        result = self.invoke("--gpu","A100")
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn("stop -s cogpu-a100",self.log.read_text())
+
+    def start(self, *args):
+        client = subprocess.Popen(["cogpu", *args], env=self.env, cwd=self.home, text=True,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        def end():
+            client.kill()
+            client.communicate()
+            for pid in self.services("pid"):
+                if not (pid.parent/"done").exists():
+                    os.killpg(int(pid.read_text()), signal.SIGTERM)
+                    self.eventually((pid.parent/"done").exists)
+        self.addCleanup(end)
+        return client
+
+    def eventually(self, ready, seconds=15):
+        end = time.monotonic() + seconds
+        while not ready() and time.monotonic() < end:
+            time.sleep(.05)
+        return ready()
+
+    def services(self, name):
+        return list((self.home/".local/share/cogpu").rglob(f"hub-*/{name}"))
+
+    def pause_until_resumed(self):
+        self.stub("sleep", 'if [[ "$1" -ge 60 ]] 2>/dev/null; then echo "pause $1" >> "$HOME/events"; '
+                           'until [[ -e $HOME/resume ]]; do /bin/sleep .05; done; fi; /bin/sleep .03')
+        self.addCleanup((self.home/"resume").touch)
+
+    def test_lost_client_cancels_the_wait(self):
+        self.simulate_allocations(["HTTP 503"])
+        self.pause_until_resumed()
+        client = self.start("--gpu","A100","--wait")
+        self.assertTrue(self.eventually(lambda: self.log.exists() and "pause 60" in self.log.read_text()))
+        client.kill()
+        client.wait()
+        self.eventually(lambda: self.services("done"), 5)
+        (self.home/"resume").touch()
+        self.assertTrue(self.eventually(lambda: self.services("done")))
+        events = self.log.read_text().splitlines()
+        self.assertEqual(sum(l.startswith("new ") for l in events),1)
+        self.assertFalse((self.home/"cogpu-a100.card").exists())
+
+    def test_lost_client_releases_the_gpu_during_download(self):
+        self.fake_runtime()
+        script = self.home/"bin/colab"
+        script.write_text(script.read_text().replace("else printf 'CC_READY", "else echo polling >> \"$HOME/events\"; echo 'CC_PROGRESS=x|10% 1.0/10.0 GB'; exit\n      printf 'CC_READY"))
+        client = self.start("--gpu","A100")
+        self.assertTrue(self.eventually(lambda: self.log.exists() and "polling" in self.log.read_text()))
+        self.assertTrue((self.home/"cogpu-a100.card").exists())
+        client.kill()
+        client.wait()
+        self.assertTrue(self.eventually(lambda: not (self.home/"cogpu-a100.card").exists()))
+        self.assertTrue(self.eventually(lambda: self.services("done")))
+
+    def test_cancel_during_allocation_releases_the_gpu(self):
+        # Google assigns the GPU first. colab saves its name once the reply arrives.
+        self.fake_runtime()
+        script = self.home/"bin/colab"
+        script.write_text(script.read_text().replace(
+            'new) echo "$5" > "$HOME/$3.card" ;;',
+            'new) echo "$5" > "$HOME/assigned"; /bin/sleep 1; mv "$HOME/assigned" "$HOME/$3.card" ;;'))
+        client = self.start("--gpu","A100","--wait")
+        self.assertTrue(self.eventually((self.home/"assigned").exists))
+        client.send_signal(signal.SIGINT)
+        _, err = client.communicate(timeout=20)
+        self.assertEqual(client.returncode,130,err)
+        self.assertFalse((self.home/"assigned").exists())
+        self.assertFalse((self.home/"cogpu-a100.card").exists())
+        self.assertIn("stop -s cogpu-a100",self.log.read_text())
+
+    def test_second_window_keeps_the_wait_alive(self):
+        self.simulate_allocations(["HTTP 503"])
+        self.pause_until_resumed()
+        first = self.start("--gpu","A100","--wait")
+        self.assertTrue(self.eventually(lambda: self.log.exists() and "pause 60" in self.log.read_text()))
+        second = self.start("--gpu","A100","--wait")
+        self.assertTrue(self.eventually(lambda: len(self.services("client-*"))==2))
+        first.kill()
+        first.wait()
+        time.sleep(1.5)
+        (self.home/"resume").touch()
+        out, err = second.communicate(timeout=15)
+        self.assertEqual(second.returncode,0,err)
+        self.assertIn("--model",out)
+        events = self.log.read_text().splitlines()
+        self.assertEqual(sum(l.startswith("new ") for l in events),2)
+        self.assertFalse(any(l.startswith("stop ") for l in events))
 
     def test_drive_requires_opt_in(self):
         self.fake_runtime()

@@ -34,7 +34,4 @@ Preconditions:
 
 ## Gotchas
 
-- Known failure: `cancel-setup-prompt`. The npm entry point is a Node.js process that dies on Ctrl+C. The shell prompt returns while the GPU is still being released.
-- Known failure: `wait-client-gone`. The owner process does not watch its client before the chat is ready, so it can request a GPU for nobody. It then starts the 15 minute timer.
-- Known failure: `wait-network-blip`. One failed status check ends the whole wait.
 - Run cogpu under an interactive shell, as `Terminal` does. If cogpu itself leads the terminal session, its exit closes the terminal and hides leftover processes.

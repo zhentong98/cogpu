@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
+const { once } = require('node:events');
 const { existsSync, readFileSync } = require('node:fs');
 const path = require('node:path');
 
@@ -53,7 +54,7 @@ function nativeCommand(args, env, run = spawnSync) {
     'then restart PowerShell and run cogpu setup. Colab CLI needs Python 3.12+.');
 }
 
-function main(args) {
+async function main(args) {
   const windows = process.platform === 'win32';
   if (windows && args.length === 1) {
     const flag = args[0];
@@ -81,14 +82,25 @@ function main(args) {
     return 1;
   }
   const [exe, ...argv] = invocation;
-  const result = spawnSync(exe, argv, { stdio: 'inherit', shell: false });
-  if (result.error) console.error('cogpu:', result.error.message);
-  if (wsl && (result.error || result.status === 0xffffffff || result.status === -1)) {
+  let child, status, signal, failure;
+  // Ctrl+C reaches the launcher too. Stay until it has released the GPU.
+  process.on('SIGINT', () => {});
+  // A closed terminal or another program may signal only this process.
+  // On Windows, kill() would end the launcher before it can clean up.
+  if (!windows) for (const name of ['SIGHUP', 'SIGTERM']) process.on(name, () => child.kill(name));
+  try {
+    child = spawn(exe, argv, { stdio: 'inherit', shell: false });
+    [status, signal] = await once(child, 'exit');
+  } catch (error) {
+    failure = error;
+    console.error('cogpu:', error.message);
+  }
+  if (wsl && (failure || status === 0xffffffff || status === -1)) {
     console.error('cogpu: Check wsl.exe -l -v. Install Ubuntu or set COGPU_WSL_DISTRO.');
   }
-  if (windows && result.status === 0xffffffff) return 1;
-  return result.status ?? (result.signal === 'SIGINT' ? 130 : 1);
+  if (windows && status === 0xffffffff) return 1;
+  return status ?? (signal === 'SIGINT' ? 130 : 1);
 }
 
-if (require.main === module) process.exitCode = main(process.argv.slice(2));
+if (require.main === module) main(process.argv.slice(2)).then(code => { process.exitCode = code; });
 module.exports = { command, nativeCommand };

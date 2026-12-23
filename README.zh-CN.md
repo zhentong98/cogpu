@@ -23,7 +23,7 @@
 
 ## 快速开始
 
-macOS 用户请准备好 [Colab CLI](https://github.com/googlecolab/google-colab-cli)、[Claude Code](https://code.claude.com/docs/en/setup)、Git、Python 3.10 以上版本、Bash、curl 和 OpenSSH。下面的命令只安装启动器和检查账号，不申请显卡。
+macOS 用户请准备好 [Colab CLI](https://github.com/googlecolab/google-colab-cli)、[Claude Code](https://code.claude.com/docs/en/setup)、Git、Python 3.12 以上版本、Bash、curl 和 OpenSSH。下面的命令只安装启动器和检查账号，不申请显卡。
 
 ### Windows 原生安装（实验版）
 
@@ -49,7 +49,7 @@ cogpu --version
 cogpu --help
 ```
 
-也可改用 `npm install -g github:zhentong98/cogpu` 安装 GitHub 上的开发版。两种方式都会安装启动器和配套的 Python 模块。仍需自行安装 Colab CLI、Claude Code 和 Python 3.10 以上版本。安装过程不申请显卡。已经用源码安装的用户可用 `type -a cogpu` 检查终端优先使用哪个版本。
+也可改用 `npm install -g github:zhentong98/cogpu` 安装 GitHub 上的开发版。两种方式都会安装启动器和配套的 Python 模块。仍需自行安装 Colab CLI、Claude Code 和 Python 3.12 以上版本。安装过程不申请显卡。已经用源码安装的用户可用 `type -a cogpu` 检查终端优先使用哪个版本。
 
 ### macOS · 从源码安装
 

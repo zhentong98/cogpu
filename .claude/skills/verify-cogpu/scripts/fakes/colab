@@ -73,6 +73,11 @@ elif op == "exec":
         print("CC_ARMED")
     else:
         print(fault("poll") or "CC_READY=43123:" + KEY)
+elif op == "drivemount":
+    log(op=op, name=option("-s"))
+    print("https://example.invalid/drive-consent\nPress Enter after you have granted access... ", end="", flush=True)
+    log(op="enter", line=sys.stdin.readline())
+    print("Credentials propagated. Resuming mount...\nMounted at /content/drive")
 elif op == "stop":
     log(op=op, name=option("-s"))
     (root / ("card-" + option("-s"))).unlink(missing_ok=True)

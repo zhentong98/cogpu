@@ -23,7 +23,7 @@ The default new allocation tries G4, A100, H100 and L4, prioritizing the last su
 
 Ordinary rounds pause for 60 seconds after trying the selected cards. Each card may involve several API calls. [Colab limits vary](https://research.google.com/colaboratory/faq.html). No fixed hourly allocation allowance is assumed. If the allocation command reports HTTP 429, the current round stops. In wait mode, consecutive throttles pause for 2, 4, 8 and then 10 minutes, or longer if the CLI exposes a larger numeric Retry-After value. A 503 can indicate temporary capacity problems. SSH 429 errors are handled separately.
 
-No new round starts if the next delay would reach the deadline. Ctrl+C cancels waiting. After allocation the GPU bills during setup. The wait limit does not cap usage time or change the idle shutdown timer.
+No new round starts if the next delay would reach the deadline. Ctrl+C cancels waiting, and so does closing the last window. If Colab cannot be reached, cogpu checks again until the deadline and requests nothing until it gets an answer. After allocation the GPU bills during setup. The wait limit does not cap usage time or change the idle shutdown timer.
 
 ## Personal defaults
 
@@ -92,6 +92,7 @@ Omit `--once` for continuous monitoring. Ctrl+C in the monitor only closes the m
 | GPU allocated, including setup and authorization | Running |
 | Last chat exits normally | Running for another 15 minutes |
 | Upload still active after 15 minutes | May run for up to 40 minutes total after exit |
+| Computer asleep, offline or powered off, before or during a chat | Runs until 30 minutes without contact, then requests shutdown. Unsaved uploads are lost |
 | `cogpu --stop` | Stops the sole managed VM. With several, select a GPU |
 | `cogpu --stop --all` | Stops all reserved sessions and interrupts uploads |
 

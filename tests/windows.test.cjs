@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
+const { once } = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -35,6 +36,36 @@ test('WSL bootstrap preserves cwd, argv and exit code', {skip: process.platform 
   assert.equal(result.status, 17, result.stderr);
   assert.deepEqual(result.stdout.split('\0'), [__dirname, ...args, '']);
   assert.notEqual(run('/does-not-exist/cogpu').status, 17);
+});
+
+test('Ctrl+C keeps the prompt until cleanup ends, and closing Node ends the launcher', {skip: process.platform === 'win32'}, async t => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cogpu signals '));
+  t.after(() => fs.rmSync(tmp, {recursive: true, force: true}));
+  fs.copyFileSync(path.resolve(__dirname, '../bin/cli.cjs'), path.join(tmp, 'cli.cjs'));
+  fs.writeFileSync(path.join(tmp, 'cogpu'), `
+trap 'sleep .5; echo released; exit 130' INT
+trap 'echo hangup; exit 9' HUP
+trap 'echo terminated; exit 9' TERM
+echo ready
+while :; do sleep .1; done`);
+  // A terminal sends Ctrl+C to the whole process group. A program signals only Node.
+  for (const [signal, group, code, shown] of [['SIGINT', true, 130, 'released'],
+                                              ['SIGHUP', false, 9, 'hangup'], ['SIGTERM', false, 9, 'terminated']]) {
+    const child = spawn(process.execPath, [path.join(tmp, 'cli.cjs')], {detached: true, stdio: ['ignore', 'pipe', 'inherit']});
+    let out = '';
+    child.stdout.on('data', data => { out += data; });
+    const closed = once(child, 'close');
+    try {
+      await once(child.stdout, 'data');
+      process.kill(group ? -child.pid : child.pid, signal);
+      const [status] = await once(child, 'exit');
+      assert.equal(status, code, signal);
+      await closed;
+      assert.equal(out, `ready\n${shown}\n`);
+    } finally {
+      try { process.kill(-child.pid, 'SIGKILL'); } catch {}
+    }
+  }
 });
 
 test('Windows help and version work without a distribution', {skip: process.platform !== 'win32'}, () => {

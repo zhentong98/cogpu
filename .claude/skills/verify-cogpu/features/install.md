@@ -30,5 +30,4 @@ Preconditions:
 
 ## Gotchas
 
-- Known failure on Linux: `source-new-terminal`. `install.sh` writes only `~/.zshrc` unless it runs in WSL with bash. Login shells hide this because Debian and Ubuntu add `~/bin` themselves.
 - This tests the working tree. The published npm version can differ. Install it separately to check a release.

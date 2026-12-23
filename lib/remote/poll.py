@@ -3,6 +3,7 @@ def read_job():
     root = pathlib.Path("/tmp") / os.environ["CC_JOB"]
     if not root.exists():
         return "CC_MISSING"
+    pathlib.Path("/tmp/cogpu.alive").touch()
     if (root/"hardware").exists():
         print("CC_GPU="+(root/"hardware").read_text().splitlines()[0])
     if (root/"graph").exists():

@@ -33,4 +33,4 @@ Preconditions:
 ## Gotchas
 
 - `cogpu setup` and `cogpu login` exist only on Windows. On other systems they exit 1 by design.
-- The guides ask for Python 3.10 or later, but the Colab CLI needs 3.12. Debian 12 ships 3.11, so the documented `pipx` step fails there. This check does not install the Colab CLI and cannot catch it.
+- The Colab CLI needs Python 3.12. Debian 12 ships 3.11, so `pipx install google-colab-cli` fails there. This check does not install the Colab CLI and cannot catch it.
