@@ -424,12 +424,14 @@ class LauncherTests(unittest.TestCase):
             self.assertTrue((directory/"header").is_file())
             yield 1234, Mock(is_alive=lambda: True)
 
-        for reuse, fail in ((False, False), (True, False), (False, True), (True, True)):
+        slow = sp.TimeoutExpired("colab", 45)  # Google can take over 30 seconds to open a connection
+        for reuse, fail, late in ((False, False, 0), (True, False, 0), (False, True, 0), (True, True, 0),
+                                  (True, False, 1), (False, False, 2), (False, False, 3)):
             state = ("ep", "A100", "")
             replies = [["CC_STARTED"], ["CC_ERROR=mock" if fail else "CC_READY=2222:"+"0"*64]]
             if reuse:
-                replies.append(["CC_RESUMED"])
-            replies.append(["CC_ARMED"])
+                replies += [slow]*late + [["CC_RESUMED"]]
+            replies += [slow]*late + [["CC_ARMED"]]
             with patch.object(owner, "state", side_effect=[state if reuse else None, state, state]), \
                     patch.object(owner, "rpc", side_effect=replies) as rpc, \
                     patch("progress.sync_status", return_value="NONE"), patch.object(owner, "pause"), patch.object(owner, "stop") as stop, \
@@ -443,6 +445,10 @@ class LauncherTests(unittest.TestCase):
                         owner.service(*args)
                     self.assertEqual(stop.called, not reuse)
                     hold.assert_not_called()
+                elif late == 3:
+                    with self.assertRaisesRegex(RuntimeError, "立即关闭"):
+                        owner.service(*args)
+                    stop.assert_called_once()
                 else:
                     owner.service(*args)
                     hold.assert_called_once()

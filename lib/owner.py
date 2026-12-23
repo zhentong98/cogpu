@@ -112,6 +112,15 @@ def rpc(name, job, operation, folder=None, **env):
     return result.stdout.splitlines()
 
 
+def confirm(name, job, operation, reply):
+    """Google can take over 30 seconds to open a connection. Resuming and parking are safe to repeat."""
+    for _ in range(3):
+        with contextlib.suppress(RuntimeError, sp.TimeoutExpired):
+            if reply in rpc(name, job, operation):
+                return True
+    return False
+
+
 def cancelled(folder):
     if not chats.clients(folder):
         (folder/"closing").touch()
@@ -409,7 +418,7 @@ def run_service(folder, gpu, wait, drive, model, context, minutes, ui):
                 raise RuntimeError("本机暂时连不上这台机器，或没有找到模型。")
             ui.end()
             if reuse:
-                if "CC_RESUMED" not in rpc(name, job, "resume"):
+                if not confirm(name, job, "resume", "CC_RESUMED"):
                     raise RuntimeError("无法确认旧倒计时已取消，请检查 cogpu status。")
                 ours[:] = [endpoint]
                 ui.note(f"已重新连接 {engine}，并取消旧关机倒计时。")
@@ -424,7 +433,7 @@ def run_service(folder, gpu, wait, drive, model, context, minutes, ui):
         current = state(name)
         if not current or current[0] != endpoint:
             raise RuntimeError("原运行时已不在，跳过保留。")
-        if "CC_ARMED" not in rpc(name, job, "idle"):
+        if not confirm(name, job, "idle", "CC_ARMED"):
             raise RuntimeError("无法确认自动关机任务已启动，改为立即关闭。")
         ours.clear()
         ui.end()
