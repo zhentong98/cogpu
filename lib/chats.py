@@ -288,11 +288,12 @@ def leave(folder, proc, screen=None):
             print(f"还有 {len(others)} 个聊天窗口，继续保留显卡和 SSH。", file=sys.stderr)
             return
         (folder/"closing").touch()
-    if os.name == "nt" and not (folder/"ready").exists() and not (folder/"done").exists():
-        print("正在取消，请等待 Colab 返回申请结果，不要重复按 Ctrl+C。", file=sys.stderr)
-    if os.name != "nt" and not (folder/"ready").exists() and not (folder/"done").exists():
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(int((folder/"pid").read_text()), signal.SIGTERM)
+    if not (folder/"ready").exists() and not (folder/"done").exists():
+        with contextlib.suppress(OSError):  # The terminal may already be closed.
+            print("正在取消，请等待 Colab 返回申请结果，不要重复按 Ctrl+C。", file=sys.stderr)
+        if os.name != "nt":
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(int((folder/"pid").read_text()), signal.SIGTERM)
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     if screen:
         if not screen.ident:
