@@ -525,7 +525,9 @@ allocate() {
       fi
       progress "$step"
       managed=yes
-      if result=$(COLAB_CLI_ASSIGN_RETRIES="$retries" colab new -s "$runtime" --gpu "$card" </dev/null 2>&1); then
+      # colab saves the session name only after Google replies. Let a cancelled
+      # request finish, or cleanup cannot find the GPU it has to release.
+      if result=$(trap '' TERM; COLAB_CLI_ASSIGN_RETRIES="$retries" colab new -s "$runtime" --gpu "$card" </dev/null 2>&1); then
         end_progress
         echo "[显卡] $card 申请成功" >&2
         return 0
