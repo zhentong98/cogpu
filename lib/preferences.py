@@ -69,7 +69,7 @@ def save(settings):
 
 
 def show(settings):
-    model = MODELS.get(settings["model"], settings["model"]+" · 未测试")
+    model = MODELS.get(settings["model"], settings["model"]+models.untested(settings["model"]))
     ctx = settings["context"].upper()
     limit = "256K" if ctx=="AUTO" else ctx
     print("\n  cogpu  /  Settings · 本机设置\n")
@@ -116,10 +116,14 @@ def menu():
         elif choice in ("1","2","3"):
             key = {"1":"model","2":"context","3":"bypass"}[choice]
             values = OPTIONS[key]
-            print("  "+"    ".join(f"[{i}] {value}" for i,value in enumerate(values,1)))
+            if key=="model":
+                values += models.TRIED
+            print("  "+("\n  " if key=="model" else "    ").join(f"[{i}] {value}" for i,value in enumerate(values,1)))
             if key=="model":
                 print("  或输入 Hugging Face 的 GGUF 模型 / Or a GGUF model: owner/name")
             value = input("  选择 / Select > ").strip()
+            if value in {str(i) for i in range(1,len(values)+1)}:
+                value = values[int(value)-1]
             if key=="model" and "/" in value:
                 try:
                     draft[key] = models.check(value)["model"]
@@ -129,8 +133,6 @@ def menu():
             value = value.lower()
             if value in values:
                 draft[key]=value
-            elif value in {str(i) for i in range(1,len(values)+1)}:
-                draft[key]=values[int(value)-1]
             elif value:
                 print("  Invalid choice · 无效选项")
 

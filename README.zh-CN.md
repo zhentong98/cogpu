@@ -98,7 +98,10 @@ cogpu --status
 | --- | --- | ---: |
 | `cogpu` 或 `cogpu --normal` | Qwen4 社区 AWQ 量化版，vLLM | 45.5 GB |
 | `cogpu --atomic` | AtomicChat 社区 GGUF 修改版，llama.cpp | 36.3 GB |
-| `cogpu --model 作者/模型` | Hugging Face 上任意公开的 GGUF 模型，llama.cpp，未测试 | 用 `cogpu check` 查看 |
+| `cogpu --model unsloth/Qwen3.8-27B-GGUF` | Qwen3.8 27B，llama.cpp | 17.5 GB |
+| `cogpu --model google/gemma-4-26B-A4B-it-qat-q4_0-gguf` | Gemma 4 26B，llama.cpp | 15.6 GB |
+| `cogpu --model ggml-org/gpt-oss-20b-GGUF` | gpt-oss 20B，llama.cpp | 12.1 GB |
+| `cogpu --model 作者/模型` | Hugging Face 上其他公开的 GGUF 模型，llama.cpp，未测试 | 用 `cogpu check` 查看 |
 
 **其他模型** · 先运行 `cogpu check unsloth/Qwen3.8-27B-GGUF`，免费查看下载大小，以及 A100、L4 装不装得下。它不会申请显卡，也不能保证模型能正常聊天或改文件。详见[其他模型](docs/zh-CN/usage.md#其他模型)。
 
@@ -124,7 +127,7 @@ cogpu --status
 
 同一张卡可以开多个聊天，共用一个模型。不同卡可以跑不同模型。请将 `cogpu`、`cogpu-a100`、`cogpu-g4`、`cogpu-h100` 和 `cogpu-l4` 这些会话名留给启动器。
 
-A100 和 L4 已在 macOS 上完成 Claude Code 对话。OpenCode 和 Codex 只用本机的小型 Qwen 测过，尚未在 Colab 上配合 Qwen4 测试。Linux 和 Windows 用模拟的 Google 和显卡测试。G4、H100、真实多卡并行和跨机器云盘恢复仍待验证。自动测试只用本地模拟环境，不申请 Colab 显卡。
+A100 和 L4 已在 macOS 上完成 Claude Code 对话。OpenCode、Codex 和控制网页已在 A100 上配合 Qwen4 实测。表中另外三个模型已在 L4 上用三种聊天工具实测。Linux 和 Windows 用模拟的 Google 和显卡测试。G4、H100、真实多卡并行和跨机器云盘恢复仍待验证。自动测试只用本地模拟环境，不申请 Colab 显卡。
 
 ## 文档导航
 

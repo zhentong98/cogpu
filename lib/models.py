@@ -10,6 +10,9 @@ import urllib.request
 
 NORMAL = "qwen4:35b-a3b"
 ATOMIC = "qwen4-atomic"
+# Each fixed a small program on a Colab L4 with Claude Code, OpenCode and Codex.
+TRIED = ("unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M", "google/gemma-4-26B-A4B-it-qat-q4_0-gguf:Q4_0",
+         "ggml-org/gpt-oss-20b-GGUF:MXFP4")
 FOLDER = Path.home()/".local/share/cogpu/models"
 NAME = re.compile(r"[\w.-]+/[\w.-]+(:[\w.-]+)?", re.ASCII)
 QUANT = re.compile(r"(?:UD-)?(?:I?Q\d(?:_[A-Z0-9]+)*|MXFP4|BF16|F16|F32)(?![A-Z0-9])", re.IGNORECASE)
@@ -31,7 +34,11 @@ def flag(model):
 
 
 def title(model):
-    return {NORMAL: "原版 Qwen4 · vLLM", ATOMIC: "AtomicChat · llama.cpp"}.get(model, model+" · llama.cpp · 未测试")
+    return {NORMAL: "原版 Qwen4 · vLLM", ATOMIC: "AtomicChat · llama.cpp"}.get(model, model+" · llama.cpp"+untested(model))
+
+
+def untested(model):
+    return "" if model in TRIED else " · 未测试"
 
 
 def fit(size, card):
@@ -147,6 +154,7 @@ def report(spec):
     lines = [f"模型  {spec['model']}",
              f"下载  {spec['size']/1e9:.1f} GB，{'可以看图' if spec['projector'] else '只支持文字'}",
              *(f"{card:<5} {words[fit(spec['size'], card)]}（估算）" for card in ("A100", "L4")),
+             "状态  已在 Colab L4 上试过聊天和改文件。" if spec["model"] in TRIED else
              "状态  未测试。这里只核对格式和大小，不保证能正常聊天或改文件。"]
     if any(fit(spec["size"], card) != "no" for card in ("A100", "L4")):
         lines.append(f"使用  cogpu --model {spec['model']}（会申请显卡并计费）")

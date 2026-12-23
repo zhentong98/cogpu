@@ -106,7 +106,10 @@ Check `colab sessions` if the account still shows active assignments. The launch
 | --- | --- | --- |
 | `cogpu` or `cogpu --normal` | Qwen4 35B-A3B community AWQ build with vLLM | 45.5 GB |
 | `cogpu --atomic` | AtomicChat community GGUF with llama.cpp and Repair-LoRA | 36.3 GB |
-| `cogpu --model OWNER/NAME` | Any public GGUF model on Hugging Face with llama.cpp, untested | Shown by `cogpu check` |
+| `cogpu --model unsloth/Qwen3.8-27B-GGUF` | Qwen3.8 27B with llama.cpp | 17.5 GB |
+| `cogpu --model google/gemma-4-26B-A4B-it-qat-q4_0-gguf` | Gemma 4 26B with llama.cpp | 15.6 GB |
+| `cogpu --model ggml-org/gpt-oss-20b-GGUF` | gpt-oss 20B with llama.cpp | 12.1 GB |
+| `cogpu --model OWNER/NAME` | Any other public GGUF model on Hugging Face with llama.cpp, untested | Shown by `cogpu check` |
 
 **Other models** · Run `cogpu check unsloth/Qwen3.8-27B-GGUF` first. It shows the download size and whether the model should fit an A100 or L4, without requesting a GPU. It cannot tell whether the model chats or edits files well. See [other models](docs/en/usage.md#other-models).
 
@@ -132,7 +135,7 @@ A new A100 running AtomicChat defaults to **256K per chat** with two slots. Othe
 
 Multiple chats can share one model. A different GPU can run a different model. Reserve the names `cogpu`, `cogpu-a100`, `cogpu-g4`, `cogpu-h100` and `cogpu-l4` for this tool. It manages and can terminate sessions with these names.
 
-A100 and L4 have completed Claude Code conversations from macOS. OpenCode and Codex have been tested with a small local Qwen, not yet with Qwen4 on Colab. Linux and Windows are tested with stand-ins for Google and the GPU. G4, H100, simultaneous live GPUs and cross-runtime Drive restores still need validation. CI uses local fixtures and does not allocate GPUs.
+A100 and L4 have completed Claude Code conversations from macOS. OpenCode, Codex and the control page have run Qwen4 on an A100. The three other listed models have run on an L4 in all three tools. Linux and Windows are tested with stand-ins for Google and the GPU. G4, H100, simultaneous live GPUs and cross-runtime Drive restores still need validation. CI uses local fixtures and does not allocate GPUs.
 
 ## Documentation
 

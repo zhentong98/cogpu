@@ -72,7 +72,17 @@ cogpu --wait -- -p '你好' --no-session-persistence
 
 ## 其他模型
 
-Hugging Face 上公开的 GGUF 模型都可以试，用 llama.cpp 运行。只有内置的两个模型经过测试。先检查，再使用：
+Hugging Face 上公开的 GGUF 模型都可以试，用 llama.cpp 运行。下面三个已在 L4 上用 Claude Code、OpenCode 和 Codex 各修好过一个小程序，可在 `cogpu settings` 里直接选，还没有在 A100 上测过。其他模型未测试。
+
+| 模型 | 版本 | 下载 |
+| --- | --- | ---: |
+| `unsloth/Qwen3.8-27B-GGUF` | `UD-Q4_K_M` | 17.5 GB |
+| `google/gemma-4-26B-A4B-it-qat-q4_0-gguf` | `Q4_0` | 15.6 GB |
+| `ggml-org/gpt-oss-20b-GGUF` | `MXFP4` | 12.1 GB |
+
+gpt-oss 开头常会写错格式，被 llama.cpp 拒绝。这时 cogpu 会自动重新请求，前后最多五次。
+
+先检查，再使用：
 
 ```sh
 cogpu check unsloth/Qwen3.8-27B-GGUF

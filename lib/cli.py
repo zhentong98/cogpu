@@ -99,7 +99,8 @@ def use_model(opt):
         raise RuntimeError(f"{opt.model} 有 {spec['size']/1e9:.1f} GB，{'、'.join(cards)} 装不下。请换一个更小的版本。")
     if opt.gpu == "auto" and len(usable) < len(cards):
         opt.gpu, = usable
-    print(f"{opt.model} 未经测试，可能无法正常聊天或改文件。下载 {spec['size']/1e9:.1f} GB。", file=sys.stderr)
+    warning = "未经测试，可能无法正常聊天或改文件。" if models.untested(opt.model) else ""
+    print(f"{opt.model} {warning}下载 {spec['size']/1e9:.1f} GB。", file=sys.stderr)
 
 
 def show_status(name, current):

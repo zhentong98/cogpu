@@ -27,6 +27,11 @@ class MenuTests(TestCase):
         with self.assertRaises(ValueError):
             preferences.validate({**preferences.DEFAULTS, "model": "a/b c"})
 
+    def test_tested_models_can_be_picked_by_number(self):
+        for number, name in enumerate(preferences.models.TRIED, 3):
+            with patch.object(preferences.models, "check", side_effect=lambda value: {"model": value}):
+                self.run_menu(["1", str(number), "s"]).assert_called_once_with({**preferences.DEFAULTS, "model": name})
+
     def test_cancel_and_reset(self):
         self.run_menu(["1","2","q"]).assert_not_called()
         self.run_menu(["3","on","s","no","s"]).assert_called_once_with(preferences.DEFAULTS)

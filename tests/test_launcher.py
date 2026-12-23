@@ -219,6 +219,14 @@ class LauncherTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "L4 装不下"):
                         cli.use_model(opt)
 
+    def test_only_models_without_a_live_test_are_called_untested(self):
+        for name in models.TRIED:
+            with patch.object(models, "load", return_value=dict(model=name, size=12e9)), redirect_stderr(StringIO()) as shown:
+                cli.use_model(cli.options(["--model", name]))
+            self.assertNotIn("未经测试", shown.getvalue())
+            self.assertNotIn("未测试", models.title(name))
+        self.assertIn("未测试", models.title("org/Other-GGUF:Q4_0"))
+
     def test_failed_usage_query_says_how_to_log_in(self):
         with patch.object(cli.doctor, "check"), patch.object(cli.runtimes, "inventory", return_value={}), \
                 patch.object(cli.sp, "call", return_value=7), redirect_stdout(StringIO()), \

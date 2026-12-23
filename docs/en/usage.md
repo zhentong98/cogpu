@@ -35,7 +35,17 @@ The page is only reachable from this computer and needs the key in that address,
 
 ## Other models
 
-Any public GGUF model on Hugging Face can run with llama.cpp. Only the two built-in models have been tested. Check a model first:
+Any public GGUF model on Hugging Face can run with llama.cpp. These three each fixed a small program on an L4 with Claude Code, OpenCode and Codex, and are listed in `cogpu settings`. They have not run on an A100. Others are untested.
+
+| Model | Version | Download |
+| --- | --- | ---: |
+| `unsloth/Qwen3.8-27B-GGUF` | `UD-Q4_K_M` | 17.5 GB |
+| `google/gemma-4-26B-A4B-it-qat-q4_0-gguf` | `Q4_0` | 15.6 GB |
+| `ggml-org/gpt-oss-20b-GGUF` | `MXFP4` | 12.1 GB |
+
+gpt-oss often opens an answer in a format that llama.cpp rejects. cogpu then asks again, for up to five tries in all.
+
+Check a model first:
 
 ```sh
 cogpu check unsloth/Qwen3.8-27B-GGUF
