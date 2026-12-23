@@ -1,5 +1,5 @@
 # Drives cogpu.cmd in a real Windows console. No Google login and no GPU.
-# Known product failures make this workflow fail. It is not a merge requirement.
+# It is not a merge requirement.
 name: verify windows
 on:
   workflow_dispatch:

@@ -34,5 +34,5 @@ Preconditions:
 
 ## Gotchas
 
-- Known failure: `cancel-download-prompt`, as on macOS and Linux.
+- `allocate-lost-reply` assumes that Colab still knows the session name. The real CLI saves the name only after Google replies, so a lost reply can leave a GPU listed as `[?]` that cogpu cannot see.
 - The machine is Windows Server 2025 with Node.js and Python already installed. It does not cover Windows 11, notifications or Google login.
