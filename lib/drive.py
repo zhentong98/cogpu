@@ -37,7 +37,3 @@ def mount(name):
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
         translate(child.stdout, lambda line: print(line, file=sys.stderr, flush=True))
         return child.wait()
-
-
-if __name__ == "__main__":
-    sys.exit(mount(sys.argv[1]))

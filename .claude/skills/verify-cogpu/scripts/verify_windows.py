@@ -308,7 +308,7 @@ def cancel_output(new):
     # Start the client without Node.js, which ends it on Ctrl+C before it can print.
     user = new("cancel-output")
     user.fault("poll", *[LOADING] * 99)
-    launcher = Path(user.env["PATH"].split(os.pathsep)[0]) / "node_modules/@chentong98/cogpu/lib/windows.py"
+    launcher = Path(user.env["PATH"].split(os.pathsep)[0]) / "node_modules/@chentong98/cogpu/lib/cli.py"
     console = user.console(f'& "{user.env["COGPU_PYTHON"]}" -B -X utf8 "{launcher}" --gpu L4')
     wait(lambda: "1.0 / 10.0 GB" in console.text)
     console.mark = len(console.text)

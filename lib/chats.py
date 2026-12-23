@@ -4,12 +4,11 @@ import http.client
 import json
 import os
 from pathlib import Path
-import signal
 import re
+import signal
 import subprocess as sp
 import sys
 import tempfile
-import threading
 import time
 
 if __package__:
@@ -25,8 +24,13 @@ SESSION = os.environ.get("COGPU_RUNTIME","cogpu")
 HOME = runtimes.directory(SESSION)
 ACTIVE = HOME/"active"
 SELF = Path(__file__).resolve()
-LAUNCHER = SELF.parents[1]/"bin/cogpu"
 CONTACT = 60  # The remote watchdog releases a GPU after 30 minutes without contact.
+
+
+def use(name):
+    global SESSION, HOME, ACTIVE
+    SESSION, HOME = name, runtimes.directory(name)
+    ACTIVE = HOME/"active"
 
 
 @contextlib.contextmanager
@@ -63,13 +67,20 @@ def active():
     return None
 
 
-def hold(folder, tmp, gpu, model=None):
+def stop():
+    """Tell the current owner that its GPU is about to be released."""
+    with gate():
+        folder = active()
+        if folder:
+            (folder/"closing").touch()
+            (folder/"stopping").touch()
+
+
+def hold(folder, tmp, gpu, model):
     with gate():
         if active() != folder:
             return 1
-        # A service started before the upgrade still has a two-field reader.
-        ready = f"{tmp} {gpu}" if model is None else f"{tmp} {gpu} {model}"
-        (folder/"ready.new").write_text(ready)
+        (folder/"ready.new").write_text(f"{tmp} {gpu} {model}")
         (folder/"ready.new").replace(folder/"ready")
     contact = time.monotonic()
     while True:
@@ -87,33 +98,6 @@ def hold(folder, tmp, gpu, model=None):
     return 0
 
 
-def old_bridge():
-    # Before upgrade, a single window owned the SSH connection directly.
-    # Recognize only this user's existing loopback connection. Never launch
-    # a competing bridge or stop the old owner's service.
-    if os.name == "nt":
-        return None
-    import pwd
-    if HOME != Path(pwd.getpwuid(os.getuid()).pw_dir)/".local/share/cogpu":
-        return None
-    result = sp.run(["ps", "-U", str(os.getuid()), "-o", "args="],
-                    text=True, capture_output=True, timeout=5)
-    prefix = str(SELF.parent/"ssh_bridge.py")
-    for line in result.stdout.splitlines():
-        if prefix not in line:
-            continue
-        rest = line.split(prefix,1)[1].strip().split()
-        if len(rest)!=5 or rest[1]!="cogpu":
-            continue
-        folder = Path(rest[0])
-        if not re.fullmatch(r"/tmp/cogpu\.[A-Za-z0-9]+",str(folder)):
-            continue
-        if folder.is_dir() and not folder.is_symlink() and folder.stat().st_uid == os.getuid():
-            if (folder/"header").is_file() and (folder/"port").is_file() and alive(rest[-1]):
-                return folder
-    return None
-
-
 def check_gpu(gpu, wait, actual):
     target = gpu if gpu != "auto" else "G4 或 A100"
     if (gpu != "auto" and gpu != actual) or (
@@ -123,29 +107,10 @@ def check_gpu(gpu, wait, actual):
 
 
 def ready_info(folder):
-    if os.name == "nt":
-        fields = (folder/"ready").read_text().rsplit(" ", 2)
-        if len(fields) != 3:
-            raise RuntimeError("Invalid Windows connection metadata")
-        tmp, gpu, model = fields
-        return tmp, gpu, [model]
-    tmp, gpu, *models = (folder/"ready").read_text().split()
-    if models:
-        return tmp, gpu, models
-    # An older owner still reads two fields. Probe without modifying its file.
-    root = Path(tmp)
-    if not re.fullmatch(r"/tmp/cogpu\.[A-Za-z0-9]+",tmp) or root.is_symlink() or root.stat().st_uid != os.getuid():
-        raise RuntimeError("旧连接目录无效，已保留原窗口。")
-    port = int((root/"port").read_text())
-    header = (root/"header").read_text().strip()
-    if not 1 <= port <= 65535 or not re.fullmatch(r"X-CC-Session: [0-9a-f]{64}",header):
-        raise RuntimeError("无法验证旧连接。")
-    info = model_info(port, header)
-    if info.get("id") in ("qwen4:35b-a3b","qwen4-atomic"):
-        return tmp, gpu, [info["id"]]
-    raise RuntimeError("旧连接没有返回唯一的已知模型，已保留原窗口。")
-
-
+    fields = (folder/"ready").read_text().rsplit(" ", 2)
+    if len(fields) != 3:
+        raise RuntimeError("无法核对原窗口的连接。请先退出旧窗口。")
+    return fields
 def model_info(port, header):
     conn = http.client.HTTPConnection("127.0.0.1",port,timeout=5)
     try:
@@ -175,39 +140,17 @@ def context_limit(model, port, header):
 
 
 def check_join(folder, gpu, wait, model):
-    ready = folder/"ready"
-    request = folder/"request"
-    selected = []
-    actual = None
-    planned = mode = None
-    if ready.exists():
-        _, actual, selected = ready_info(folder)
-    elif request.exists():
-        planned, mode, *selected = request.read_text().split()
-        if (folder/"hardware").exists():
-            actual = (folder/"hardware").read_text().strip()
-    elif gpu != "auto" or wait == "yes":
-        # An older owner has no request metadata. Only query its runtime.
-        try:
-            probe = sp.run(["colab","status","-s",SESSION], stdin=sp.DEVNULL,
-                           capture_output=True, text=True, timeout=6)
-            match = re.search(r"Hardware:\s*([A-Za-z0-9_-]+)", probe.stdout)
-            if probe.returncode == 0 and match:
-                actual = match[1]
-        except sp.TimeoutExpired:
-            pass
-    if actual:
-        check_gpu(gpu, wait, actual)
-    elif planned and planned != "auto":
+    planned, mode, selected = (folder/"request").read_text().split()
+    if (folder/"hardware").exists():
+        check_gpu(gpu, wait, (folder/"hardware").read_text().strip())
+    elif planned != "auto":
         check_gpu(gpu, wait, planned)
-    elif gpu != "auto" or (wait == "yes" and (not planned or mode != "yes")):
+    elif gpu != "auto" or (wait == "yes" and mode != "yes"):
         target = gpu if gpu != "auto" else "G4 或 A100"
         raise RuntimeError(f"原窗口还在选卡，无法保证拿到 {target}。没有另开申请，请查看原窗口。")
-    if not selected:
-        raise RuntimeError("旧连接无法确认模型，请先查看原窗口。")
-    if selected != [model]:
-        hint = "cogpu --atomic" if selected[0]=="qwen4-atomic" else "cogpu --normal"
-        raise RuntimeError(f"其他窗口正在使用 {selected[0]}。请用 {hint} 加入，原窗口不受影响。")
+    if selected != model:
+        hint = "cogpu --atomic" if selected == "qwen4-atomic" else "cogpu --normal"
+        raise RuntimeError(f"其他窗口正在使用 {selected}。请用 {hint} 加入，原窗口不受影响。")
 
 
 class ServiceClosing(RuntimeError):
@@ -222,30 +165,20 @@ def register(gpu, wait, drive, model, context="auto", wait_minutes="60"):
         owner = folder is None
         proc = None
         if owner:
-            legacy = old_bridge()
-            if legacy is not None:
-                return legacy, "legacy"
             folder = Path(tempfile.mkdtemp(prefix="hub-", dir=HOME))
             (folder/"request").write_text(f"{gpu} {wait} {model}")
-            # The Windows owner cancels as soon as it finds no live client.
+            # The owner cancels as soon as it finds no live client.
             (folder/f"client-{os.getpid()}").touch()
-            args = ["/bin/bash", str(LAUNCHER), "--gpu", gpu, "--model", model, "--context", context]
-            env = dict(os.environ, COGPU_SERVICE=str(folder), COGPU_RUNTIME=SESSION)
-            if os.name == "nt":
-                args = [sys.executable, "-B", "-X", "utf8", str(SELF.with_name("windows.py")),
-                        "--service", gpu, wait, drive, model, context, wait_minutes]
-                env["COGPU_LIVE"] = "1" if live_console(sys.stderr) else ""
-            elif wait == "yes":
-                args.extend(["--wait",wait_minutes])
-            if drive == "yes" and os.name != "nt":
-                args.append("--drive")
+            args = [sys.executable, "-B", "-X", "utf8", str(SELF.with_name("owner.py")),
+                    gpu, wait, drive, model, context, wait_minutes]
+            env = dict(os.environ, COGPU_SERVICE=str(folder), COGPU_RUNTIME=SESSION,
+                       COGPU_LIVE="1" if live_console(sys.stderr) else "")
+            # Closing a window ends every process in its console or session. The owner gets its own,
+            # where it cannot reach this window, so follow() shows its output and runs its prompt.
+            detach = ({"creationflags": sp.CREATE_NEW_PROCESS_GROUP | sp.CREATE_NO_WINDOW}
+                      if os.name == "nt" else {"start_new_session": True})
             with (folder/"startup").open("wb") as logs:
-                # Closing a Windows console ends every process in it. The owner gets a hidden one,
-                # where it cannot reach this window, so follow() shows its output and runs its prompt.
-                proc = sp.Popen(args, env=env, stdin=None, stdout=logs,
-                                stderr=None if os.name != "nt" and sys.stderr.isatty() else logs,
-                                **({"creationflags": sp.CREATE_NEW_PROCESS_GROUP | sp.CREATE_NO_WINDOW}
-                                   if os.name == "nt" else {"start_new_session": True}))
+                proc = sp.Popen(args, env=env, stdin=sp.DEVNULL, stdout=logs, stderr=logs, **detach)
             (folder/"pid").write_text(str(proc.pid))
             ACTIVE.write_text(folder.name)
         else:
@@ -254,8 +187,7 @@ def register(gpu, wait, drive, model, context="auto", wait_minutes="60"):
     return folder, proc
 
 
-def follow(file, done, proc=None, seen=None):
-    seen = [0] if seen is None else seen
+def follow(file, done, proc, seen):
     while True:
         ended = done.exists() or (file.parent/"done").exists() or (proc is not None and proc.poll() is not None)
         prompt = proc and (file.parent/"mount").exists()
@@ -280,26 +212,22 @@ def follow(file, done, proc=None, seen=None):
         time.sleep(.2)
 
 
-def leave(folder, proc, screen=None):
+def leave(folder, proc, seen):
     with gate():
         (folder/f"client-{os.getpid()}").unlink(missing_ok=True)
         others = clients(folder)
         if others:
             print(f"还有 {len(others)} 个聊天窗口，继续保留显卡和 SSH。", file=sys.stderr)
             return
+        if not proc:  # Another window started the owner. Show only what it says from now on.
+            seen[0] = (folder/"startup").stat().st_size
         (folder/"closing").touch()
     if not (folder/"ready").exists() and not (folder/"done").exists():
         with contextlib.suppress(OSError):  # The terminal may already be closed.
             print("正在取消，请等待 Colab 返回申请结果，不要重复按 Ctrl+C。", file=sys.stderr)
-        if os.name != "nt":
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(int((folder/"pid").read_text()), signal.SIGTERM)
     signal.signal(signal.SIGINT, signal.SIG_IGN)
-    if screen:
-        if not screen.ident:
-            screen.start()
-        screen.join()
-    follow(folder/"result", folder/"done", proc)
+    follow(folder/"startup", folder/"done", proc, seen)
+    follow(folder/"result", folder/"done", proc, [0])
     if proc is not None:
         proc.wait()
     with gate():
@@ -361,7 +289,7 @@ def select_session(cards, gpu, wait, model):
             if not alive((hub/"pid").read_text()):
                 continue
             if (hub/"ready").exists():
-                if ready_info(hub)[2] == [model]:
+                if ready_info(hub)[2] == model:
                     return name
             elif (hub/"request").read_text().split()[2] == model and not waiting:
                 waiting = name
@@ -371,7 +299,6 @@ def select_session(cards, gpu, wait, model):
 
 
 def chat(gpu, wait, drive, model, context, wait_minutes, *args):
-    global SESSION, HOME, ACTIVE
     print("正在核对现有显卡…",file=sys.stderr)
     requested = gpu
     deadline = time.monotonic() + min(130, int(wait_minutes)*60)
@@ -380,9 +307,7 @@ def chat(gpu, wait, drive, model, context, wait_minutes, *args):
         try:
             with runtimes.routing():
                 cards = runtimes.inventory()
-                SESSION = select_session(cards, gpu, wait, model)
-                HOME = runtimes.directory(SESSION)
-                ACTIVE = HOME/"active"
+                use(select_session(cards, gpu, wait, model))
                 if gpu=="auto" and SESSION!="cogpu":
                     gpu = cards[SESSION]
                 if SESSION not in cards and cards:
@@ -402,11 +327,7 @@ def chat(gpu, wait, drive, model, context, wait_minutes, *args):
                 if time.monotonic() >= deadline:
                     raise RuntimeError("旧请求尚未结束，已停止等待。请运行 cogpu status。")
                 time.sleep(.5)
-    if proc == "legacy":
-        raise RuntimeError("旧连接无法确认模型，请先退出旧窗口。")
-    seen, screen = [0], None
-    if proc and os.name == "nt":
-        screen = threading.Thread(target=follow, args=(folder/"startup", folder/"done", proc, seen), daemon=True)
+    seen = [0]
     try:
         if proc is None and not (folder/"ready").exists():
             print(f"正在等原窗口准备 {cards.get(SESSION,gpu)} · {model}。进度请看原窗口，不会重复申请。", file=sys.stderr)
@@ -415,32 +336,9 @@ def chat(gpu, wait, drive, model, context, wait_minutes, *args):
             raise RuntimeError("无法启动共享服务。")
         tmp, actual, selected = ready_info(folder)
         check_gpu(gpu, wait, actual)
-        if selected != [model]:
+        if selected != model:
             raise RuntimeError("无法核对当前模型，请检查原窗口。")
         print(f"已连接 {actual}，正在打开 Claude Code。",file=sys.stderr)
-        if screen:
-            screen.start()
         return run_client(tmp, model, args, context if actual == "A100" else "auto")
     finally:
-        leave(folder, proc, screen)
-
-
-if __name__ == "__main__":
-    try:
-        if sys.argv[1]=="stop":
-            with gate():
-                folder=active()
-                if folder:
-                    (folder/"closing").touch()
-                    (folder/"stopping").touch()
-                    if os.name != "nt" and not (folder/"ready").exists():
-                        with contextlib.suppress(ProcessLookupError):
-                            os.killpg(int((folder/"pid").read_text()),signal.SIGTERM)
-            sys.exit(0)
-        if sys.argv[1]=="hold":
-            sys.exit(hold(Path(sys.argv[2]),*sys.argv[3:]))
-        sys.exit(chat(*sys.argv[1:]))
-    except KeyboardInterrupt:
-        sys.exit(130)
-    except (OSError,RuntimeError,sp.TimeoutExpired) as exc:
-        sys.exit("cogpu: "+str(exc))
+        leave(folder, proc, seen)

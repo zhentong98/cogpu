@@ -13,6 +13,47 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 
 
+# Pauses take 30 ms and move the clock to their end. A file named hold makes the long ones wait.
+FAST_PAUSES = """
+import os, sys, time
+real_sleep, real_clock, skipped, seen = time.sleep, time.monotonic, 0, set()
+home = os.environ["HOME"]
+def sleep(seconds):
+    global skipped
+    caller = sys._getframe(1)
+    if caller.f_code.co_name != "pause":
+        return real_sleep(seconds)
+    pause = caller.f_locals
+    if pause["seconds"] >= 60:
+        if id(caller) not in seen:
+            seen.add(id(caller))
+            with open(home + "/events", "a") as log:
+                print("pause", pause["seconds"], file=log)
+        if os.path.exists(home + "/hold"):
+            return real_sleep(.05)
+        seen.discard(id(caller))
+    real_sleep(.03)
+    skipped += max(0, pause["end"] - time.monotonic())
+time.sleep, time.monotonic = sleep, lambda: real_clock() + skipped
+"""
+GATEWAY = """
+import http.server, json, os, sys
+class Gateway(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+    def do_GET(self):
+        known = self.headers.get("X-CC-Session") == "0"*64
+        atomic = "CC_MODEL=qwen4-atomic" in open(os.environ["HOME"] + "/events").read()
+        model = {"data": [{"id": "qwen4-atomic" if atomic else "qwen4:35b-a3b"}]}
+        self.send_response(200 if known else 403)
+        self.end_headers()
+        self.wfile.write(b"NONE" if self.path == "/cc-sync" else json.dumps(model).encode())
+forward = sys.argv[sys.argv.index("-L") + 1].split(":")
+assert forward[2:] == ["127.0.0.1", "43123"]
+http.server.HTTPServer(("127.0.0.1", int(forward[1])), Gateway).serve_forever()
+"""
+
+
 class LauncherTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -55,7 +96,7 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(package["name"], "@chentong98/cogpu")
         files = {entry["path"] for entry in package["files"]}
         self.assertEqual({f for f in files if f.startswith("lib/") and f.count("/")==1},
-                         {f"lib/{module}.py" for module in ("chats","metrics","monitor","preferences","runtimes","ssh_bridge","ssh_recovery","windows","doctor","progress","drive")})
+                         {f"lib/{module}.py" for module in ("chats","metrics","monitor","preferences","runtimes","ssh_bridge","ssh_recovery","cli","owner","doctor","progress","drive")})
         self.assertTrue({"bin/cogpu", "bin/cli.cjs", "bin/help.txt", "bin/gpu.txt", "LICENSE", "package.json"} <= files)
         self.assertFalse(any(f.startswith(("tests/",".github/")) for f in files))
         npm("install", "-g", "--prefix", str(prefix), str(self.home/package["filename"]))
@@ -107,7 +148,8 @@ class LauncherTests(unittest.TestCase):
         self.assertFalse(self.log.exists())
 
     def fake_runtime(self):
-        self.stub("sleep", "/bin/sleep 0.04")
+        (self.home/"sitecustomize.py").write_text(FAST_PAUSES)
+        self.env["PYTHONPATH"] = str(self.home)
         self.stub("colab", r"""
 echo "$*" >> "$HOME/events"
 case $1 in
@@ -142,21 +184,8 @@ case $1 in
 esac
 """)
         self.stub("ssh-keygen", 'exit 0')
-        self.stub("ssh", r"""
-echo "ssh $*" >> "$HOME/events"
-exec /bin/sleep 20
-""")
-        self.stub("curl", r"""
-grep -q 'ssh .*127.0.0.1:.*:127.0.0.1:43123' "$HOME/events" || exit 1
-case "$*" in
-  */v1/models*)
-    if grep -q CC_MODEL=qwen4-atomic "$HOME/events"; then
-      echo '{"data":[{"id":"qwen4-atomic"}]}' > "${!#}"
-    else echo '{"data":[{"id":"qwen4:35b-a3b"}]}' > "${!#}"; fi ;;
-  */cc-sync*) echo NONE ;;
-  *) exit 1 ;;
-esac
-""")
+        self.stub("ssh", 'echo "ssh $*" >> "$HOME/events"\nexec python3 "$HOME/gateway.py" "$@"')
+        (self.home/"gateway.py").write_text(GATEWAY)
         self.stub("claude", r"""
 [[ $1 == --model && $2 == qwen4:35b-a3b && $3 == -p && $4 == "a b" ]]
 [[ -z $ANTHROPIC_API_KEY && $ANTHROPIC_AUTH_TOKEN == vllm ]]
@@ -217,17 +246,16 @@ echo OK
     def test_status_shows_only_matching_bridge_state(self):
         self.fake_runtime()
         (self.home/"cogpu.card").write_text("A100")
-        monitor = self.home/".local/share/cogpu/monitor"
-        # Use the launcher's exact path format. Python tempfile names can contain
-        # underscores, which the bridge intentionally rejects.
-        folder = subprocess.check_output(["mktemp", "-d", "/tmp/cogpu.XXXXXXXX"], text=True).strip()
-        self.addCleanup(Path(folder).rmdir)
-        self.addCleanup((Path(folder)/"ssh-state").unlink, missing_ok=True)
-        (Path(folder)/"ssh-state").write_text("SSH retry 429\n")
-        monitor.write_text(f"mock-cogpu {folder}")
-        self.assertIn("SSH retry 429",self.invoke("--status").stdout)
-        monitor.write_text(f"previous {folder}")
-        self.assertNotIn("SSH retry 429",self.invoke("--status").stdout)
+        root = self.home/".local/share/cogpu"
+        folder = root/"hub-test/tunnel"
+        folder.mkdir(parents=True)
+        (folder/"ssh-state").write_text("SSH retry 429\n")
+        other = self.home/"hub-other/tunnel"
+        other.mkdir(parents=True)
+        (other/"ssh-state").write_text("SSH retry 429\n")
+        for value, shown in ((f"mock-cogpu {folder}", True), (f"previous {folder}", False), (f"mock-cogpu {other}", False)):
+            (root/"monitor").write_text(value)
+            self.assertEqual("SSH retry 429" in self.invoke("--status").stdout, shown)
 
     def test_settings_are_local_and_resettable(self):
         self.stub("colab", 'touch "$HOME/events"; exit 1')
@@ -349,7 +377,6 @@ echo OK
     def simulate_allocations(self, failures):
         self.fake_runtime()
         self.stub("claude", 'echo "$@"')
-        self.stub("sleep", 'if [[ "$1" -ge 60 ]] 2>/dev/null; then echo "pause $1" >> "$HOME/events"; fi; /bin/sleep .03')
         script = self.home/"bin/colab"
         lines = ["  new)", '    echo "retries=$COLAB_CLI_ASSIGN_RETRIES" >> "$HOME/events"',
                  """    case $(grep -c '^new ' "$HOME/events") in"""]
@@ -415,9 +442,12 @@ echo OK
 
     def test_unconfirmed_allocation_is_released(self):
         self.simulate_allocations(["HTTP 503"])
+        script = self.home/"bin/colab"
+        script.write_text(script.read_text().replace('echo "HTTP 503" >&2', 'echo "$5" > "$HOME/$3.card"; echo "HTTP 503" >&2'))
         self.fail_calls(sessions="2")
         result = self.invoke("--gpu","A100")
         self.assertNotEqual(result.returncode,0)
+        self.assertFalse((self.home/"cogpu-a100.card").exists())
         self.assertIn("stop -s cogpu-a100",self.log.read_text())
 
     def start(self, *args):
@@ -443,9 +473,8 @@ echo OK
         return list((self.home/".local/share/cogpu").rglob(f"hub-*/{name}"))
 
     def pause_until_resumed(self):
-        self.stub("sleep", 'if [[ "$1" -ge 60 ]] 2>/dev/null; then echo "pause $1" >> "$HOME/events"; '
-                           'until [[ -e $HOME/resume ]]; do /bin/sleep .05; done; fi; /bin/sleep .03')
-        self.addCleanup((self.home/"resume").touch)
+        (self.home/"hold").touch()
+        self.addCleanup((self.home/"hold").unlink, missing_ok=True)
 
     def test_lost_client_cancels_the_wait(self):
         self.simulate_allocations(["HTTP 503"])
@@ -455,7 +484,7 @@ echo OK
         client.kill()
         client.wait()
         self.eventually(lambda: self.services("done"), 5)
-        (self.home/"resume").touch()
+        (self.home/"hold").unlink()
         self.assertTrue(self.eventually(lambda: self.services("done")))
         events = self.log.read_text().splitlines()
         self.assertEqual(sum(l.startswith("new ") for l in events),1)
@@ -472,6 +501,15 @@ echo OK
         client.wait()
         self.assertTrue(self.eventually(lambda: not (self.home/"cogpu-a100.card").exists()))
         self.assertTrue(self.eventually(lambda: self.services("done")))
+
+    @unittest.skipIf(os.name == "nt", "Windows has no SIGTERM")
+    def test_terminated_owner_releases_the_gpu(self):
+        self.fake_runtime()
+        self.stub("claude", 'touch "$HOME/open"; exec /bin/sleep 20')
+        self.start("--gpu","A100")
+        self.assertTrue(self.eventually((self.home/"open").exists))
+        os.kill(int(self.services("pid")[0].read_text()), signal.SIGTERM)
+        self.assertTrue(self.eventually(lambda: not (self.home/"cogpu-a100.card").exists()))
 
     def test_cancel_during_allocation_releases_the_gpu(self):
         # Google assigns the GPU first. colab saves its name once the reply arrives.
@@ -499,7 +537,7 @@ echo OK
         first.kill()
         first.wait()
         time.sleep(1.5)
-        (self.home/"resume").touch()
+        (self.home/"hold").unlink()
         out, err = second.communicate(timeout=15)
         self.assertEqual(second.returncode,0,err)
         self.assertIn("--model",out)

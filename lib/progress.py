@@ -1,4 +1,4 @@
-"""Live progress for the native Windows owner, matching bin/cogpu."""
+"""Live progress for the GPU owner."""
 import atexit
 import contextlib
 import http.client
@@ -32,6 +32,8 @@ def live_console(stream):
     """Let a Windows console redraw lines until this process exits. False if it cannot."""
     if not stream.isatty():
         return False
+    if os.name != "nt":
+        return True
     import ctypes
     import msvcrt
     kernel = ctypes.windll.kernel32

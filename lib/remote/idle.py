@@ -1,4 +1,4 @@
-import os, pathlib, sys, subprocess, time, signal
+import os, pathlib, sys, subprocess, time
 def park():
     root = pathlib.Path("/tmp") / os.environ["CC_JOB"]
     (root/"close").touch()

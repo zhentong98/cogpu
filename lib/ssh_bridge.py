@@ -3,13 +3,10 @@ from contextlib import contextmanager
 import threading
 import http.client
 import os
-from pathlib import Path
 import re
 import shlex
-import signal
 import socket
 import subprocess
-import sys
 import time
 
 
@@ -45,7 +42,6 @@ def command(session, key, local, remote):
     if os.name == "nt":
         proxy = subprocess.list2cmdline(["colab.exe", "ssh", "--proxy-mode", "-s",
                                         session, "--identity", key.as_posix() + ".pub"])
-        hosts = '"' + hosts.as_posix() + '"'
 
     return [
         "ssh", "-F", os.devnull, "-N", "-T",
@@ -53,7 +49,7 @@ def command(session, key, local, remote):
         "-o", "ExitOnForwardFailure=yes", "-o", "ConnectTimeout=25",
         "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
         "-o", f"StrictHostKeyChecking={policy}",
-        "-o", "UserKnownHostsFile=" + str(hosts),
+        "-o", f'UserKnownHostsFile="{hosts.as_posix()}"',
         "-o", "GlobalKnownHostsFile=" + os.devnull,
         "-o", "ProxyCommand=" + proxy, "-i", str(key),
         "-L", f"127.0.0.1:{local}:127.0.0.1:{remote}", "root@colab-runtime",
@@ -71,11 +67,6 @@ def initialize(folder, session, remote):
         local = sock.getsockname()[1]
     (folder / "port").write_text(str(local))
     return local
-
-
-def main(folder, session, expected, remote, owner):
-    local = initialize(folder, session, remote)
-    return supervise(folder, session, expected, local, remote, lambda: os.getppid() == owner)
 
 
 @contextmanager
@@ -206,15 +197,3 @@ def supervise(folder, session, expected, local, remote, active):
         if not wait_retry(delay, active):
             break
     return 0
-
-
-def stop(*_):
-    raise SystemExit(0)
-
-
-if __name__ == "__main__":
-    signal.signal(signal.SIGTERM, stop)
-    if hasattr(signal, "SIGHUP"):
-        signal.signal(signal.SIGHUP, stop)
-    raise SystemExit(main(Path(sys.argv[1]), sys.argv[2], sys.argv[3],
-                          int(sys.argv[4]), int(sys.argv[5])))

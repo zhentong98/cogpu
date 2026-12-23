@@ -33,7 +33,8 @@
 !/bin/help.txt
 !/bin/gpu.txt
 !/tests/windows.test.cjs
-!/lib/windows.py
+!/lib/cli.py
+!/lib/owner.py
 !/lib/doctor.py
 !/lib/drive.py
 !/lib/progress.py

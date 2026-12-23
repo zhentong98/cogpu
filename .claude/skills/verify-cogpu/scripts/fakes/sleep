@@ -1,7 +1,0 @@
-#!/bin/bash
-# Shorten the pauses between allocation rounds. Leave every other sleep alone.
-if [[ ${1%%.*} -ge 60 ]]; then
-  echo "{\"op\": \"pause\", \"seconds\": $1}" >> "$COGPU_FAKE/events.jsonl"
-  exec /bin/sleep 3
-fi
-exec /bin/sleep "$@"

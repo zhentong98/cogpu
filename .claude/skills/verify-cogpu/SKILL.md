@@ -7,7 +7,7 @@ description: Install cogpu into a disposable home and drive its CLI like a user,
 
 cogpu is a short-lived CLI that starts a background owner process. `scripts/verify.py` packs the working tree, installs that archive with npm, and runs each feature in its own HOME. Uncommitted changes are included.
 
-Only the external boundary is replaced. `scripts/fakes/` stands in for `colab`, `ssh` and `claude`, and shortens pauses of 60 seconds or more. The launcher, Python modules, `curl`, `ssh-keygen`, shells and pseudo-terminals are real. The stand-in `claude` sends a request through the forwarded port.
+Only the external boundary is replaced. `scripts/fakes/` stands in for `colab`, `ssh` and `claude`, and shortens pauses of 60 seconds or more. The launcher, Python modules, `ssh-keygen`, shells and pseudo-terminals are real. The stand-in `claude` sends a request through the forwarded port.
 
 Run every command from the repo root.
 
@@ -62,7 +62,7 @@ A proof needs the command and its effect. For billing, check the event log and `
 
 ## Cleanup
 
-Each run stops only the owner processes that it started, then deletes its temporary homes. Containers are removed on exit. Evidence stays. A `note:` line names any `/tmp/cogpu.*` folder that cogpu itself left behind. Other `/tmp/cogpu.*` folders can belong to a real session, so leave them alone.
+Each run stops only the owner processes that it started, then deletes its temporary homes. Containers are removed on exit. Evidence stays. A `note:` line names any SSH folder that cogpu itself left behind. `/tmp/cogpu.*` folders belong to sessions of 0.1.0-beta.7 or older, so leave them alone.
 
 The container images stay for faster reruns. Remove them with `docker image rm cogpu-verify:ubuntu-24-04 cogpu-verify:debian-12`.
 

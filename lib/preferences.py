@@ -119,10 +119,7 @@ def menu():
 
 
 def main(args):
-    if args==["resolve"]:
-        data=load()
-        print(data["model"],data["context"],data["bypass"],data["wait"])
-    elif args==["summary"]:
+    if args==["summary"]:
         data=load()
         label="AtomicChat" if data["model"]=="atomic" else "Qwen4 AWQ (vLLM)"
         print(f"Local default: {label} | context {data['context']} | YOLO {data['bypass']} | wait {data['wait']} min")
@@ -144,12 +141,3 @@ def main(args):
         show(data)
     else:
         raise ValueError("Usage: cogpu settings | cogpu config [reset | model normal|atomic | context auto|64k|128k|192k|256k | bypass on|off | wait MINUTES]")
-
-
-if __name__=="__main__":
-    try:
-        main(sys.argv[1:])
-    except (EOFError,KeyboardInterrupt):
-        sys.exit("Cancelled · 已取消，未保存。")
-    except (ValueError,OSError) as exc:
-        sys.exit(f"cogpu: {exc}")
