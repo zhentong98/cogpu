@@ -63,7 +63,7 @@ def active():
     if ACTIVE.exists():
         folder = HOME/ACTIVE.read_text().strip()
         if (folder.parent == HOME and folder.is_dir() and not (folder/"done").exists()
-                and alive((folder/"pid").read_text())):
+                and runtimes.owner_alive(folder)):
             return folder
         ACTIVE.unlink(missing_ok=True)
     return None
@@ -170,7 +170,7 @@ def register(gpu, wait, drive, model, context="auto", wait_minutes="60"):
         proc = None
         if owner:
             for old in HOME.glob("hub-*"):  # A killed owner leaves its SSH key behind.
-                if not (old/"pid").exists() or not alive((old/"pid").read_text()):
+                if not (old/"pid").exists() or not runtimes.owner_alive(old):
                     shutil.rmtree(old/"tunnel", ignore_errors=True)
                     with contextlib.suppress(OSError):
                         old.rmdir()
@@ -221,7 +221,7 @@ def follow(file, done, proc, seen):
                     print("这次没连上，正在检查云盘。", file=sys.stderr)
             finally:
                 (file.parent/"mount").unlink(missing_ok=True)
-        if not alive((file.parent/"pid").read_text()):
+        if not runtimes.owner_alive(file.parent):
             return
         time.sleep(.2)
 
@@ -248,11 +248,13 @@ def leave(folder, proc, seen):
     follow(folder/"result", folder/"done", proc, [0])
     if proc is not None:
         proc.wait()
+    with runtimes.exclusive(folder/"alive"):
+        pass  # Windows cannot delete this file while the owner still holds it.
     with gate():
         if ACTIVE.exists() and ACTIVE.read_text()==folder.name:
             ACTIVE.unlink()
         status = int((folder/"done").read_text() or "1") if (folder/"done").exists() else 1
-        for name in ("ready","request","hardware","startup","done","closing","pid","result","stopping","mount"):
+        for name in ("ready","request","hardware","startup","done","closing","pid","alive","result","stopping","mount"):
             (folder/name).unlink(missing_ok=True)
         with contextlib.suppress(OSError):
             folder.rmdir()
@@ -302,7 +304,7 @@ def select_session(cards, gpu, wait, model):
             hub = base/(base/"active").read_text().strip()
             if hub.parent != base or (hub/"closing").exists() or (hub/"done").exists():
                 continue
-            if not alive((hub/"pid").read_text()):
+            if not runtimes.owner_alive(hub):
                 continue
             if (hub/"ready").exists():
                 if ready_info(hub)[2] == model:

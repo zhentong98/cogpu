@@ -1,4 +1,5 @@
 """Own one GPU: allocate it, prepare the model, hold the SSH tunnel, arm the timer or release it."""
+import contextlib
 import os
 from pathlib import Path
 import re
@@ -448,7 +449,10 @@ def main(args):
         for number in (signal.SIGTERM, signal.SIGHUP):
             signal.signal(number, lambda *_: (folder/"stopping").touch())
     status = 1
+    held = contextlib.ExitStack()  # Released when this process ends, after it reports "done"
     try:
+        with chats.gate():
+            held.enter_context(runtimes.exclusive(folder/"alive"))
         service(folder, *args)
         status = 0
     except (OSError, RuntimeError, ValueError, sp.SubprocessError) as exc:

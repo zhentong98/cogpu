@@ -565,10 +565,17 @@ echo OK
         client.kill()
         client.wait()
         self.assertTrue((tunnel/"header").exists())
+        # The system can give the owner's process number to another program.
+        other = subprocess.Popen(["sleep","60"], start_new_session=True)
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        (tunnel.parent/"pid").write_text(str(other.pid))
         (self.home/"open").unlink()
         self.start("--gpu","A100")
         self.assertTrue(self.eventually((self.home/"open").exists))
         self.assertFalse(tunnel.exists())
+        self.assertIsNone(other.poll())
+        (tunnel.parent/"pid").unlink()
 
     def test_cancel_does_not_wait_for_a_progress_check(self):
         self.fake_runtime()

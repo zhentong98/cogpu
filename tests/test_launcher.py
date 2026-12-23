@@ -444,6 +444,23 @@ class LauncherTests(unittest.TestCase):
         child.wait()
         self.assertFalse(owner.runtimes.process_alive(child.pid))
 
+    def test_owner_counts_as_alive_only_while_it_holds_its_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            hub = Path(tmp)
+            (hub/"pid").touch()
+            self.assertFalse(owner.runtimes.owner_alive(hub))  # Power loss can leave it empty
+            (hub/"pid").write_text(str(os.getpid()))
+            self.assertTrue(owner.runtimes.owner_alive(hub))  # Starting, or an older version
+            code = "import runtimes, pathlib, sys\nwith runtimes.exclusive(pathlib.Path(sys.argv[1])): print(flush=True); input()"
+            child = sp.Popen([sys.executable, "-c", code, str(hub/"alive")], cwd=Path(owner.__file__).parent,
+                                     stdin=sp.PIPE, stdout=sp.PIPE)
+            self.addCleanup(child.communicate)
+            child.stdout.readline()
+            self.assertTrue(owner.runtimes.owner_alive(hub))
+            child.kill()
+            child.wait()
+            self.assertFalse(owner.runtimes.owner_alive(hub))
+
     def test_claude_uses_local_tunnel(self):
         (self.folder/"header").write_text("X-CC-Session: "+"a"*64)
         (self.folder/"port").write_text("12345")
