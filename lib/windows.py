@@ -12,7 +12,6 @@ import time
 
 import chats
 import doctor
-from drive import mount
 import preferences
 from progress import Progress, clock, track_save
 import runtimes
@@ -365,8 +364,11 @@ def prepare(folder, name, job, ui, endpoint, **params):
                     raise RuntimeError("云盘连接失败，请确认已允许访问，或用 cogpu --no-drive 跳过云盘。")
                 ui.end()
                 ui.note(f"正在连接 Google 云盘（第 {mounts}/2 次）。如果浏览器打开授权页，请按提示操作。")
-                if mount(name):
-                    ui.note("这次没连上，正在检查云盘。")
+                # Only a chat window can read Enter. chats.follow() mounts there, then removes the request.
+                request = folder/"mount"
+                request.touch()
+                while request.exists() and time.monotonic() < deadline:
+                    pause(folder, .4)
                 ui.show("正在检查能否打开云盘")
                 last = ""
             if reply.startswith("CC_PROGRESS=") and reply != last:
