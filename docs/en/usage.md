@@ -9,13 +9,13 @@
 | Explore safely | `cogpu --help` or `cogpu --gpu` | Local help only |
 | Start or reconnect | `cogpu` | Prefer a matching model and reuse the current runtime |
 | Choose a GPU | `cogpu --gpu A100` | Request this model of GPU if unavailable locally |
-| Wait for capacity | `cogpu --wait` | Try G4 then A100 for up to 60 minutes by default |
+| Wait for capacity | `cogpu --wait` | Wait for an A100, up to 60 minutes by default |
 | Wait for one type | `cogpu --gpu G4 --wait` | Only request G4 |
 | Use the alternative model | `cogpu --atomic` | Select AtomicChat with llama.cpp |
 | Restore a chat | `cogpu --resume` | Open the local history picker in the current project |
 | Forward Claude arguments | `cogpu -- -p 'Hello'` | Pass arguments after the separator unchanged |
 
-The default new allocation tries G4, A100, H100 and L4, prioritizing the last successful type. Waiting ignores this preference. An in-flight request may finish after the deadline. Unknown options can reach Claude after allocation. Use `claude --help` for Claude's flags.
+The default new allocation tries A100 then L4, prioritizing the last successful type. G4 and H100 have not been tested with a model, so request them with `--gpu`. Waiting ignores this preference. An in-flight request may finish after the deadline. Unknown options can reach Claude after allocation. Use `claude --help` for Claude's flags.
 
 ## Waiting for a GPU
 

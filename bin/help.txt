@@ -13,7 +13,7 @@ cogpu 0.1.0-beta.7   Run Qwen4 on Colab from Claude Code on macOS or Windows
   cogpu --context SIZE      auto, 64k, 128k, 192k or 256k. Above 64k selects A100 and requires AtomicChat
   cogpu --atomic            Use AtomicChat GGUF with image support
   cogpu --gpu A100 --wait   Wait for A100 only
-  cogpu --wait              Try G4 and A100 (default limit: 60 minutes)
+  cogpu --wait              Wait for an A100 (default limit: 60 minutes)
   cogpu --wait 90           Override the wait limit for this run, in minutes
   cogpu config wait 90      Save the limit without enabling automatic waiting
   cogpu --gpu               List GPU choices without allocating

@@ -22,7 +22,7 @@
 cogpu --wait --no-drive -p '你好' --no-session-persistence
 ```
 
-成功时能看到完整回复，退出后等「已断开连接」，再执行 `cogpu --stop` 和 `cogpu --status`。若只想测 A100，请再加 `--gpu A100`。上述命令允许分到 G4。
+成功时能看到完整回复，退出后等「已断开连接」，再执行 `cogpu --stop` 和 `cogpu --status`。
 
 ## 历史计时
 

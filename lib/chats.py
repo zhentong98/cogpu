@@ -100,7 +100,7 @@ def hold(folder, tmp, gpu, model):
 
 
 def check_gpu(gpu, wait, actual):
-    target = gpu if gpu != "auto" else "G4 或 A100"
+    target = gpu if gpu != "auto" else "A100"
     if (gpu != "auto" and gpu != actual) or (
             gpu == "auto" and wait == "yes" and actual not in ("G4", "A100")):
         raise RuntimeError(f"当前已有 {actual}，没有申请 {target}。原窗口不受影响。"
@@ -149,7 +149,7 @@ def check_join(folder, gpu, wait, model):
     elif planned != "auto":
         check_gpu(gpu, wait, planned)
     elif gpu != "auto" or (wait == "yes" and mode != "yes"):
-        target = gpu if gpu != "auto" else "G4 或 A100"
+        target = gpu if gpu != "auto" else "A100"
         raise RuntimeError(f"原窗口还在选卡，无法保证拿到 {target}。没有另开申请，请查看原窗口。")
     if selected != model:
         hint = "cogpu --atomic" if selected == "qwen4-atomic" else "cogpu --normal"

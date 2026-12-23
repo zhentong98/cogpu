@@ -8,7 +8,8 @@ import re
 import subprocess as sp
 
 BASE = Path.home()/".local/share/cogpu"
-CARDS = ("G4", "A100", "H100", "L4")
+CARDS = ("A100", "L4", "G4", "H100")
+TESTED = CARDS[:2]  # Only these are requested without --gpu.
 NAMES = ("cogpu", *("cogpu-"+card.lower() for card in CARDS))
 
 

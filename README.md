@@ -116,7 +116,7 @@ A new A100 running AtomicChat defaults to **256K per chat** with two slots. Othe
 | Command | Behavior |
 | --- | --- |
 | `cogpu --gpu` | List GPU options locally |
-| `cogpu --wait` | Try G4 then A100 for up to 60 minutes by default |
+| `cogpu --wait` | Wait for an A100, up to 60 minutes by default |
 | `cogpu --drive` | Opt into Google Drive caching on a new runtime |
 | `cogpu config wait 90` | Save a 90-minute limit for future `--wait` requests |
 | `cogpu --gpu G4 --wait` | Wait for G4 while keeping an existing A100. Each GPU bills separately |

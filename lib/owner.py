@@ -133,7 +133,7 @@ def allocate(folder, name, gpu, wait, minutes, ui=None, ours=None):
     ui = ui or Progress()
     ours = [] if ours is None else ours
     deadline = time.monotonic() + int(minutes)*60
-    cards = [gpu] if gpu != "auto" else list(runtimes.CARDS[:2] if wait == "yes" else runtimes.CARDS)
+    cards = [gpu] if gpu != "auto" else list(runtimes.TESTED[:1] if wait == "yes" else runtimes.TESTED)
     last = folder.parent/"last-gpu"
     if gpu == "auto" and wait == "no" and last.exists():
         previous = last.read_text().strip()
@@ -351,7 +351,7 @@ def run_service(folder, gpu, wait, drive, model, context, minutes, ui):
     tunnel = folder/"tunnel"
     tunnel.mkdir(mode=0o700)
     if wait == "yes":
-        only = "G4 A100" if gpu == "auto" else gpu
+        only = runtimes.TESTED[0] if gpu == "auto" else gpu
         ui.note(f"只等 {only}。通常每轮间隔 60 秒，最多等 {minutes} 分钟。按 Ctrl+C 取消。")
     ui.show("查看有没有能继续用的显卡")
     current = state(name)

@@ -108,7 +108,7 @@ cogpu --status
 | 想做什么 | 命令 |
 | --- | --- |
 | 本地查看支持的显卡 | `cogpu --gpu` |
-| 等待 G4 或 A100，默认最多 60 分钟 | `cogpu --wait` |
+| 等待 A100，默认最多 60 分钟 | `cogpu --wait` |
 | 在新机器上启用云盘缓存 | `cogpu --drive` |
 | 保存以后等卡的上限为 90 分钟 | `cogpu config wait 90` |
 | 保留 A100，另等一张 G4，分别计费 | `cogpu --gpu G4 --wait` |
