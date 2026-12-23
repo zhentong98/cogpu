@@ -6,11 +6,13 @@ with open("/tmp/cogpu.lock", "a") as lock:
         idle.unlink(missing_ok=True)
 job_dir = pathlib.Path("/tmp") / os.environ["CC_JOB"]
 worker = r"""
-import pathlib
+import pathlib, threading
+reporting = threading.Lock()  # The model loads in a second thread, and both report progress
 def report(message):
-    pending = pathlib.Path("status.new")
-    pending.write_text(str(message))
-    pending.replace("status")
+    with reporting:
+        pending = pathlib.Path("status.new")
+        pending.write_text(str(message))
+        pending.replace("status")
 
 import os, re, subprocess as sp, time, json, urllib.request, pathlib, shutil
 def prepare():

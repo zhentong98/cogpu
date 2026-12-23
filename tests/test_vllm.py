@@ -5,6 +5,8 @@ import hashlib
 import json
 import pathlib
 import re
+import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
@@ -254,6 +256,19 @@ class WorkerTests(unittest.TestCase):
                 self.assertEqual([c[c.index("-c")+1] for c in commands],["524288","262144"])
                 self.assertEqual((engine/"server.pid").read_text(),"1234")
                 self.assertEqual((base/"cogpu.idle").read_text(),"owner")
+
+    @unittest.skipIf(os.name == "nt", "Remote code runs on Linux")
+    def test_two_threads_can_report_progress_at_once(self):
+        script = WORKER.split("\nimport os, re")[0] + """
+from concurrent.futures import ThreadPoolExecutor
+with ThreadPoolExecutor(2) as pool:
+    for job in [pool.submit(lambda: [report("step") for _ in range(2000)]) for _ in range(2)]:
+        job.result()
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            done = subprocess.run([sys.executable, "-c", script], cwd=tmp, capture_output=True, text=True)
+            self.assertEqual((done.returncode, done.stderr[-300:]), (0, ""))
+            self.assertEqual([path.name for path in Path(tmp).iterdir()], ["status"])
 
     def test_named_model_launch(self):
         import os
