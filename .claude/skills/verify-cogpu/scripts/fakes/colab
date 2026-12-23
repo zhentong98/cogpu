@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""Offline stand-in for the Google Colab CLI. State lives in $COGPU_FAKE."""
+import json, os, sys
+from pathlib import Path
+
+root = Path(os.environ["COGPU_FAKE"])
+KEY = "a" * 64
+args = sys.argv[1:]
+op = args[0] if args else ""
+
+
+def log(**fields):
+    with (root / "events.jsonl").open("a") as stream:
+        stream.write(json.dumps(fields) + "\n")
+
+
+def fault(name):
+    """Consume one line of a fault plan. 'ok' or an empty plan means no fault."""
+    plan = root / f"fault-{name}"
+    lines = plan.read_text().splitlines() if plan.exists() else []
+    if not lines:
+        return None
+    plan.write_text("\n".join(lines[1:]))
+    return None if lines[0] == "ok" else lines[0]
+
+
+def line(card):
+    name = card.name[5:]
+    return f"[{name}] fake-{name} | Hardware: {card.read_text()} | Status: IDLE"
+
+
+def option(name):
+    return args[args.index(name) + 1]
+
+
+if op == "ssh":
+    print("--proxy-mode --identity")
+elif op == "sessions":
+    log(op=op)
+    cards = sorted(root.glob("card-*"))
+    print("\n".join(map(line, cards)) if cards else "No active sessions found on server.")
+elif op == "status":
+    log(op=op, name=option("-s"))
+    broken = fault("status")
+    if broken:
+        sys.exit(broken)
+    card = root / ("card-" + option("-s"))
+    if not card.exists():
+        sys.exit(f"[colab] Session '{option('-s')}' not found.")
+    print(line(card))
+elif op == "new":
+    log(op=op, name=option("-s"), gpu=option("--gpu"))
+    broken = fault("new")
+    if broken:
+        sys.exit(broken)
+    (root / ("card-" + option("-s"))).write_text(option("--gpu"))
+elif op == "exec":
+    code = sys.stdin.read()
+    env = dict(args[i + 1].split("=", 1) for i, a in enumerate(args) if a == "--env")
+    if "CC_STARTED" in code:
+        log(op="launch", name=option("-s"), model=env["CC_MODEL"], context=env["CC_CONTEXT"],
+            drive=env["CC_DRIVE"], reuse=env["CC_REUSE"])
+        (root / "model").write_text(env["CC_MODEL"])
+        print("CC_STARTED")
+    elif "CC_RESUMED" in code:
+        log(op="resume", name=option("-s"))
+        print("CC_RESUMED")
+    elif "CC_ARMED" in code:
+        log(op="park", name=option("-s"))
+        print("CC_ARMED")
+    else:
+        print(fault("poll") or "CC_READY=43123:" + KEY)
+elif op == "stop":
+    log(op=op, name=option("-s"))
+    (root / ("card-" + option("-s"))).unlink(missing_ok=True)
+elif op == "usage":
+    print("Current balance: 100\nUsage rate: 0\nActive assignments: 0")
+else:
+    sys.exit(3)
