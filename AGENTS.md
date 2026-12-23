@@ -13,3 +13,7 @@ The five default roles: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-
 ### Domain docs
 
 Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+## Verification
+
+Drive the real CLI with `.claude/skills/verify-cogpu/SKILL.md` before claiming that install, chat, waiting or shutdown behavior works. It never contacts Google or requests a GPU.

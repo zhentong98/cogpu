@@ -49,3 +49,8 @@
 !/docs/agents/*.md
 !/docs/adr/
 !/docs/adr/*.md
+!/.claude/
+!/.claude/skills/
+!/.claude/skills/verify-cogpu/
+!/.claude/skills/verify-cogpu/**
+!/.github/workflows/verify-windows.yml
