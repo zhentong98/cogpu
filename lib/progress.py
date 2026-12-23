@@ -1,4 +1,5 @@
 """Live progress for the native Windows owner, matching bin/cogpu."""
+import atexit
 import contextlib
 import http.client
 import os
@@ -27,10 +28,26 @@ def fit(line, width):
     return line
 
 
+def live_console(stream):
+    """Let a Windows console redraw lines until this process exits. False if it cannot."""
+    if not stream.isatty():
+        return False
+    import ctypes
+    import msvcrt
+    kernel = ctypes.windll.kernel32
+    handle = ctypes.c_void_p(msvcrt.get_osfhandle(stream.fileno()))
+    mode = ctypes.c_ulong()
+    if not kernel.GetConsoleMode(handle, ctypes.byref(mode)) or not kernel.SetConsoleMode(handle, mode.value | 4):
+        return False
+    atexit.register(kernel.SetConsoleMode, handle, mode.value)
+    return True
+
+
 class Progress:
     def __init__(self, stream=None):
         self.stream = stream or sys.stderr
-        self.live = self.stream.isatty()
+        # The owner writes to a file. The chat window copies it to a console.
+        self.live = self.stream.isatty() or os.environ.get("COGPU_LIVE") == "1"
         self.lock = threading.RLock()
         self.origin = time.monotonic()
         self.phase = ""
@@ -39,20 +56,6 @@ class Progress:
         self.drawn = False
 
     def __enter__(self):
-        self.restore = None
-        if os.name == "nt" and self.live:
-            import ctypes
-            import msvcrt
-            kernel = ctypes.windll.kernel32
-            handle = ctypes.c_void_p(msvcrt.get_osfhandle(self.stream.fileno()))
-            mode = ctypes.c_ulong()
-            if kernel.GetConsoleMode(handle, ctypes.byref(mode)):
-                if kernel.SetConsoleMode(handle, mode.value | 4):
-                    self.restore = lambda: kernel.SetConsoleMode(handle, mode.value)
-                else:
-                    self.live = False
-            else:
-                self.live = False
         self.stop = threading.Event()
         self.worker = threading.Thread(target=self.tick, daemon=True)
         self.worker.start()
@@ -62,8 +65,6 @@ class Progress:
         self.stop.set()
         self.worker.join()
         self.end()
-        if self.restore:
-            self.restore()
 
     def tick(self):
         while not self.stop.wait(1 if self.live else 30):

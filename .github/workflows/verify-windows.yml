@@ -5,6 +5,9 @@ on:
   workflow_dispatch:
   push:
     paths:
+      - lib/**
+      - bin/**
+      - package.json
       - .claude/skills/verify-cogpu/scripts/**
       - .github/workflows/verify-windows.yml
 permissions:

@@ -6,12 +6,54 @@ from pathlib import Path
 import subprocess as sp
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch, Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"lib"))
 import windows as win
 sys.path.pop(0)
+
+
+BROKEN = sp.CompletedProcess([], 1, "", "Connection reset by peer")
+BUSY = sp.CompletedProcess([], 1, "", "HTTP 503")
+
+
+class Account:
+    """A Colab account behind the colab command. A plan replaces the next replies, None leaves one alone."""
+    def __init__(self, endpoint=None, card="A100", **plans):
+        self.endpoint, self.card, self.plans, self.sent = endpoint, card, plans, []
+
+    def __call__(self, op, *args, source="", **kwargs):
+        self.sent.append(op)
+        planned = self.plans.get(op)
+        reply = planned.pop(0) if planned else None
+        if callable(reply):
+            reply = reply()
+        if reply is not None:
+            return reply
+        line = f"[cogpu] {self.endpoint} | Hardware: {self.card} | Status: IDLE"
+        if op == "new":
+            self.endpoint = "ours"
+        elif op == "stop":
+            self.endpoint = None
+        elif op == "exec":
+            return sp.CompletedProcess([], 0, "CC_STARTED" if "CC_STARTED" in source else "CC_PROGRESS=mock", "")
+        elif not self.endpoint:
+            return sp.CompletedProcess([], int(op == "status"), "No active sessions found on server.",
+                                       "Session 'cogpu' not found.")
+        else:
+            return sp.CompletedProcess([], 0, line, "")
+        return sp.CompletedProcess([], 0, "", "")
+
+    def assign(self, reply, endpoint="ours"):
+        """Google assigns the GPU, but the command answers with something else."""
+        def lost():
+            self.endpoint = endpoint
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+        return lost
 
 
 class NativeTests(unittest.TestCase):
@@ -21,6 +63,8 @@ class NativeTests(unittest.TestCase):
         self.root = Path(tmp.name)
         self.folder = self.root/"hub-test"
         self.folder.mkdir()
+        self.client = self.folder/f"client-{os.getpid()}"
+        self.client.touch()
         defaults = patch.object(win.preferences, "load", return_value=win.preferences.DEFAULTS.copy())
         defaults.start()
         self.addCleanup(defaults.stop)
@@ -167,6 +211,126 @@ class NativeTests(unittest.TestCase):
                 patch.object(win, "colab") as call, self.assertRaisesRegex(RuntimeError, "已更换"):
             win.stop("cogpu", "old")
         call.assert_not_called()
+
+    def serve(self, account, gpu="A100", wait="no", error="", pause=None):
+        """Run the owner until it fails. Pauses take no time."""
+        pauses = iter(range(50))
+
+        def skip(folder, seconds):
+            if next(pauses, None) is None:
+                raise AssertionError("The owner does not stop")
+            if pause:
+                pause()
+            win.cancelled(folder)
+        output = StringIO()
+        with patch.object(win, "colab", side_effect=account), patch.object(win, "pause", side_effect=skip), \
+                patch.object(win.time, "sleep"), redirect_stderr(output), self.assertRaisesRegex(Exception, error):
+            win.service(self.folder, gpu, wait, "no", win.NORMAL, "auto", "60")
+        return output.getvalue()
+
+    def test_stop_survives_failed_status_checks(self):
+        for checks in ([BROKEN], [None, BROKEN], [BROKEN, BROKEN]):
+            account = Account("ep", status=checks)
+            with patch.object(win, "colab", side_effect=account), patch.object(win.time, "sleep"), \
+                    redirect_stderr(StringIO()):
+                win.stop("cogpu", "ep")
+            self.assertIsNone(account.endpoint)
+
+    def test_stop_reports_a_gpu_it_could_not_check(self):
+        account = Account("ep", status=[BROKEN]*9)
+        with patch.object(win, "colab", side_effect=account), patch.object(win.time, "sleep"), \
+                redirect_stderr(StringIO()), self.assertRaisesRegex(RuntimeError, "核对计费"):
+            win.stop("cogpu", "ep")
+
+    def test_gpu_behind_a_lost_reply_is_released(self):
+        for reply in (BROKEN, sp.TimeoutExpired("colab", 120)):
+            account = Account()
+            account.plans["new"] = [account.assign(reply)]
+            self.serve(account)
+            self.assertIsNone(account.endpoint)
+            self.assertEqual(account.sent.count("new"), 1)
+
+    def test_failed_check_after_allocation_does_not_abandon_the_gpu(self):
+        account = Account(status=[None, BROKEN], exec=[sp.CompletedProcess([], 0, "CC_ERROR=mock", "")])
+        self.serve(account, error="mock")
+        self.assertEqual((account.sent.count("new"), account.sent.count("exec")), (1, 1))
+        self.assertIsNone(account.endpoint)
+
+    def test_unusable_card_is_released_only_if_requested_here(self):
+        for existing, left in ((None, None), ("theirs", "theirs")):
+            account = Account(existing, card="T4")
+            self.serve(account, error="T4")
+            self.assertEqual(account.endpoint, left)
+
+    def test_leaving_during_a_request_releases_the_gpu(self):
+        for leave in ((self.folder/"stopping").touch, self.client.unlink):
+            account = Account(new=[leave])
+            self.serve(account, error="已取消")
+            self.assertIsNone(account.endpoint)
+            (self.folder/"stopping").unlink(missing_ok=True)
+
+    def test_release_does_not_depend_on_local_cleanup(self):
+        (self.root/"monitor").mkdir()
+        account = Account(exec=[sp.CompletedProcess([], 0, "CC_ERROR=mock", "")])
+        self.serve(account)
+        self.assertIsNone(account.endpoint)
+
+    def test_unknown_state_during_a_wait_requests_nothing(self):
+        account = Account(new=[BUSY], status=[BROKEN, BROKEN, None])
+        with patch.object(win, "colab", side_effect=account), patch.object(win, "pause"):
+            self.assertIsNone(win.allocate(self.folder, "cogpu", "A100", "yes", "60", Mock()))
+        self.assertEqual(account.sent, ["new", "sessions", "status", "status", "status", "new"])
+
+    def test_unknown_state_ends_with_the_wait(self):
+        account = Account(new=[BUSY], status=[BROKEN]*99)
+        clock = [time.monotonic()]
+        with patch.object(win, "colab", side_effect=account), patch.object(win.time, "monotonic", lambda: clock[0]), \
+                patch.object(win, "pause", side_effect=lambda _, seconds: clock.__setitem__(0, clock[0]+seconds)), \
+                self.assertRaises(RuntimeError):
+            win.allocate(self.folder, "cogpu", "A100", "yes", "2", Mock())
+        self.assertEqual(account.sent.count("new"), 1)
+
+    def test_session_from_elsewhere_during_a_pause_is_kept(self):
+        for card in ("A100", "T4"):
+            account = Account(new=[BUSY], card=card)
+
+            def pause():
+                account.endpoint = "theirs"
+                if card == "A100":
+                    self.client.unlink()
+            output = self.serve(account, wait="yes", pause=pause)
+            self.assertEqual((account.endpoint, account.sent.count("stop")), ("theirs", 0))
+            self.assertNotIn("关机", output)
+            self.client.touch()
+            (self.folder/"closing").unlink(missing_ok=True)
+
+    def test_cancelled_wait_with_nothing_to_release_is_quiet(self):
+        account = Account(new=[BUSY])
+        output = self.serve(account, wait="yes", error="已取消", pause=(self.folder/"closing").touch)
+        self.assertNotIn("关机", output)
+        self.assertEqual(account.sent.count("stop"), 0)
+
+    def test_killed_client_cancels_a_wait(self):
+        account = Account(new=[BUSY])
+        self.serve(account, wait="yes", error="已取消", pause=lambda: self.client.unlink(missing_ok=True))
+        self.assertEqual(account.sent.count("new"), 1)
+
+    def test_killed_client_releases_the_gpu_during_a_download(self):
+        account = Account()
+        self.serve(account, error="已取消", pause=lambda: self.client.unlink(missing_ok=True))
+        self.assertEqual((account.endpoint, account.sent.count("stop")), (None, 1))
+
+    def test_owner_starts_after_its_client_is_registered(self):
+        chats = win.chats
+        seen = []
+
+        def spawn(*args, env, **kwargs):
+            seen.extend(chats.clients(Path(env["COGPU_SERVICE"])))
+            return Mock(pid=os.getpid())
+        with patch.object(chats, "HOME", self.root), patch.object(chats, "ACTIVE", self.root/"active"), \
+                patch.object(chats, "old_bridge", return_value=None), patch.object(chats.sp, "Popen", side_effect=spawn):
+            chats.register("A100", "yes", "no", win.NORMAL)
+        self.assertEqual([entry.name for entry in seen], [self.client.name])
 
     def test_service_lifecycle(self):
         @contextmanager

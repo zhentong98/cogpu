@@ -9,12 +9,17 @@ import re
 import subprocess as sp
 import sys
 import tempfile
+import threading
 import time
 
 if __package__:
     from . import runtimes
+    from .drive import mount
+    from .progress import live_console
 else:
     import runtimes
+    from drive import mount
+    from progress import live_console
 
 SESSION = os.environ.get("COGPU_RUNTIME","cogpu")
 HOME = runtimes.directory(SESSION)
@@ -216,47 +221,60 @@ def register(gpu, wait, drive, model, context="auto", wait_minutes="60"):
                 return legacy, "legacy"
             folder = Path(tempfile.mkdtemp(prefix="hub-", dir=HOME))
             (folder/"request").write_text(f"{gpu} {wait} {model}")
+            # The Windows owner cancels as soon as it finds no live client.
+            (folder/f"client-{os.getpid()}").touch()
             args = ["/bin/bash", str(LAUNCHER), "--gpu", gpu, "--model", model, "--context", context]
+            env = dict(os.environ, COGPU_SERVICE=str(folder), COGPU_RUNTIME=SESSION)
             if os.name == "nt":
                 args = [sys.executable, "-B", "-X", "utf8", str(SELF.with_name("windows.py")),
                         "--service", gpu, wait, drive, model, context, wait_minutes]
+                env["COGPU_LIVE"] = "1" if live_console(sys.stderr) else ""
             elif wait == "yes":
                 args.extend(["--wait",wait_minutes])
             if drive == "yes" and os.name != "nt":
                 args.append("--drive")
             with (folder/"startup").open("wb") as logs:
-                proc = sp.Popen(args, env=dict(os.environ, COGPU_SERVICE=str(folder), COGPU_RUNTIME=SESSION),
-                                stdin=None, stdout=logs, stderr=None if sys.stderr.isatty() else logs,
-                                **({"creationflags": sp.CREATE_NEW_PROCESS_GROUP}
+                # Closing a Windows console ends every process in it. The owner gets a hidden one,
+                # where it cannot reach this window, so follow() shows its output and runs its prompt.
+                proc = sp.Popen(args, env=env, stdin=None, stdout=logs,
+                                stderr=None if os.name != "nt" and sys.stderr.isatty() else logs,
+                                **({"creationflags": sp.CREATE_NEW_PROCESS_GROUP | sp.CREATE_NO_WINDOW}
                                    if os.name == "nt" else {"start_new_session": True}))
             (folder/"pid").write_text(str(proc.pid))
             ACTIVE.write_text(folder.name)
         else:
             check_join(folder, gpu, wait, model)
-        (folder/f"client-{os.getpid()}").touch()
+            (folder/f"client-{os.getpid()}").touch()
     return folder, proc
 
 
-def follow(file, done, proc=None):
-    pos = 0
+def follow(file, done, proc=None, seen=None):
+    seen = [0] if seen is None else seen
     while True:
         ended = done.exists() or (file.parent/"done").exists() or (proc is not None and proc.poll() is not None)
+        prompt = proc and (file.parent/"mount").exists()
         if file.exists():
             with file.open("rb") as stream:
-                stream.seek(pos)
+                stream.seek(seen[0])
                 data = stream.read()
-                pos = stream.tell()
+                seen[0] = stream.tell()
                 if data:
                     sys.stderr.buffer.write(data)
                     sys.stderr.flush()
         if ended:
             return
+        if prompt:
+            try:
+                if mount(SESSION):
+                    print("这次没连上，正在检查云盘。", file=sys.stderr)
+            finally:
+                (file.parent/"mount").unlink(missing_ok=True)
         if not alive((file.parent/"pid").read_text()):
             return
         time.sleep(.2)
 
 
-def leave(folder, proc):
+def leave(folder, proc, screen=None):
     with gate():
         (folder/f"client-{os.getpid()}").unlink(missing_ok=True)
         others = clients(folder)
@@ -270,6 +288,10 @@ def leave(folder, proc):
         with contextlib.suppress(ProcessLookupError):
             os.killpg(int((folder/"pid").read_text()), signal.SIGTERM)
     signal.signal(signal.SIGINT, signal.SIG_IGN)
+    if screen:
+        if not screen.ident:
+            screen.start()
+        screen.join()
     follow(folder/"result", folder/"done", proc)
     if proc is not None:
         proc.wait()
@@ -277,7 +299,7 @@ def leave(folder, proc):
         if ACTIVE.exists() and ACTIVE.read_text()==folder.name:
             ACTIVE.unlink()
         status = int((folder/"done").read_text() or "1") if (folder/"done").exists() else 1
-        for name in ("ready","request","hardware","startup","done","closing","pid","result","stopping"):
+        for name in ("ready","request","hardware","startup","done","closing","pid","result","stopping","mount"):
             (folder/name).unlink(missing_ok=True)
         with contextlib.suppress(OSError):
             folder.rmdir()
@@ -375,10 +397,13 @@ def chat(gpu, wait, drive, model, context, wait_minutes, *args):
                 time.sleep(.5)
     if proc == "legacy":
         raise RuntimeError("旧连接无法确认模型，请先退出旧窗口。")
+    seen, screen = [0], None
+    if proc and os.name == "nt":
+        screen = threading.Thread(target=follow, args=(folder/"startup", folder/"done", proc, seen), daemon=True)
     try:
         if proc is None and not (folder/"ready").exists():
             print(f"正在等原窗口准备 {cards.get(SESSION,gpu)} · {model}。进度请看原窗口，不会重复申请。", file=sys.stderr)
-        follow(folder/"startup" if proc else folder/"empty", folder/"ready", proc)
+        follow(folder/"startup" if proc else folder/"empty", folder/"ready", proc, seen)
         if not (folder/"ready").exists() or (folder/"done").exists():
             raise RuntimeError("无法启动共享服务。")
         tmp, actual, selected = ready_info(folder)
@@ -386,9 +411,11 @@ def chat(gpu, wait, drive, model, context, wait_minutes, *args):
         if selected != [model]:
             raise RuntimeError("无法核对当前模型，请检查原窗口。")
         print(f"已连接 {actual}，正在打开 Claude Code。",file=sys.stderr)
+        if screen:
+            screen.start()
         return run_client(tmp, model, args, context if actual == "A100" else "auto")
     finally:
-        leave(folder, proc)
+        leave(folder, proc, screen)
 
 
 if __name__ == "__main__":
