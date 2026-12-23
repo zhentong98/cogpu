@@ -28,6 +28,8 @@ python3 -B .claude/skills/verify-cogpu/scripts/verify.py linux ubuntu:26.04 --fe
 
 The first run builds one image per distribution. Any Debian-based image name works.
 
+Windows runs on GitHub Actions, through `scripts/verify_windows.py`. See `features/windows.md`.
+
 ## Doctor
 
 ```sh
@@ -69,6 +71,6 @@ The container images stay for faster reruns. Remove them with `docker image rm c
 State these gaps when you report a result.
 
 - **Real Colab.** Google login, allocation, model download, SSH transport, inference and the remote shutdown timer. A run with a real GPU costs money and needs the user's approval each time.
-- **Windows.** This harness needs a Unix terminal. The `windows` CI job installs the archive and runs one offline chat. Read it with `gh run list --commit "$(git rev-parse HEAD)"`. `cogpu setup`, `cogpu login`, notifications and closing the PowerShell window are untested.
+- **Windows 11.** The Windows runs use Windows Server 2025. Google login and notifications need a person at a Windows PC.
 - **A new Mac.** The macOS run uses an empty HOME with the installed Node.js and Python. It does not cover installing those, or a Mac that has only the system Python.
 - **Installing dependencies.** The images already contain Node.js, Python, curl and OpenSSH. Installing the Colab CLI and Claude Code is not covered.
