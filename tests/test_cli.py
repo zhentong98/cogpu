@@ -84,6 +84,12 @@ class LauncherTests(unittest.TestCase):
         self.project.rename(self.home / "offline")
         self.assertIn("Reconnect the drive", self.invoke().stderr)
 
+    def test_install_writes_the_file_that_bash_reads(self):
+        self.env["SHELL"] = "/bin/bash"
+        self.install()
+        self.install()
+        self.assertEqual((self.home / ".bashrc").read_text().count("# cogpu"), 1)
+
     def test_help_and_validation_do_not_allocate(self):
         self.stub("colab", 'touch "$HOME/events"; exit 1')
         result = self.invoke("--help")
