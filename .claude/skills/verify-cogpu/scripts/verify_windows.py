@@ -304,6 +304,35 @@ def drive_enter(new):
     yield "drive-enter", bool(asked and not early and typed == ["\n"] and opened), f"Enter in the window answers the Drive prompt (asked {bool(asked)}, received {typed}, chat opened {opened})"
 
 
+def cancel_output(new):
+    # Start the client without Node.js, which ends it on Ctrl+C before it can print.
+    user = new("cancel-output")
+    user.fault("poll", *[LOADING] * 99)
+    launcher = Path(user.env["PATH"].split(os.pathsep)[0]) / "node_modules/@chentong98/cogpu/lib/windows.py"
+    console = user.console(f'& "{sys.executable}" -B -X utf8 "{launcher}" --gpu L4')
+    wait(lambda: "1.0 / 10.0 GB" in console.text)
+    console.mark = len(console.text)
+    console.send("\x03")
+    code = wait(console.prompt, 40) and console.prompt()
+    text = console.text[console.mark:]
+    yield "cancel-output", code == "130" and "正在释放显卡" in text and "已取消" in text and not user.cards(), f"after Ctrl+C the window shows the release before the prompt returns (exit {code}, still billing {user.cards()})"
+
+
+def close_shared(new):
+    user = new("close-window-shared")
+    first = user.console("cogpu.cmd --gpu L4", COGPU_FAKE_WINDOW="one")
+    wait(lambda: (user.fake / "open-one").exists())
+    second = user.console("cogpu.cmd --gpu L4", COGPU_FAKE_WINDOW="two")
+    both = wait(lambda: (user.fake / "open-two").exists())
+    owners = user.owners()
+    first.close()
+    time.sleep(5)
+    kept = bool(owners) and all(map(alive, owners)) and not user.events("park") and not user.events("stop")
+    second.close()
+    parked = wait(lambda: user.events("park"), 40)
+    yield "close-window-shared", bool(both and kept and parked and len(user.events("new")) == 1), f"closing the first of two windows keeps the GPU for the second (both open {both}, kept {kept}, timer after the last {bool(parked)})"
+
+
 def console_case(name, plan, command, reached, action, prompt=True):
     def scenario(new):
         user = new(name)
@@ -335,7 +364,7 @@ WAITING = dict(plan={"new": [BUSY]}, command="cogpu.cmd --gpu A100 --wait", reac
 DOWNLOAD = dict(plan={"poll": [LOADING] * 99}, command="cogpu.cmd --gpu L4", reached=lambda u: u.events("launch"))
 DRIVE = dict(plan={"poll": ["CC_MOUNT"]}, command="cogpu.cmd --gpu L4 --drive", reached=lambda u: u.events("drivemount"))
 CHATTING = dict(plan={}, command="cogpu.cmd --gpu L4", reached=lambda u: (u.fake / "open-one").exists())
-SCENARIOS = [chat, stop_blip, lost_reply, lost_status, wait_blip, client_gone, live, drive_enter,
+SCENARIOS = [chat, stop_blip, lost_reply, lost_status, wait_blip, client_gone, live, drive_enter, cancel_output, close_shared,
              console_case("cancel-wait", action="cancel", **WAITING),
              console_case("cancel-download", action="cancel", **DOWNLOAD),
              console_case("cancel-drive", action="cancel", prompt=False, **DRIVE),
