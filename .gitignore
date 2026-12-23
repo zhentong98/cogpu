@@ -43,3 +43,9 @@
 !/docs/assets/cogpu.svg
 !/docs/assets/preview.gif
 !/docs/assets/social.png
+!/AGENTS.md
+!/GLOSSARY.md
+!/docs/agents/
+!/docs/agents/*.md
+!/docs/adr/
+!/docs/adr/*.md
