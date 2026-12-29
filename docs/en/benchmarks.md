@@ -15,8 +15,11 @@ These are individual observations from December 12, 23 and 29, 2026. Prices and 
 | L4 | Change from Qwen4 to Gemma 4 26B, a 15.6 GB download | 2m 32s until ready |
 | L4 | Direct vLLM request, 151 input tokens | 5.78s |
 | L4 | Direct vLLM request, 15,152 synthetic input tokens | 26.11s |
+| T4, 12.7 GB RAM | Cold launch of gpt-oss 20B, a 12.1 GB download | 8m 18s until ready |
+| T4, 12.7 GB RAM | First answer, while llama.cpp compiles for the T4 | About 103s. cogpu now does this before the chat opens |
+| T4, 12.7 GB RAM | gpt-oss 20B, 15,009 input tokens | 12.0s to read, then 50 to 57 tokens per second |
 
-The A100 and L4 rates observed were 9.59 and 2.73 compute units per hour respectively. The workloads differ. The warm A100 sample did not emit reasoning. Historical measurements include an earlier transport. The current SSH path has separately completed A100 and L4 conversations.
+The A100, L4 and T4 rates observed were 9.59, 2.73 and 1.32 compute units per hour respectively. The workloads differ. The warm A100 sample did not emit reasoning. Historical measurements include an earlier transport. The current SSH path has separately completed A100 and L4 conversations.
 
 ## Decode speed on A100
 

@@ -20,8 +20,9 @@ cogpu 0.3.0   在 Colab 上运行 Qwen4 等开源模型，用 Claude Code、Open
   cogpu --context 大小      auto、64k、128k、192k 或 256k。超过 64k 会选 A100，且只支持 AtomicChat
   cogpu --atomic            用 AtomicChat GGUF，可以看图
   cogpu --model 作者/模型   用其他 GGUF 模型。加上 :Q4_K_M 可以指定版本
+  cogpu --gpu T4            用 T4 跑较小的 gpt-oss 20B
   cogpu --gpu A100 --wait   只等 A100
-  cogpu --wait              等 A100（默认最多 60 分钟）
+  cogpu --wait              等 A100 或 L4，谁先有就用谁（默认最多 60 分钟）
   cogpu --wait 90           这次最多等 90 分钟
   cogpu config wait 90      保存等待上限，不会自动开始等
   cogpu --gpu               列出可选的显卡，不申请

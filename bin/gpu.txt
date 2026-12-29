@@ -2,11 +2,13 @@ Supported GPU choices (availability depends on your account and capacity)
   auto   Reuse an existing runtime or request A100, then L4
   A100   Tested with Claude Code, OpenCode and Codex
   L4     Tested with Claude Code, OpenCode and Codex, slower
+  T4     Tested with the same tools and gpt-oss 20B, its default model. Usually easy to get
   G4     Inference not yet verified
   H100   Inference not yet verified
 
   cogpu --gpu L4
+  cogpu --gpu T4
   cogpu --gpu A100 --wait
   cogpu --gpu A100 --wait --drive
 
-Requesting a different GPU can incur additional charges. T4 is unsupported.
+Requesting a different GPU can incur additional charges.

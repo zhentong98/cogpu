@@ -184,7 +184,7 @@ def allocate(folder, name, gpu, wait, minutes, ui=None, ours=None, before=()):
     ours = [] if ours is None else ours
     deadline = time.monotonic() + int(minutes)*60
     awake = time.time() + int(minutes)*60  # The clock above stops while a computer sleeps.
-    cards = [gpu] if gpu != "auto" else list(runtimes.TESTED[:1] if wait == "yes" else runtimes.TESTED)
+    cards = [gpu] if gpu != "auto" else list(runtimes.TESTED)
     last = folder.parent/"last-gpu"
     if gpu == "auto" and wait == "no" and last.exists():
         previous = last.read_text().strip()
@@ -208,7 +208,7 @@ def allocate(folder, name, gpu, wait, minutes, ui=None, ours=None, before=()):
             cancelled(folder)
             if wait == "yes" and (time.monotonic() >= deadline or time.time() >= awake):
                 raise RuntimeError(f"已到 {minutes} 分钟等待上限，停止申请。")
-            if card == "L4":
+            if card == "L4" and round_no == 1:
                 ui.note("这张卡可能需要借用云端机器的内存，第一次回答会慢一些。")
             ui.show(f"正在申请 {card}（第 {index}/{len(cards)} 张）")
             ours[:] = [None]
@@ -235,7 +235,7 @@ def allocate(folder, name, gpu, wait, minutes, ui=None, ours=None, before=()):
             elif "Backend rejected accelerator" in text:
                 reason = "账号暂时不能用这张卡，可能是权限或额度限制"
             elif "Allocation refused" in text:
-                reason = "Google 未分配显卡，可能已达到使用上限"
+                reason = "Google 拒绝了申请，可能已有别的显卡开着，或到了使用上限"
             elif "timed out" in text:
                 reason = "Google 没有及时回应"
             else:
@@ -258,11 +258,14 @@ def allocate(folder, name, gpu, wait, minutes, ui=None, ours=None, before=()):
         if denied == len(cards):
             raise RuntimeError("账号暂时不能使用所选显卡，请检查权限或额度。")
         if wait == "no":
-            raise RuntimeError(f"这次没拿到显卡（{order}），请稍后再试。")
+            raise RuntimeError(f"这次没拿到显卡（{order}），请稍后再试。" if "T4" in cards else
+                               f"这次没拿到显卡（{order}）。请稍后再试，或用 cogpu --gpu T4 先跑较小的 gpt-oss 20B。")
         if time.monotonic()+delay >= deadline:
             raise RuntimeError(f"剩余等卡时间不足 {delay} 秒，已停止申请（上限 {minutes} 分钟）。")
         if not limited:
             cooldown = 60
+        if round_no == 1 and "T4" not in cards:
+            ui.note("不想等可以先取消，改用 cogpu --gpu T4。T4 通常容易拿到，跑的是较小的 gpt-oss 20B。")
         ui.show("Google 限流，暂停申请" if limited else "这轮没有空卡",
                 retry=(time.monotonic()+delay, deadline))
         pause(folder, delay)
@@ -416,8 +419,8 @@ def run_service(folder, gpu, wait, drive, model, context, minutes, ui):
     tunnel = folder/"tunnel"
     tunnel.mkdir(mode=0o700)
     if wait == "yes":
-        only = runtimes.TESTED[0] if gpu == "auto" else gpu
-        ui.note(f"只等 {only}。通常每轮间隔 60 秒，最多等 {minutes} 分钟。按 Ctrl+C 取消。")
+        goal = "等 A100 或 L4，谁先有就用谁" if gpu == "auto" else f"只等 {gpu}"
+        ui.note(f"{goal}。通常每轮间隔 60 秒，最多等 {minutes} 分钟。按 Ctrl+C 取消。")
     ui.show("查看有没有能继续用的显卡")
     current = state(name)
     ui.end()
@@ -438,7 +441,9 @@ def run_service(folder, gpu, wait, drive, model, context, minutes, ui):
             ours[:] = [endpoint]
         if card not in runtimes.CARDS:
             raise RuntimeError(f"不支持的显卡型号 {card}，{'已保留原会话' if reuse else '已释放'}。")
-        chats.check_gpu(gpu, wait, card)
+        if gpu == "auto" and card == "T4":  # Colab can hand out another card than the one asked for.
+            raise RuntimeError(f"Google 给的是 T4，不是 A100 或 L4，{'已保留原会话' if reuse else '已释放'}。")
+        chats.check_gpu(gpu, card)
         if reuse:
             ui.note("找到上次的显卡，正在核对模型。")
         engine = models.title(model)

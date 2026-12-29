@@ -96,7 +96,7 @@ def prepare():
             projector = models/vision
             if not projector.is_file() or projector.stat().st_size != files[vision][0]:
                 raise RuntimeError("缺少完整的 AtomicChat 视觉组件")
-        slots = 1 if "L4" in gpu_info else 2
+        slots = 1 if "L4" in gpu_info or "T4" in gpu_info else 2
         default_size = 262144 if atomic and "A100" in gpu_info else 65536
         per_chat = default_size if requested=="auto" else int(requested)
         report(f"加载 {spec['model'] if spec else 'AtomicChat'}，{slots} 路，每个聊天 {per_chat//1024}K")
@@ -473,7 +473,7 @@ snapshot_download(repo_id={repo_id!r},revision={revision!r},local_dir={str(model
                 grow_parked_atomic(int(requested))
             return serve_gateway(tag, sync, root, low_budget)
         remove_model(other)
-    if "T4" in gpu_info or ram < 24:
+    if not spec and ("T4" in gpu_info or ram < 24):
         raise RuntimeError("这台机器不支持当前模型配置，请重新申请 L4、A100 或 G4")
     if llama:
         configure_llama()
@@ -657,8 +657,9 @@ snapshot_download(repo_id={repo_id!r},revision={revision!r},local_dir={str(model
     warmed.result()
     loader.shutdown()
     report("模型已载入，可以开始连接")
-    if os.environ.get("CC_STATS")=="1":
-        report("正在让模型试着回答一句话")
+    # llama.cpp has no code for a T4 in its release. The driver compiles it during the first answer.
+    if os.environ.get("CC_STATS")=="1" or "T4" in gpu_info:
+        report("正在为 T4 编译模型程序，约需 2 分钟" if "T4" in gpu_info else "正在让模型试着回答一句话")
         begin = time.monotonic()
         body = low_budget(dict(model=tag,stream=False,max_tokens=1152,
                               messages=[dict(role="user",content="只回复你好")]))

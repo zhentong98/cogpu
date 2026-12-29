@@ -28,7 +28,7 @@ import owner
 import runtimes
 import words
 
-NAMES = {models.NORMAL: "Qwen4 35B", models.ATOMIC: "AtomicChat"}
+NAMES = {models.NORMAL: "Qwen4 35B", models.ATOMIC: "AtomicChat", models.SMALL: "gpt-oss 20B"}
 IDLE = 1800  # Seconds without a generated token before the GPU is released
 FAILURES = (RuntimeError, ValueError, OSError, sp.SubprocessError)
 
@@ -120,8 +120,13 @@ class Control:
         self.screen = Screen(sys.stderr)
         size = models.load(opt.model)["size"] if models.custom(opt.model) else 0
         self.fitting = [card for card in runtimes.TESTED if models.fit(size, card) != "no"]
-        if opt.gpu not in ("auto", *self.fitting):
-            self.fitting.append(opt.gpu)
+        if len(self.fitting) > 1:
+            self.fitting.insert(0, "auto")
+        self.fitting += [card for card in dict.fromkeys((opt.gpu, "T4")) if card not in ("auto", *self.fitting)]
+        self.small = opt.model if opt.gpu == "T4" or size and models.fit(size, "T4") == "yes" else models.SMALL
+
+    def model(self, card):
+        return self.small if card == "T4" else self.opt.model
 
     # Main thread
 
@@ -148,7 +153,10 @@ class Control:
             with socket.socket() as sock:
                 sock.bind(("127.0.0.1", 0))
                 self.port = sock.getsockname()[1]
-            chats.chat(opt.gpu, "yes", opt.drive, opt.model, opt.context, opt.minutes,
+            model = self.model(opt.gpu)
+            if models.custom(model):
+                models.load(model)  # The first use of a T4 looks up its model.
+            chats.chat(opt.gpu, "yes", opt.drive, model, opt.context if model == opt.model else "auto", opt.minutes,
                        "serve", "--hostname", "127.0.0.1", "--port", str(self.port),
                        agent="opencode", mode="off" if opt.mode != "on" else None, launch=self.launch)
             if not self.ended:
@@ -280,11 +288,17 @@ class Control:
         return dict(phase=phase, card=card, others=others, error=words.both(self.error), **self.usage, cards=self.fitting, strays=self.strays,
                     text=words.both(text if phase in ("waiting", "preparing") else "", ""),
                     reason=words.both(self.screen.reason if phase == "waiting" else ""),
-                    loaded=NAMES.get(loaded, loaded) if loaded not in (None, self.opt.model) else None, percent=percent if phase == "preparing" else None,
+                    loaded=NAMES.get(loaded, loaded) if loaded not in (None, self.model(card)) else None, percent=percent if phase == "preparing" else None,
                     idle=max(0, int(IDLE-(self.seen-self.used))) if ready else None,
-                    chosen=self.opt.gpu, model=NAMES.get(self.opt.model, self.opt.model), folder=str(Path.cwd()), asks=self.opt.mode != "on")
+                    chosen=self.opt.gpu, model=NAMES.get(self.opt.model, self.opt.model), small=NAMES.get(self.small, self.small), folder=str(Path.cwd()), asks=self.opt.mode != "on")
 
-    def on(self, gpu):
+    def on(self, gpu, alone=False):
+        if alone:  # The wait that just ended may have left a GPU that the page has not seen yet.
+            listed = runtimes.listing()
+            self.strays = runtimes.unnamed(listed)
+            if self.strays or runtimes.inventory(False, listed):
+                self.look.set()
+                raise RuntimeError(f"没有申请 {gpu}，因为还有别的显卡开着。")
         with self.lock:
             if self.busy or self.stopping:
                 return
@@ -410,9 +424,10 @@ def handler(control, key):
                 length = int(self.headers.get("Content-Length", 0))
                 given = json.loads(self.rfile.read(min(length, 1000)) or "{}")
                 if self.path == "/on":
-                    control.on(given.get("gpu"))
+                    control.on(given.get("gpu"), given.get("alone"))
                 elif self.path == "/off":
-                    threading.Thread(target=control.off).start()
+                    if not given.get("waiting") or control.state()["phase"] == "waiting":  # Else a GPU came just before the click.
+                        threading.Thread(target=control.off).start()
                 elif self.path == "/retry":
                     control.look.set()
                 elif self.path == "/release":
@@ -426,7 +441,7 @@ def handler(control, key):
                     return self.reply(404)
                 self.reply(200, b"{}")
             except (*FAILURES, http.client.HTTPException, AttributeError, KeyError) as exc:
-                self.reply(409, json.dumps({"error": words.both(str(exc))}, ensure_ascii=False).encode())
+                self.reply(409, json.dumps({"error": words.both(runtimes.reason(exc))}, ensure_ascii=False).encode())
     return Page
 
 

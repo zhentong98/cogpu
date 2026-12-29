@@ -359,10 +359,15 @@ def more_chats(new):
 def waiting(new):
     busy = "HTTP 503 Service Unavailable"
     box = new("retry")
-    box.fault("new", busy)
+    box.fault("new", busy, busy)
     code, _, _ = box.cogpu("--wait", "--", "-p", "hi", label="wait")
     order = [item["gpu"] for item in box.events("new")]
-    yield "wait-retry", code == 0 and order == ["A100", "A100"] and [p["seconds"] for p in box.events("pause")] == [60], f"tried {order}"
+    yield "wait-retry", code == 0 and order == ["A100", "L4", "A100"] and [p["seconds"] for p in box.events("pause")] == [60], f"tried {order}"
+
+    box = new("other-card")
+    (box.fake/"assign").write_text("T4")
+    code, _, text = box.cogpu("--wait", "--", "-p", "hi", label="other-card")
+    yield "wait-other-card", code and "不是 A100 或 L4" in text and not box.cards() and not box.events("launch"), "a T4 that nobody asked for is released"
 
     for name, action in (("cancel", "Ctrl+C"), ("close-window", "closing the terminal")):
         box = new(name)
@@ -549,9 +554,21 @@ class Page:
         return reached
 
 
+SMALL = "ggml-org/gpt-oss-20b-GGUF:MXFP4"
+
+
+def small_model(box):
+    """Save the check of the model for a T4, so that nothing asks Hugging Face."""
+    saved = box.home/".local/share/cogpu/models"
+    saved.mkdir(parents=True, exist_ok=True)
+    (saved/"ggml-org--gpt-oss-20b-gguf--mxfp4.json").write_text(json.dumps(
+        {"model": SMALL, "repo": SMALL.split(":")[0], "size": 12.1e9, "files": {}, "revision": "rev", "weights": "w.gguf", "projector": None}))
+
+
 def web(new):
     tools = ("colab", "ssh", "opencode")
     box = new("page", fakes=tools)
+    small_model(box)
     page = Page(box)
     try:
         refused = [page.ask("GET", "/state", Cookie="")[0], page.ask("GET", "/?key=wrong", Cookie="")[0],
@@ -579,6 +596,19 @@ def web(new):
         off, asked = page.reach("off"), len(box.events("new"))
         time.sleep(4)
         yield "web-cancel", waited and off and not page.state()["error"]["zh"] and len(box.events("new")) == asked and not box.cards(), "cancelling a wait ends the requests"
+
+        page.ask("POST", "/on", {"gpu": "T4"})
+        ready = page.reach("ready")
+        yield "web-t4", ready and page.state()["card"] == "T4" and box.events("launch")[-1]["model"] == SMALL, "a T4 runs the smaller model"
+        page.ask("POST", "/off", {})
+        page.reach("off")
+
+        box.fault("new", "HTTP 503 Service Unavailable")
+        page.ask("POST", "/on", {"gpu": "auto"})
+        ready = page.reach("ready")
+        yield "web-either", ready and page.state()["card"] == "L4" and box.events("launch")[-1]["model"] != SMALL, "without an A100 the page takes a free L4"
+        page.ask("POST", "/off", {})
+        page.reach("off")
 
         box.fault("new", "Backend rejected accelerator")
         page.ask("POST", "/on", {"gpu": "A100"})

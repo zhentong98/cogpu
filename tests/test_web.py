@@ -106,8 +106,32 @@ class WebTests(unittest.TestCase):
 
     def test_offers_only_cards_that_hold_the_model(self):
         with patch.object(models, "load", return_value={"size": 30e9}):
-            self.assertEqual(web.Control(options(model="big/model")).fitting, ["A100"])
-        self.assertEqual(web.Control(options(gpu="H100")).fitting, ["A100", "L4", "H100"])
+            self.assertEqual(web.Control(options(model="big/model")).fitting, ["A100", "T4"])
+        self.assertEqual(web.Control(options(gpu="H100")).fitting, ["auto", "A100", "L4", "H100", "T4"])
+
+    def test_a_switch_to_a_t4_asks_colab_what_is_on(self):
+        for listed, started in (("No active sessions found on server.", True), ("[?] left | Hardware: A100 | Status: IDLE", False),
+                                ("[cogpu-l4] ep | Hardware: L4 | Status: IDLE", False)):
+            control = web.Control(options())
+            control.cards = {}  # What the page still shows
+            with self.subTest(listed), patch.object(web.runtimes, "listing", return_value=listed):
+                if started:
+                    control.on("T4", True)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "没有申请 T4"):
+                        control.on("T4", True)
+                self.assertEqual((control.busy, control.wanted.is_set()), (started, started))
+
+    def test_a_t4_runs_a_model_that_fits_it(self):
+        for model, size, small in ((models.NORMAL, 0, models.SMALL), ("org/big", 20e9, models.SMALL), ("org/tiny", 5e9, "org/tiny")):
+            with patch.object(models, "load", return_value={"size": size}):
+                control = web.Control(options(model=model, context="131072"))
+                self.assertEqual((control.model("A100"), control.model("T4")), (model, small))
+                for card, context in (("A100", "131072"), ("T4", "131072" if small == model else "auto")):
+                    control.opt.gpu = card
+                    with patch.object(web.chats, "chat") as chat, patch.object(web.signal, "signal"):
+                        control.run()
+                    self.assertEqual(chat.call_args.args[3:5], (control.model(card), context))
 
     def test_releases_the_gpu_after_half_an_hour_without_a_token(self):
         for name, readings, windows, ended in (

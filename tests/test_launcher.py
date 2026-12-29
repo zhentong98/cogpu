@@ -149,7 +149,7 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual((args.gpu, args.context), ("A100", "131072"))
         self.assertEqual((args.mode, args.args), ("off", ["-p", "a & b"]))
         for args in (["--context", "128k"], ["--stop", "--all", "--gpu", "L4"],
-                     ["--safe", "--bypass"], ["--wait", "0"], ["--gpu", "T4"]):
+                     ["--safe", "--bypass"], ["--wait", "0"], ["--gpu", "T4", "--normal"]):
             with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
                 cli.options(args)
 
@@ -406,6 +406,7 @@ class LauncherTests(unittest.TestCase):
     def test_stop_ends_a_window_that_is_still_choosing(self):
         self.assertEqual(cli.runtimes.select({"cogpu": "auto", "cogpu-l4": "L4"}, "A100", "stop"), ["cogpu"])
         self.assertEqual(cli.runtimes.select({"cogpu": "auto", "cogpu-l4": "L4"}, "L4", "stop"), ["cogpu-l4"])
+        self.assertEqual(cli.runtimes.select({"cogpu": "auto"}, "T4", "stop"), [])  # It never becomes a T4.
         self.assertEqual(cli.runtimes.select({"cogpu-l4": "L4"}, "A100", "stop"), [])
 
     def test_stop_without_a_network_ends_the_requests_and_says_so(self):

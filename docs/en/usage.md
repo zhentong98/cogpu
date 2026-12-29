@@ -9,13 +9,14 @@
 | Explore safely | `cogpu --help` or `cogpu --gpu` | Local help only |
 | Start or reconnect | `cogpu` | Prefer a matching model and reuse the current runtime |
 | Choose a GPU | `cogpu --gpu A100` | Request this model of GPU if unavailable locally |
-| Wait for capacity | `cogpu --wait` | Wait for an A100, up to 60 minutes by default |
+| Wait for capacity | `cogpu --wait` | Wait for an A100 or L4, whichever is free first, up to 60 minutes by default |
 | Wait for one type | `cogpu --gpu L4 --wait` | Only request L4 |
+| Start without a long wait | `cogpu --gpu T4` | A T4 is usually available. It runs gpt-oss 20B unless you pass `--model` |
 | Use the alternative model | `cogpu --atomic` | Select AtomicChat with llama.cpp |
 | Restore a chat | `cogpu --resume` | Open the local history picker in the current project |
 | Forward arguments to the chat tool | `cogpu -- -p 'Hello'` | Pass arguments after the separator unchanged |
 
-The default new allocation tries A100 then L4, prioritizing the last successful type. G4 and H100 have not been tested with a model, so request them with `--gpu`. Waiting ignores this preference. An in-flight request may finish after the deadline. Unknown options can reach the chat tool after allocation. Use `claude --help` for Claude's flags.
+The default new allocation tries A100 then L4, prioritizing the last successful type. G4 and H100 have not been tested with a model, so request them with `--gpu`. A T4 runs a smaller model, so cogpu suggests it but never picks it by itself. Waiting ignores this preference. An in-flight request may finish after the deadline. Unknown options can reach the chat tool after allocation. Use `claude --help` for Claude's flags.
 
 ## OpenCode and Codex
 
@@ -27,7 +28,7 @@ cogpu passes the model and connection for that chat only and does not change the
 
 `cogpu web` opens a page in your browser with a switch for the GPU, your balance and a button that opens a chat in OpenCode. Run it in the folder you want to work in, and keep the terminal open. If [OpenCode](https://opencode.ai) 2 or the Google sign-in is missing, it first offers to set them up in the terminal.
 
-Pick an A100 or L4 and turn it on. The page waits for a free GPU up to your saved limit, and you can cancel. **Start chatting** opens a chat in that folder. If you close it, the button returns to the same chat. OpenCode asks before it changes files or runs commands unless YOLO is on.
+Pick a GPU and turn it on. **A100 or L4** takes whichever is free first. A T4 runs gpt-oss 20B, or your own model if it fits. The page waits for a free GPU up to your saved limit, and you can cancel. When no GPU is free, **Use a T4 instead** ends the wait and requests a T4. **Start chatting** opens a chat in that folder. If you close it, the button returns to the same chat. OpenCode asks before it changes files or runs commands unless YOLO is on.
 
 **Turn off** releases the GPU and ends every chat on it. The page also turns the GPU off after 30 minutes in which the model wrote nothing, unless another window is using it. If you press Ctrl+C or close the terminal, the GPU stays on for 15 minutes, as after any other chat. Closing only the browser tab leaves everything running. Use the address in the terminal to open the page again.
 

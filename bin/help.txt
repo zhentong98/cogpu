@@ -20,8 +20,9 @@ cogpu 0.3.0   Run Qwen4 and other open models on Colab from Claude Code, OpenCod
   cogpu --context SIZE      auto, 64k, 128k, 192k or 256k. Above 64k selects A100 and requires AtomicChat
   cogpu --atomic            Use AtomicChat GGUF with image support
   cogpu --model OWNER/NAME  Use another GGUF model. Add :Q4_K_M to pick a version
+  cogpu --gpu T4            Use a T4 with the smaller gpt-oss 20B
   cogpu --gpu A100 --wait   Wait for A100 only
-  cogpu --wait              Wait for an A100 (default limit: 60 minutes)
+  cogpu --wait              Wait for an A100 or L4 (default limit: 60 minutes)
   cogpu --wait 90           Override the wait limit for this run, in minutes
   cogpu config wait 90      Save the limit without enabling automatic waiting
   cogpu --gpu               List GPU choices without allocating

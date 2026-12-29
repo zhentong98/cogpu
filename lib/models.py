@@ -13,6 +13,7 @@ ATOMIC = "qwen4-atomic"
 # Each fixed a small program on a Colab L4 with Claude Code, OpenCode and Codex.
 TRIED = ("unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M", "google/gemma-4-26B-A4B-it-qat-q4_0-gguf:Q4_0",
          "ggml-org/gpt-oss-20b-GGUF:MXFP4")
+SMALL = TRIED[2]  # The one for a T4, which cannot hold Qwen4.
 FOLDER = Path.home()/".local/share/cogpu/models"
 NAME = re.compile(r"[\w.-]+/[\w.-]+(:[\w.-]+)?", re.ASCII)
 QUANT = re.compile(r"(?:UD-)?(?:I?Q\d(?:_[A-Z0-9]+)*|MXFP4|BF16|F16|F32)(?![A-Z0-9])", re.IGNORECASE)
@@ -20,7 +21,7 @@ SHARD = re.compile(r"-(\d{5})-of-\d{5}$")
 EXTRAS = ("mmproj", "imatrix", "mtp-", "eagle", "draft", "lora")
 PREFERRED = ("q4_k_m", "ud-q4_k_m", "q4_k_s", "ud-q4_k_s", "q4_0", "mxfp4")
 PUBLISHERS = ("unsloth", "ggml-org", "lmstudio-community", "bartowski")
-MEMORY = {"A100": 42.9e9, "L4": 24.1e9, "G4": 102e9, "H100": 85e9}
+MEMORY = {"A100": 42.9e9, "L4": 24.1e9, "G4": 102e9, "H100": 85e9, "T4": 15.6e9}
 ROOM = 6e9  # A rough allowance for 64K of context and buffers.
 CONTEXT = 65536
 
@@ -153,11 +154,14 @@ def load(name):
 
 def report(spec):
     words = {"yes": "装得下", "tight": "偏紧，可能较慢", "no": "装不下"}
+    fits = {card: fit(spec["size"], card) for card in ("A100", "L4", "T4")}
+    if spec["model"] == SMALL:
+        fits["T4"] = "yes"  # Measured: every layer stays on the GPU.
     lines = [f"模型  {spec['model']}",
              f"下载  {spec['size']/1e9:.1f} GB，{'可以看图' if spec['projector'] else '只支持文字'}",
-             *(f"{card:<5} {words[fit(spec['size'], card)]}（估算）" for card in ("A100", "L4")),
-             "状态  已在 Colab L4 上试过聊天和改文件。" if spec["model"] in TRIED else
+             *(f"{card:<5} {words[answer]}（估算）" for card, answer in fits.items()),
+             "状态  已在 Colab 显卡上试过聊天和改文件。" if spec["model"] in TRIED else
              "状态  未测试。这里只核对格式和大小，不保证能正常聊天或改文件。"]
-    if any(fit(spec["size"], card) != "no" for card in ("A100", "L4")):
+    if fits["A100"] != "no":
         lines.append(f"使用  cogpu --model {spec['model']}（会申请显卡并计费）")
     return "\n".join(lines)

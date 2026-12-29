@@ -2,7 +2,7 @@
 
 # GPU selection
 
-**Start with A100.** It answers fastest of the two tested cards. L4 also completes chats for about 30% of the compute units per hour. It uses less GPU memory and offloads some work to system RAM. The available choices change with account access and capacity.
+**Start with A100.** It answers fastest of the three tested cards. L4 also completes chats for about 30% of the compute units per hour. It uses less GPU memory and offloads some work to system RAM. A T4 is usually easy to get and costs least, but it cannot hold Qwen4, so it runs the smaller gpt-oss 20B. The available choices change with account access and capacity.
 
 | Colab option | Representative hardware | VRAM | Peak bandwidth | Evidence |
 | --- | --- | ---: | ---: | --- |
@@ -11,7 +11,7 @@
 | L4 | Ada Lovelace | 24 GB | 300 GB/s | Qwen4 with Claude Code and CPU offload. Three [other models](usage.md#other-models) with all three tools |
 | G4 | RTX PRO 6000 Blackwell Server Edition | 96 GB | 1,597 GB/s | Inference unverified |
 | H100 | Hopper | 80 GB | 3,350 GB/s | Inference unverified |
-| T4 | Turing | 16 GB | 320 GB/s | Disabled in the launcher |
+| T4 | Turing | 16 GB | 320 GB/s | gpt-oss 20B with all three tools, `cogpu --gpu T4`. Too small for Qwen4 |
 
 These are reference specifications from [Google Cloud GPU documentation](https://docs.cloud.google.com/docs/compute-area/gpus) and [accelerator-optimized machines](https://docs.cloud.google.com/compute/docs/accelerator-optimized-machines). Actual Colab allocations vary. GPU memory bandwidth says nothing about Google Drive transfer speed.
 

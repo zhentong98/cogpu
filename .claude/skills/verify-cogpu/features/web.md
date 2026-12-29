@@ -10,6 +10,8 @@ A user who avoids the terminal opens one local page to turn a GPU on and off, se
 - `web-chat` signs in to OpenCode, opens a chat in the folder and returns to the same chat later.
 - `web-stop` releases the GPU at once.
 - `web-cancel` ends a wait without an error.
+- `web-t4` runs the smaller model on a T4.
+- `web-either` takes a free L4 when there is no A100.
 - `web-error` shows why a request failed and lets the user try again.
 - `web-quit` and `web-close` end the page and keep the GPU for 15 minutes.
 - `web-kept` shows a GPU left on earlier and turns it off.

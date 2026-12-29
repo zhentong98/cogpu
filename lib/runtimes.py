@@ -8,8 +8,9 @@ import re
 import subprocess as sp
 
 BASE = Path.home()/".local/share/cogpu"
-CARDS = ("A100", "L4", "G4", "H100")
-TESTED = CARDS[:2]  # Only these are requested without --gpu.
+CARDS = ("A100", "L4", "G4", "H100", "T4")
+TESTED = CARDS[:2]  # Without --gpu, cogpu takes the first of these that is free.
+EITHER = "A100 或 L4"
 NAMES = ("cogpu", *("cogpu-"+card.lower() for card in CARDS))
 NOTHING = "没有 cogpu 的显卡在运行。"
 
@@ -101,12 +102,6 @@ def routing():
         yield
 
 
-def wanted(request):
-    """The GPU that a window asks for. With --wait, cogpu asks only for the first tested one."""
-    gpu, wait = request.split()[:2]
-    return TESTED[0] if gpu == "auto" and wait == "yes" else gpu
-
-
 def pending(name):
     root = directory(name)
     try:
@@ -118,7 +113,7 @@ def pending(name):
         if (hub/"hardware").exists():
             return (hub/"hardware").read_text().strip()
         if (hub/"request").exists():
-            return wanted((hub/"request").read_text())
+            return (hub/"request").read_text().split()[0]
         return "auto"
     except (OSError, ValueError, IndexError):
         return None
@@ -176,7 +171,7 @@ def inventory(requests=True, text=None):
     return cards
 
 
-def select(cards, gpu, action="run", wait="no", all_cards=False):
+def select(cards, gpu, action="run", all_cards=False):
     ordered = [name for name in NAMES if name in cards]
     if all_cards:
         return ordered
@@ -184,7 +179,7 @@ def select(cards, gpu, action="run", wait="no", all_cards=False):
         matches = [name for name in ordered if cards[name] == gpu]
         if len(matches)>1 and action == "stop":
             raise RuntimeError("同型号有多台机器，请用 colab sessions 核对名称后单独关闭。")
-        if action == "stop" and not matches and cards.get("cogpu") == "auto":
+        if action == "stop" and not matches and gpu in TESTED and cards.get("cogpu") == "auto":
             return ["cogpu"]  # It may get this GPU next.
         if matches or action != "run":
             return matches if action=="status" else matches[:1]
@@ -196,10 +191,6 @@ def select(cards, gpu, action="run", wait="no", all_cards=False):
         return ordered
     if action=="stop" and len(ordered)>1:
         raise RuntimeError("有多台机器，请用 cogpu --stop --gpu 型号，或 cogpu --stop --all。未关机。")
-    if action=="run" and wait=="yes":
-        ordered.sort(key=lambda name: cards[name] not in ("G4","A100"))
-        if ordered and cards[ordered[0]] not in ("G4", "A100", "auto"):
-            other = cards[ordered[0]]
-            raise RuntimeError(f"当前已有 {other}，没有申请 A100。要另开一张 A100（分别计费）请运行 cogpu --gpu A100 --wait，"
-                               f"要关掉 {other} 请运行 cogpu --stop --gpu {other}。")
-    return ordered[:1] or (["cogpu"] if action=="run" else [])
+    if action=="run":  # A T4 runs a smaller model, so it is used only when asked for.
+        return [name for name in ordered if cards[name] != "T4"][:1] or ["cogpu"]
+    return ordered[:1]
