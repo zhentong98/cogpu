@@ -92,6 +92,7 @@ def choose(repo, wanted, options):
 
 def check(name):
     """Look a model up, pin its current files and remember them. Return what the machine needs."""
+    name = re.sub(r"^https?://huggingface\.co/([^/]+/[^/?#]+).*$", r"\1", name)
     if not NAME.fullmatch(name) or ".." in name:
         raise ValueError("模型名称要写成 作者/模型 或 作者/模型:版本，例如 unsloth/Qwen3.8-27B-GGUF:Q4_K_M。")
     repo, _, wanted = name.partition(":")
@@ -144,8 +145,9 @@ def remember(name, spec):
 def load(name):
     """Use the files pinned by the last check, so a running GPU stays reachable without Hugging Face."""
     try:
-        return json.loads(saved(name).read_text(encoding="utf8"))
-    except (OSError, ValueError):
+        spec = json.loads(saved(name).read_text(encoding="utf8"))
+        return {key: spec[key] for key in ("model", "repo", "revision", "files", "weights", "projector", "size")}
+    except (OSError, ValueError, KeyError, TypeError):
         return check(name)
 
 

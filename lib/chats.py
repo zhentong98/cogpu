@@ -154,7 +154,7 @@ def check_join(folder, gpu, wait, model):
         target = gpu if gpu != "auto" else "A100"
         raise RuntimeError(f"原窗口还在选卡，无法保证拿到 {target}。没有另开申请，请查看原窗口。")
     if selected != model:
-        raise RuntimeError(f"其他窗口正在使用 {selected}。请用 cogpu {models.flag(selected)} 加入，原窗口不受影响。")
+        raise RuntimeError(f"其他窗口正在使用 {selected}。请加上 {models.flag(selected)} 再运行一次来加入，原窗口不受影响。")
 
 
 class ServiceClosing(RuntimeError):
@@ -226,7 +226,7 @@ def follow(file, done, proc, seen):
         time.sleep(.2)
 
 
-def leave(folder, proc, seen):
+def leave(folder, proc, seen, again=""):
     with gate():
         (folder/f"client-{os.getpid()}").unlink(missing_ok=True)
         others = clients(folder)
@@ -242,7 +242,8 @@ def leave(folder, proc, seen):
         (folder/"closing").touch()
     if not (folder/"ready").exists() and not (folder/"done").exists():
         with contextlib.suppress(OSError):  # The terminal may already be closed.
-            print("正在取消，请等待 Colab 返回申请结果，不要重复按 Ctrl+C。", file=sys.stderr)
+            print("\r\033[J"*live_console(sys.stderr)+"正在取消，请稍等。如果 Colab 还在处理申请，要等它返回结果。不要重复按 Ctrl+C。",
+                  file=sys.stderr)
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     follow(folder/"startup", folder/"done", proc, seen)
     follow(folder/"result", folder/"done", proc, [0])
@@ -259,6 +260,8 @@ def leave(folder, proc, seen):
             (folder/name).unlink(missing_ok=True)
         with contextlib.suppress(OSError):
             folder.rmdir()
+    if again and not status:
+        print(again, file=sys.stderr)
     if status and not isinstance(sys.exc_info()[1], KeyboardInterrupt):
         if explained:  # The owner already said what went wrong.
             sys.exit(1)
@@ -354,7 +357,7 @@ def chat(gpu, wait, drive, model, context, wait_minutes, *args, agent="claude", 
                 if time.monotonic() >= deadline:
                     raise RuntimeError("旧请求尚未结束，已停止等待。请运行 cogpu status。")
                 time.sleep(.5)
-    seen = [0]
+    seen, again = [0], ""
     try:
         if proc is None and not (folder/"ready").exists():
             print(f"正在等原窗口准备 {cards.get(SESSION,gpu)} · {model}。进度请看原窗口，不会重复申请。", file=sys.stderr)
@@ -366,6 +369,8 @@ def chat(gpu, wait, drive, model, context, wait_minutes, *args, agent="claude", 
         if selected != model:
             raise RuntimeError("无法核对当前模型，请检查原窗口。")
         print(f"已连接 {actual}，正在打开 {agents.AGENTS[agent].title}。",file=sys.stderr)
+        tool = "" if agent == "claude" else ("web" if launch else agent)+" "
+        again = f"要继续用请运行 cogpu {tool}{models.flag(model)} --gpu {actual}，要立即关机请运行 cogpu --stop --gpu {actual}。"
         return run_client(tmp, model, args, context if actual == "A100" else "auto", agent, mode, launch)
     finally:
-        leave(folder, proc, seen)
+        leave(folder, proc, seen, again)

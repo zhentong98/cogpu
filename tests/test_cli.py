@@ -98,7 +98,7 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(package["name"], "@chentong98/cogpu")
         files = {entry["path"] for entry in package["files"]}
         self.assertEqual({f for f in files if f.startswith("lib/") and f.count("/")==1},
-                         {f"lib/{module}.py" for module in ("agents","chats","metrics","models","web","monitor","preferences","runtimes","ssh_bridge","ssh_recovery","cli","owner","doctor","progress","drive")} | {"lib/web.html"})
+                         {f"lib/{module}.py" for module in ("agents","chats","metrics","models","web","words","monitor","preferences","runtimes","ssh_bridge","ssh_recovery","cli","owner","doctor","progress","drive")} | {"lib/web.html"})
         self.assertTrue({"bin/cogpu", "bin/cli.cjs", "bin/help.txt", "bin/gpu.txt", "LICENSE", "package.json"} <= files)
         self.assertFalse(any(f.startswith(("tests/",".github/")) for f in files))
         npm("install", "-g", "--prefix", str(prefix), str(self.home/package["filename"]))
@@ -109,7 +109,7 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("OFF", self.invoke("config").stdout)
         self.fake_runtime()
         self.assertIn("off", self.invoke("--status").stdout)
-        self.assertIn("没有 cogpu 会话", self.invoke("--monitor","--once").stdout)
+        self.assertIn("没有 cogpu 的显卡", self.invoke("--monitor","--once").stdout)
         result = self.invoke("--normal", "--gpu", "L4", "-p", "a b")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("OK", result.stdout)

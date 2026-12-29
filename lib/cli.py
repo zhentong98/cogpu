@@ -1,5 +1,6 @@
 """The cogpu command on every platform. Only the code under remote/ runs on Colab."""
 import argparse
+import difflib
 import json
 from pathlib import Path
 import subprocess as sp
@@ -16,6 +17,21 @@ import runtimes
 
 ROOT = Path(__file__).resolve().parents[1]
 FAILURES = (RuntimeError, ValueError, OSError, sp.SubprocessError)
+COMMANDS = ("status", "stop", "monitor", "settings", "config", "doctor", "setup", "login", "check", "web", "help", "version",
+            *agents.AGENTS)
+
+
+def refuse_typos(extra, known):
+    """A mistyped option would rent a GPU before the chat tool sees it."""
+    for place, word in enumerate(extra):
+        name = word.split("=")[0]
+        meant = "--version" if word in ("-v", "-V") else None
+        if name.startswith("--"):
+            meant = next(iter(difflib.get_close_matches(name, [item for item in known if item[2] == name[2:3]], 1, .8)), None)
+        elif place == 0 and word in COMMANDS:
+            raise ValueError(f"{word} 要紧跟在 cogpu 后面。没有申请显卡。要原样传给聊天工具，请写在 -- 后面。")
+        if meant:
+            raise ValueError(f"无法识别 {word}，是不是要用 {meant}？没有申请显卡。要原样传给聊天工具，请写在 -- 后面。")
 
 
 def options(argv, agent="claude"):
@@ -42,7 +58,9 @@ def options(argv, agent="claude"):
     permission.add_argument("--safe", "--no-bypass", dest="mode", action="store_const", const="off")
     split = argv.index("--") if "--" in argv else len(argv)
     opt, extra = parser.parse_known_args(argv[:split])
+    refuse_typos(extra, [name for name in parser._option_string_actions if name.startswith("--")])
     opt.args = extra + argv[split+1:]
+    opt.gpu = opt.gpu if opt.gpu == "auto" else opt.gpu.upper()
     if opt.gpu not in ("auto", *runtimes.CARDS):
         parser.error("暂未开放 T4。请改用 --gpu L4 或 --wait。" if opt.gpu == "T4" else f"不支持的 GPU {opt.gpu}")
     if opt.backend is not None:
@@ -55,6 +73,8 @@ def options(argv, agent="claude"):
         parser.error("--normal、--atomic 和 --model 只能选一个模型")
     opt.model = opt.model and opt.model[0]
     if opt.action != "chat":
+        if opt.args and opt.args[0].upper() in runtimes.CARDS:
+            parser.error(f"请用 cogpu --{opt.action} --gpu {opt.args[0].upper()}")
         refused = {"status": [], "stop": [opt.args or None, opt.wait, opt.model],
                    "monitor": [opt.args or None, opt.wait, opt.drive]}[opt.action]
         if any(value is not None for value in (opt.context, opt.mode, *refused)):
@@ -123,10 +143,10 @@ def manage(opt):
     if opt.action == "monitor":
         if names:
             return monitor.main(names[0], opt.once)
-        print(monitor.NOTHING)
+        print(runtimes.NOTHING)
         return 0
     if not names:
-        print("off")
+        print("off  "+runtimes.NOTHING)
     failed = 0
     for name in names:
         # One GPU that cannot be checked must not keep the others running.
@@ -182,14 +202,9 @@ def main(argv):
     if command == "doctor":
         return doctor.doctor()
     if command in ("setup", "login"):
-        if not doctor.WINDOWS:
-            raise ValueError("Native Windows only. Run cogpu doctor or colab usage.")
         if len(argv) != 1:
             raise ValueError("请单独运行 setup 或 login")
-        if command == "setup":
-            return doctor.setup()
-        doctor.check()
-        return sp.call(["colab", "usage"])
+        return doctor.setup() if command == "setup" else doctor.login()
     if command == "check":
         if len(argv) != 2 or argv[1].startswith("-"):
             raise ValueError("请运行 cogpu check 作者/模型，例如 cogpu check unsloth/Qwen3.8-27B-GGUF")
@@ -199,7 +214,7 @@ def main(argv):
         opt = options(argv[1:], "opencode")
         if opt.args or opt.action != "chat":
             raise ValueError("cogpu web 只支持 --gpu、--model、--atomic、--normal、--wait、--drive、--safe 和 --bypass")
-        doctor.check(["opencode"])
+        doctor.ready(["opencode"])
         if models.custom(opt.model):
             use_model(opt)
         import web

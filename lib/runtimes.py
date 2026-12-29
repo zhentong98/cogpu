@@ -11,6 +11,7 @@ BASE = Path.home()/".local/share/cogpu"
 CARDS = ("A100", "L4", "G4", "H100")
 TESTED = CARDS[:2]  # Only these are requested without --gpu.
 NAMES = ("cogpu", *("cogpu-"+card.lower() for card in CARDS))
+NOTHING = "没有 cogpu 的显卡在运行。"
 
 
 def directory(name):
@@ -125,11 +126,13 @@ def tunnel(name, endpoint):
 
 
 def inventory():
-    result = sp.run(["colab","sessions"], capture_output=True, text=True,
-                    stdin=sp.DEVNULL, timeout=25)
+    try:
+        result = sp.run(["colab","sessions"], capture_output=True, text=True, stdin=sp.DEVNULL, timeout=25)
+    except sp.TimeoutExpired:
+        raise RuntimeError("无法联系 Colab，25 秒内没有回应。未申请或关闭显卡。请检查网络后再试。") from None
     text = result.stdout + "\n" + result.stderr
     if result.returncode or not ("No active sessions found on server." in text or " | Hardware: " in text):
-        raise RuntimeError("无法核对会话，未申请或关闭显卡。请检查 colab sessions 和登录状态。")
+        raise RuntimeError("无法核对会话，未申请或关闭显卡。请检查网络，运行 cogpu login 核对登录。")
     cards = {}
     for line in text.splitlines():
         match = re.match(r"^\[([^]]+)\] \S+ \| Hardware: (\S+)",line)
@@ -165,4 +168,8 @@ def select(cards, gpu, action="run", wait="no", all_cards=False):
         raise RuntimeError("有多台机器，请用 cogpu --stop --gpu 型号，或 cogpu --stop --all。未关机。")
     if action=="run" and wait=="yes":
         ordered.sort(key=lambda name: cards[name] not in ("G4","A100"))
+        if ordered and cards[ordered[0]] not in ("G4", "A100", "auto"):
+            other = cards[ordered[0]]
+            raise RuntimeError(f"当前已有 {other}，没有申请 A100。要另开一张 A100（分别计费）请运行 cogpu --gpu A100 --wait，"
+                               f"要关掉 {other} 请运行 cogpu --stop --gpu {other}。")
     return ordered[:1] or (["cogpu"] if action=="run" else [])

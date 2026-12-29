@@ -297,7 +297,7 @@ def prepare():
                 if server.poll() is not None:
                     tail=(root/"vllm.log").read_text(errors="ignore")[-16000:]
                     if "out of memory" in tail.lower():
-                        raise RuntimeError("显存不足，请用 --wait 等待 G4 或 A100")
+                        raise RuntimeError("显存不足，请改用 cogpu --gpu A100 --wait")
                     raise RuntimeError("vLLM 启动失败，请确认显卡、驱动和内存是否符合要求")
                 if model_ready():
                     (engine_dir/"server.pid").write_text(str(server.pid))

@@ -57,7 +57,7 @@ class Screen(io.RawIOBase):
 
 def progress(line):
     """Split one progress line into words for the page and a percentage."""
-    line = re.sub(r"^共 [\d:]+  ·  这一步 [\d:]+  ·  | · Ctrl\+C 取消$|Ctrl\+C 取消等待。$", "", line).rstrip("。")
+    line = re.sub(r"^共 [\d:]+  ·  (?:这一步 [\d:]+  ·  )?| · Ctrl\+C 取消$|Ctrl\+C 取消等待。$", "", line).rstrip("。…")
     found = re.search(r"  [█░]+  (\d+)%  \S+  ([^ ]+ / [^ ]+ GB)", line)
     if found:
         return line[:found.start()]+"，"+found[2], int(found[1])

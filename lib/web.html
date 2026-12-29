@@ -129,7 +129,7 @@ const words = {zh: {
 // cogpu reports problems in Chinese. The first pattern that matches gives the English text.
 const problems = [
   [/^当前已有 (\S+)，没有申请 (\w+)/, 'Another window already has an $1. Nothing was requested for $2. Try again after that GPU is released.'],
-  [/^其他窗口正在使用 (\S+)。请用 (.+) 加入/, 'Another window is using $1. To join it, run $2 in a terminal.'],
+  [/^其他窗口正在使用 (\S+)。请加上 (.+) 再运行/, 'Another window is using $1. To join it, close this page and run cogpu web $2 in a terminal.'],
   [/^原窗口还在选卡/, 'Another cogpu window is still choosing a GPU. Wait until it has one, then try again. Nothing was requested here.'],
   [/^(上一个窗口仍在断开|旧请求尚未结束)/, 'An earlier request is still ending. Try again in a few seconds.'],
   [/^无法核对(原窗口的连接|当前模型)/, 'Could not check the other cogpu window. Close it, then try again.'],

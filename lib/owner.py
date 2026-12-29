@@ -132,7 +132,7 @@ def cancelled(folder):
     if not chats.clients(folder):
         (folder/"closing").touch()
     if (folder/"closing").exists() or (folder/"stopping").exists():
-        raise RuntimeError("已取消")
+        raise RuntimeError("已取消。")
 
 
 def pause(folder, seconds):
@@ -220,10 +220,10 @@ def allocate(folder, name, gpu, wait, minutes, ui=None, ours=None):
                 raise RuntimeError("无法识别 Colab 的运行时列表，停止换卡。")
             ours.clear()
         cancelled(folder)
-        if wait == "no":
-            raise RuntimeError(f"这次没拿到显卡（{order}），请稍后再试。")
         if denied == len(cards):
             raise RuntimeError("账号暂时不能使用所选显卡，请检查权限或额度。")
+        if wait == "no":
+            raise RuntimeError(f"这次没拿到显卡（{order}），请稍后再试。")
         if time.monotonic()+delay >= deadline:
             raise RuntimeError(f"剩余等卡时间不足 {delay} 秒，已停止申请（上限 {minutes} 分钟）。")
         if not limited:
@@ -448,8 +448,10 @@ def run_service(folder, gpu, wait, drive, model, context, minutes, ui):
             raise RuntimeError("无法确认自动关机任务已启动，改为立即关闭。")
         ours.clear()
         ui.end()
-        (folder/"result").write_text("已断开连接。显卡保留 15 分钟，若云盘还没存完则最多保留 40 分钟，期间计费。"
-                                    f"要继续用就输入 cogpu {models.flag(model)} --gpu {card}，立即关机请输入 cogpu --stop --gpu {card}。\n")
+        (folder/"result").write_text("已断开连接。显卡保留 15 分钟，若云盘还没存完则最多保留 40 分钟，期间计费。\n")
+    except RuntimeError as exc:
+        exc.settled = bool(ours) or not reuse  # Released below, or never assigned. A failed release raises its own error.
+        raise
     finally:
         try:
             if ours:
@@ -476,7 +478,8 @@ def main(args):
         service(folder, *args)
         status = 0
     except (OSError, RuntimeError, ValueError, sp.SubprocessError) as exc:
-        message = f"cogpu: {exc} 请用 cogpu status 核对是否有显卡正在计费。\n"
+        known = getattr(exc, "settled", False) or "cogpu status" in str(exc)
+        message = f"cogpu: {exc}"+("" if known else " 请用 cogpu status 核对是否有显卡正在计费。")+"\n"
         (folder/"result").write_text(message)
     finally:
         (folder/"done.new").write_text(str(status))

@@ -82,6 +82,8 @@ elif op == "stop":
     log(op=op, name=option("-s"))
     (root / ("card-" + option("-s"))).unlink(missing_ok=True)
 elif op == "usage":
-    print("Current balance: 100\nUsage rate: 0\nActive assignments: 0")
+    cards = [card.read_text() for card in root.glob("card-*")]
+    rate = sum({"A100": 9.59, "L4": 2.73}.get(card, 5) for card in cards)
+    print(f"Current balance: 100\nUsage rate: {rate}\nActive assignments: {len(cards)}")
 else:
     sys.exit(3)

@@ -64,6 +64,14 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(argv[-4:], ["--model", MODEL, "exec", "hi"])
         self.assertEqual(env["COGPU_SESSION"], KEY)
 
+    def test_resume_reaches_each_agent_in_its_own_words(self):
+        """OpenCode and Codex reject --resume, after the GPU has started billing."""
+        for args, opencode, codex in ((["--resume"], ["--continue"], ["resume"]),
+                                      (["--resume", "abc", "--verbose"], ["--session", "abc", "--verbose"], ["resume", "abc", "--verbose"])):
+            self.assertEqual(self.launch("claude", *args)[0][-len(args):], args)
+            self.assertEqual(self.launch("opencode", *args)[0][-len(opencode):], opencode)
+            self.assertEqual(self.launch("codex", *args)[0][-len(codex):], codex)
+
     def test_codex_permissions(self):
         self.assertEqual(self.launch("codex", mode="on")[0][-1], "--dangerously-bypass-approvals-and-sandbox")
         self.assertEqual(self.launch("codex", mode="off")[0][-4:],

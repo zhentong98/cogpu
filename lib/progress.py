@@ -109,7 +109,8 @@ class Progress:
             if self.retry:
                 retry, deadline = self.retry
                 detail = f"{max(0, int(retry-now+.99))} 秒后再试 · 还可等 {clock(deadline-now)} · Ctrl+C 取消"
-            return [f"共 {self.elapsed()}  ·  这一步 {step}  ·  {self.phase}" + ("  "+detail if detail else "")]
+            taken = "" if self.retry else f"这一步 {step}  ·  "  # Keeps the line within 80 columns.
+            return [f"共 {self.elapsed()}  ·  {taken}{self.phase}" + ("  "+detail if detail else "")]
         filled = self.percent//5
         bar = "█"*filled + "░"*(20-filled)
         prefix = "已读取" if "云盘" in self.phase or "Google Drive" in self.phase else "已下载"

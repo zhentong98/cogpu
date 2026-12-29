@@ -88,12 +88,38 @@ class LauncherTests(unittest.TestCase):
                 chat.assert_not_called()
 
     def test_setup_requires_consent(self):
-        with patch.object(cli.doctor, "WINDOWS", True), patch.object(cli.doctor.shutil, "which", side_effect=lambda x: x if x == "winget.exe" else None), \
-                patch.object(sys.stdin, "isatty", return_value=True), \
-                patch("builtins.input", return_value="n"), patch.object(cli.sp, "run") as run:
-            with self.assertRaises(RuntimeError):
-                cli.main(["setup"])
-            run.assert_not_called()
+        for windows in (False, True):
+            with patch.object(cli.doctor, "WINDOWS", windows), patch.object(cli.doctor.shutil, "which", return_value=None), \
+                    patch.object(sys, "stdin", StringIO("n\n\n")), patch.object(sys.stdin, "isatty", return_value=True), \
+                    patch.object(cli.sp, "call") as call, patch.object(cli.sp, "run") as run:
+                with self.assertRaisesRegex(RuntimeError, "colab"):
+                    cli.main(["setup"])
+                call.assert_not_called()
+                run.assert_not_called()
+
+    def test_page_refuses_what_it_could_not_explain(self):
+        """Each of these used to leave the page waiting, in one case with a GPU billing."""
+        answers = {"--version": sp.CompletedProcess([], 0, "1.19.6", ""), "usage": sp.CompletedProcess([], 0, "", "")}
+        with patch.object(cli.doctor.shutil, "which", side_effect=lambda x: x), patch.object(sys, "stdin", StringIO()), \
+                patch.object(cli.doctor.subprocess, "run", side_effect=lambda args, **_: answers[args[1]]), \
+                patch.object(cli.chats, "chat") as chat:
+            with self.assertRaisesRegex(RuntimeError, r"1\.19\.6.*upgrade --major"):
+                cli.main(["web"])
+            answers.update({"--version": sp.CompletedProcess([], 0, "opencode v2.3.2", ""),
+                            "usage": sp.CompletedProcess([], 1, "", "Enter the authorization code: Aborted")})
+            with self.assertRaisesRegex(RuntimeError, "cogpu login"):
+                cli.main(["web"])
+            chat.assert_not_called()
+
+    def test_mistyped_options_never_request_a_gpu(self):
+        for words in (["-v"], ["--sttop"], ["--stp"], ["--staus"], ["--gup", "L4"], ["--gpu", "L4", "stop"], ["--gpu", "L4", "opencode"]):
+            with self.subTest(words), self.assertRaisesRegex(ValueError, "没有申请显卡"):
+                cli.options(words)
+        with patch.object(cli.preferences, "load", return_value=dict(cli.preferences.DEFAULTS)):
+            for words in (["-p", "stop"], ["--continue"], ["--verbose"], ["--desktop"], ["explain this"], ["--", "stop"], ["--", "--sttop"]):
+                with self.subTest(words):
+                    self.assertEqual(cli.options(words).args, [word for word in words if word != "--"])
+            self.assertEqual(cli.options(["--gpu", "l4"]).gpu, "L4")
 
     def test_management_does_not_require_claude(self):
         with patch.object(cli.doctor.shutil, "which", side_effect=lambda x: x if x.startswith("colab") else None), \

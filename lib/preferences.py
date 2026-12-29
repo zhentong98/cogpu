@@ -41,7 +41,10 @@ def load():
     if FILE.is_symlink():
         raise ValueError("Refusing a symlinked settings.json")
     if FILE.exists():
-        data = json.loads(FILE.read_text(encoding="utf-8"))
+        try:
+            data = json.loads(FILE.read_text(encoding="utf-8"))
+        except ValueError:
+            data = None
         if isinstance(data, dict):
             # Settings saved before beta.6 have no wait field.
             data.setdefault("wait", DEFAULTS["wait"])
@@ -77,7 +80,9 @@ def show(settings):
     print(f"  2  Context   上下文      {ctx}")
     print(f"  3  YOLO      跳过确认    {settings['bypass'].upper()}")
     print(f"  4  Wait      等卡上限    {settings['wait']} min · 仅限 --wait\n")
-    if settings["model"]=="atomic":
+    if settings["model"] not in MODELS:
+        print("  其他模型 · 64K · Other models 64K")
+    elif settings["model"]=="atomic":
         print(f"  AtomicChat · A100 {limit}  /  其他显卡 64K · Other GPUs 64K")
     else:
         print("  Normal · 64K  /  >64K requires AtomicChat + A100")

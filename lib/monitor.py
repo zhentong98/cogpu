@@ -20,8 +20,6 @@ else:
     import runtimes
 
 SESSION = "cogpu"
-NOTHING = "当前没有 cogpu 会话。监控不会申请显卡。"
-
 
 def field(text, key):
     found = re.search(key + r":\s*([0-9,.]+)", text)
@@ -250,6 +248,6 @@ def main(name, once):
             if expected is not None:
                 monitor(expected, once)
                 return
-        print(NOTHING)
+        print(runtimes.NOTHING)
     except KeyboardInterrupt:
         print("\n已退出监控。未关闭 Colab 会话。", file=sys.stderr)
