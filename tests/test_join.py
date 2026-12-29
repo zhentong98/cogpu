@@ -58,7 +58,11 @@ class JoinTests(unittest.TestCase):
             (hub/"ready").write_text("/tmp/example T4 org/small-GGUF:Q4_0")
             for model, expected in (("org/small-GGUF:Q4_0","cogpu-t4"),("qwen4:35b-a3b","cogpu")):
                 self.assertEqual(chats.select_session({"cogpu-t4":"T4"},"auto",model),expected)
-            (hub/"done").write_text("0")
             (hub.parent/"last-model").write_text("org/small-GGUF:Q4_0")
-            for model, expected in (("org/small-GGUF:Q4_0","cogpu-t4"),("qwen4:35b-a3b","cogpu")):
-                self.assertEqual(chats.select_session({"cogpu-t4":"T4"},"auto",model),expected)
+            (hub/"ready").write_text("/tmp/example T4 org/other-GGUF:Q4_0")  # Another window has changed the model.
+            self.assertEqual(chats.select_session({"cogpu-t4":"T4"},"auto","org/small-GGUF:Q4_0"),"cogpu")
+            for state in ("closing","done"):
+                (hub/state).write_text("0")
+                for model, expected in (("org/small-GGUF:Q4_0","cogpu-t4"),("qwen4:35b-a3b","cogpu")):
+                    with self.subTest(state=state, model=model):
+                        self.assertEqual(chats.select_session({"cogpu-t4":"T4"},"auto",model),expected)

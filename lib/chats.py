@@ -310,7 +310,7 @@ def select_session(cards, gpu, model):
     fallback, = runtimes.select(cards, gpu)
     if gpu != "auto":
         return fallback
-    waiting = None
+    waiting, live = None, set()
     for name in runtimes.NAMES:
         if name not in cards:
             continue
@@ -321,6 +321,7 @@ def select_session(cards, gpu, model):
                 continue
             if not runtimes.owner_alive(hub):
                 continue
+            live.add(name)
             if (hub/"ready").exists():
                 if ready_info(hub)[2] == model:
                     return name
@@ -328,7 +329,7 @@ def select_session(cards, gpu, model):
                 waiting = name
         except (OSError, ValueError, RuntimeError, IndexError):
             continue
-    if not waiting and cards.get("cogpu-t4") and not runtimes.pending("cogpu-t4"):  # Left on by an earlier chat with this model
+    if not waiting and "cogpu-t4" in cards and "cogpu-t4" not in live:  # Left on by an earlier chat with this model
         with contextlib.suppress(OSError):
             if (runtimes.directory("cogpu-t4")/"last-model").read_text().strip() == model:
                 return "cogpu-t4"
