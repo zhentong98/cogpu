@@ -387,7 +387,7 @@ class LauncherTests(unittest.TestCase):
 
                 def colab(op, *args, **kwargs):
                     return next(news) if op == "new" else sp.CompletedProcess([], 0 if op == "sessions" else 1, next(listed) if op == "sessions" else "", "Session 'cogpu' not found.")
-                with patch.object(owner, "colab", side_effect=colab) as calls, patch.object(owner, "pause"):
+                with patch.object(owner, "colab", side_effect=colab) as calls, patch.object(owner, "pause"), patch.object(owner.time, "sleep"):
                     if error:
                         with self.assertRaisesRegex(RuntimeError, error):
                             owner.allocate(self.folder, "cogpu", "A100", "yes", "60", Mock(), before={"notebook": "A100"})
@@ -446,9 +446,13 @@ class LauncherTests(unittest.TestCase):
         return output.getvalue()
 
     def test_a_cancel_does_not_hide_a_gpu_left_by_a_lost_answer(self):
-        left = sp.CompletedProcess([], 0, "[?] left | Hardware: A100 | Shape: Standard | Variant: GPU", "")
-        with patch.object(owner, "pause", side_effect=RuntimeError("已取消。")), self.assertRaisesRegex(RuntimeError, "colab stop -s left "):
-            owner.stray(self.folder, {}, "A100", left.stdout, Mock())
+        left = "[?] left | Hardware: A100 | Shape: Standard | Variant: GPU"
+        with patch.object(owner, "pause", side_effect=RuntimeError("已取消。")), patch.object(owner.time, "sleep"), \
+                patch.object(owner, "sessions", side_effect=RuntimeError("offline")), self.assertRaisesRegex(RuntimeError, "colab stop -s left "):
+            owner.stray(self.folder, {}, "A100", left, Mock())
+        with patch.object(owner, "pause", side_effect=RuntimeError("已取消。")), patch.object(owner.time, "sleep"), \
+                patch.object(owner, "sessions", return_value=left.replace("[?]", "[cogpu-l4]")):
+            owner.stray(self.folder, {}, "A100", left, Mock())  # Another window's request
 
     def test_a_request_with_an_unknown_result_ends_with_a_billing_warning(self):
         for error, asked, known in ((RuntimeError("无法核对分配结果"), [None], False), (RuntimeError("没有空卡"), [], True)):

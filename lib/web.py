@@ -341,8 +341,9 @@ class Control:
 
     def release_stray(self, endpoint):
         if endpoint in self.strays:
+            stopped = owner.colab("stop", "-s", endpoint)
             self.look.set()
-            if owner.colab("stop", "-s", endpoint).returncode:
+            if stopped.returncode:
                 raise RuntimeError(f"无法确认 {self.strays[endpoint]} 已关闭。")
 
     def chat(self):

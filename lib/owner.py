@@ -97,8 +97,9 @@ def stray(folder, before, card, listed, ui):
     def new():
         return [endpoint for endpoint, kind in runtimes.unnamed(listed).items() if kind == card and endpoint not in before]
     if new():
-        with contextlib.suppress(RuntimeError, OSError, sp.TimeoutExpired):  # A cancel must not hide the GPU.
-            pause(folder, 5)  # A request from another window looks the same until Colab saves its name.
+        # A request from another window looks the same until Colab saves its name. A cancel waits too, or it would hide the GPU.
+        time.sleep(5)
+        with contextlib.suppress(RuntimeError, OSError, sp.TimeoutExpired):
             listed = settle(folder, sessions, time.monotonic()+60, ui)
     for endpoint in new():
         raise RuntimeError(f"账号里多了一张没有名字的 {card}，可能正在计费。如果不是你在 Colab 网页打开的，请运行 colab stop -s {endpoint} 关掉它。")
