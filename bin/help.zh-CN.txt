@@ -1,4 +1,4 @@
-cogpu 0.2.0   在 Colab 上运行 Qwen4 等开源模型，用 Claude Code、OpenCode 或 Codex 聊天
+cogpu 0.3.0   在 Colab 上运行 Qwen4 等开源模型，用 Claude Code、OpenCode 或 Codex 聊天
 
   cogpu                     用你的默认模型聊天（一开始是 Qwen4 AWQ）
   cogpu opencode            用 OpenCode 聊天，不用 Claude Code
