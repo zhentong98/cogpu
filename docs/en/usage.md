@@ -25,13 +25,15 @@ cogpu passes the model and connection for that chat only and does not change the
 
 ## Control page
 
-`cogpu web` opens a page in your browser with a switch for the GPU, your balance and a button that opens a chat in OpenCode. Run it in the folder you want to work in, and keep the terminal open. It needs [OpenCode](https://opencode.ai) 2 or later.
+`cogpu web` opens a page in your browser with a switch for the GPU, your balance and a button that opens a chat in OpenCode. Run it in the folder you want to work in, and keep the terminal open. If [OpenCode](https://opencode.ai) 2 or the Google sign-in is missing, it first offers to set them up in the terminal.
 
 Pick an A100 or L4 and turn it on. The page waits for a free GPU up to your saved limit, and you can cancel. **Start chatting** opens a chat in that folder. If you close it, the button returns to the same chat. OpenCode asks before it changes files or runs commands unless YOLO is on.
 
 **Turn off** releases the GPU and ends every chat on it. The page also turns the GPU off after 30 minutes in which the model wrote nothing, unless another window is using it. If you press Ctrl+C or close the terminal, the GPU stays on for 15 minutes, as after any other chat. Closing only the browser tab leaves everything running. Use the address in the terminal to open the page again.
 
-The page follows your browser's language. The button at the top right switches between English and Chinese, and the page remembers your choice.
+The page and the terminal share one language, which starts as your system's. Change it with the button at the top right, `cogpu settings` or `cogpu config language zh`. cogpu remembers it. The chat is OpenCode's own page and has its own language setting.
+
+Google sometimes answers too late but still turns on a GPU without a name. The page then warns you under **Cost** and offers **Turn it off**. cogpu never does this by itself, because you may have opened that GPU on the Colab website.
 
 The page is only reachable from this computer and needs the key in that address, so do not share it. `--gpu`, `--model`, `--atomic`, `--wait 90`, `--drive`, `--safe` and `--bypass` work as they do in the terminal.
 

@@ -31,7 +31,7 @@ Each file has an H1, one paragraph, then four H2 sections in this order: `Sub-fe
 
 - [Install](./install.md) covers npm, the source installer, reinstalling and removal.
 - [First run](./first-run.md) covers help, missing tools, doctor and mistyped commands.
-- [Chat](./chat.md) covers opening, reconnecting, sharing and leaving a chat.
+- [Chat](./chat.md) covers the `chat` and `more-chats` checks: opening, reconnecting, sharing and leaving a chat.
 - [Wait](./wait.md) covers waiting for a GPU, cancelling and lost connections.
 - [Web page](./web.md) covers the local control page, its chat button and leaving it.
 - [Settings](./settings.md) covers the menu, saved defaults and the YOLO confirmation.

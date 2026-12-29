@@ -2,9 +2,13 @@
 
 # 从安装到第一次回答
 
+所有系统都是同样三步：安装 cogpu，运行 `cogpu setup`，再打开[控制网页](usage.md#网页控制)或在终端聊天。从没用过 Colab 的账号，请先打开一次 [colab.research.google.com](https://colab.research.google.com) 并接受条款。
+
+`cogpu setup` 会先问你，再安装 Colab 命令行工具。还没有聊天工具时，也会问要不要安装 OpenCode。已有的工具会保留。最后登录 Google。可以随时重新运行。
+
 ## Windows
 
-安装 Node.js、Python 3.13 和 Windows OpenSSH 客户端。在 PowerShell 运行 `npm.cmd install -g @chentong98/cogpu`，再用 `cogpu.cmd --version` 确认版本至少为 `0.2.0`。缺少 Python 时运行 `winget install Python.Python.3.13`，然后重新打开 PowerShell。Windows 原生模式下，`cogpu setup` 经确认后在用户目录 `%USERPROFILE%\AppData\Local\cogpu\venv` 安装 Colab CLI，或通过 WinGet 安装 Claude Code。已有工具会保留。安装后运行 `cogpu doctor`，首次使用运行 `cogpu login` 完成 Google 授权。即使没有 Claude Code，仍可用 `cogpu --stop` 关停现有会话。
+Windows 是实验版，Google 官方也没有支持在 Windows 上使用它的 Colab 命令行工具。先安装 Node.js、Python 3.13 和 Windows OpenSSH 客户端。缺少 Python 时运行 `winget install Python.Python.3.13`，然后重新打开 PowerShell。再用 `npm.cmd install -g @chentong98/cogpu` 安装 cogpu。setup 会把 Colab 命令行工具装到 `%USERPROFILE%\AppData\Local\cogpu\venv`。
 
 在 PowerShell 中运行以下命令检查依赖和登录状态，不会申请显卡。
 
@@ -15,7 +19,7 @@ cogpu.cmd login
 cogpu.cmd --status
 ```
 
-更新时重新执行 npm 安装命令。卸载前确认显卡已关闭，再运行 `npm.cmd uninstall -g @chentong98/cogpu`。如果 PowerShell 限制脚本执行，文中的 `cogpu` 都可以写成 `cogpu.cmd`。
+更新时重新执行 npm 安装命令。卸载前确认显卡已关闭，再运行 `npm.cmd uninstall -g @chentong98/cogpu`。PowerShell 限制脚本执行时，请把文中的 `cogpu` 写成 `cogpu.cmd`。命令里有 `--` 时也要这样写，因为 PowerShell 会把 `cogpu` 后面的 `--` 去掉。
 
 ### 可选的 WSL 2 模式
 
@@ -41,35 +45,21 @@ cogpu.cmd --status
 
 设置和会话保存在该 Linux 用户目录中。监控和关停 GPU 时请使用同一个发行版。如果 WSL 无法访问，请直接到 Colab 核对并关停运行时。首次聊天请在空目录中运行。Windows 用户可跳过下方 macOS 安装步骤。
 
-## macOS 和 Linux · 确认本机环境
-
-在 Mac 终端执行。下面的命令只检查环境和账号，不分配新显卡。
-
-```sh
-command -v bash python3 ssh ssh-keygen colab claude
-colab version
-colab ssh --help
-claude --version
-colab usage
-```
-
-每个命令应该都有对应路径。Colab CLI 需要 Python 3.12 以上版本，cogpu 自身只需 3.10。确认 SSH 子命令列出了 `--proxy-mode` 和 `--identity`。无需预先创建个人 SSH 密钥。缺什么就先按 [Google Colab CLI](https://github.com/googlecolab/google-colab-cli) 和聊天工具的说明安装。聊天工具可选 [Claude Code](https://code.claude.com/docs/en/setup)、[OpenCode](https://opencode.ai/docs) 或 [Codex](https://developers.openai.com/codex/cli)，装一个就行。实测组合为 Colab CLI 0.8.1、Claude Code 2.1.322。新版 CLI 若改了输出格式，先核对 `colab status -s cogpu`。
-
-Colab CLI 0.8.1 通过 `colab usage` 触发登录，凭据由系统钥匙串管理。看到授权提示时按 CLI 指引操作。确认账号、余额和当前用量。不要把验证码、授权链接或密钥发给他人。
-
 ## macOS 和 Linux · 选择一种安装方式
 
 ### 用 npm 安装
 
-安装 Node.js 和 npm 后，运行以下命令。安装后的命令名仍是 `cogpu`。
+需要 [Node.js](https://nodejs.org) 和 Python 3.10 以上版本。
 
 ```sh
 npm install -g @chentong98/cogpu
-cogpu --version
-cogpu --help
+cogpu setup
+cogpu doctor
 ```
 
-也可改用 `npm install -g github:zhentong98/cogpu` 安装 GitHub 上的开发版。两种方式都会安装启动器和配套的 Python 模块。仍需自行安装 Colab CLI、聊天工具和 Python 3.12 以上版本。安装过程不申请显卡。已经用源码安装的用户可用 `type -a cogpu` 检查终端优先使用哪个版本。
+`cogpu doctor` 检查本机工具。如果 npm 提示 `EACCES`，说明它的文件夹属于系统。运行 `npm config set prefix ~/.local` 后重新安装，并确认 `~/.local/bin` 在 PATH 里。
+
+也可改用 `npm install -g github:zhentong98/cogpu` 安装 GitHub 上的开发版。两种方式都会安装启动器和配套的 Python 模块。安装过程不申请显卡。已经用源码安装的用户可用 `type -a cogpu` 检查终端优先使用哪个版本。
 
 ### 从源码安装
 
@@ -87,8 +77,8 @@ cd cogpu
 ./install.sh
 export PATH="$HOME/bin:$PATH"
 command -v cogpu
-cogpu --help
-cogpu --status
+cogpu setup
+cogpu status
 ```
 
 安装器可以重复运行。相同的 PATH 设置只追加一次。若 `~/bin/cogpu` 已被其他程序占用，它会停止，先运行 `ls -l "$HOME/bin/cogpu"` 查看目标。不要覆盖其他程序。
@@ -101,6 +91,12 @@ cogpu --status
 | `~/.local/share/cogpu/save-status` | 最近一次云盘状态摘要，可能滞后 |
 | `${ZDOTDIR:-$HOME}/.zshrc`，`$SHELL` 为 bash 时是 `~/.bashrc` | 带 `# cogpu` 标记的 PATH 检查，不写模型地址或令牌 |
 
+## setup 会安装的工具
+
+也可以自己装。cogpu 需要 OpenSSH、[Google Colab CLI](https://github.com/googlecolab/google-colab-cli)（需要 Python 3.12 以上版本），以及 [Claude Code](https://code.claude.com/docs/en/setup)、[OpenCode](https://opencode.ai/docs)、[Codex](https://developers.openai.com/codex/cli) 其中一个。控制网页需要 OpenCode 2 以上版本。`colab ssh --help` 里要有 `--proxy-mode` 和 `--identity`。不要把验证码、授权链接或密钥发给他人。
+
+Linux 电脑没有系统钥匙串时，Colab 命令行工具无法保存 Google 登录。setup 会问你是否改存到只有你能读取的文件里，这个文件没有加密。
+
 ## 在空目录测试
 
 这一步开始会申请显卡。先新建并进入一个空目录。以下命令在 PowerShell、macOS 和 Linux 终端都能使用，不要求 Google Drive 授权。Claude Code 仍可能附带全局设置、工具定义和插件上下文。
@@ -109,7 +105,7 @@ cogpu --status
 cogpu --wait
 ```
 
-**什么时候可以输入？** 看到「已拿到显卡」只是分配成功。还要下载、校验、加载和编译。等 Claude Code 界面出现，输入「你好」，确认收到完整中文回复。若界面要求确认目录信任，先确认路径确实是刚创建的测试目录。
+**什么时候可以输入？** 看到「已拿到 A100，开始准备模型」只是分配成功。还要下载、校验、加载和编译。等 Claude Code 界面出现，输入「你好」，确认收到完整中文回复。若界面要求确认目录信任，先确认路径确实是刚创建的测试目录。
 
 **结束后怎么验证？** 在 Claude Code 输入 `/exit`，等返回终端。若不打算复用，立即运行：
 

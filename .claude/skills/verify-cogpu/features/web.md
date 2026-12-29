@@ -26,12 +26,14 @@ Preconditions:
 - `COGPU_BROWSER=no` stops the page from opening in your own browser. The harness sets it.
 
 - **Use the page.** Run `verify.py run web`. It sends the same requests as the buttons.
+- **Click it.** Run `scripts/click.py`. It clicks through 20 states in a real headless Chrome, in English and Chinese at once, and checks the text, the language, three widths and double clicks. Add `--out DIR` to keep a screenshot of each state and look at them.
 - **Leave it.** Run `verify.py run web-exit`. It uses a real pseudo-terminal for Ctrl+C and for closing the window.
 - **Proof.** Read `web/page-*-state.txt` for what the page showed and `web/page-events.jsonl` for what reached Colab.
 
 ## Gotchas
 
-- cogpu reports problems in Chinese, and `lib/web.html` holds the English text for each. `tests/test_web.py` fails when a new message has none.
-- These checks do not click. After you change `lib/web.html`, open it in a real browser and click each button. An overlay once covered the switch while every check passed.
+- cogpu writes its messages in Chinese, and `lib/words.py` holds the English text for each. `tests/test_words.py` fails when a new message has none.
+- `verify.py` does not click. After you change `lib/web.html`, run `click.py` as well. An overlay once covered the switch while every request check passed.
+- `scripts/record.py` films the README demos. Run it again when the page looks different.
 - The stand-in `opencode` copies the routes of 2.3.2. Try the installed OpenCode as well when you change `Control.chat`.
 - The 30 minute timer is covered by `tests/test_web.py`, not here.

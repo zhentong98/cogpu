@@ -27,7 +27,7 @@ Preconditions:
 - The `verify windows` workflow runs on each push that changes `lib/`, `bin/`, `package.json` or `scripts/`. Start it by hand with `gh workflow run verify-windows.yml --ref <branch>` once the workflow is on `main`.
 
 - **Run.** Read the result with `gh run list --workflow verify-windows.yml`, then `gh run download <id> -D <folder>`.
-- **Set up.** The `setup` job answers each question in a real console. `doctor-after` prints `Local checks passed`.
+- **Set up.** The `setup` job answers each question in a real console. `doctor-after` prints `本机检查通过`.
 - **Close the window.** The `run` job closes the pseudo-console. Windows sends the same event as for a closed window. A safe result has a `park` or `stop` event, or no GPU.
 - **Proof.** Read `evidence-run/<check>-events.jsonl` with the matching text file. `report.json` lists the GPUs that are still billing.
 - **On your own Windows PC.** `python -B .claude/skills/verify-cogpu/scripts/verify_windows.py run` is offline and safe. The `setup` command refuses to run outside GitHub Actions because it installs software.

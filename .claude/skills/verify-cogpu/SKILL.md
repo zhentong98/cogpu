@@ -17,7 +17,7 @@ Run every command from the repo root.
 python3 -B .claude/skills/verify-cogpu/scripts/verify.py run
 ```
 
-This drives all features in under a minute on an idle machine. Name features to run fewer, such as `run wait stop`. Each result line is `PASS` or `FAIL`, the check ID and what a user would notice. The exit code is 1 when any check fails.
+This drives all features in about a minute on an idle machine. Name features to run fewer, such as `run wait stop`. Each result line is `PASS` or `FAIL`, the check ID and what a user would notice. The exit code is 1 when any check fails.
 
 Fresh Ubuntu 24.04 and Debian 12, without network access while cogpu runs:
 
@@ -35,6 +35,14 @@ python3 -B .claude/skills/verify-cogpu/scripts/verify_colab.py
 ```
 
 It takes about a minute. Run it for any change to `lib/remote/`, SSH or shutdown. See `features/machine.md`.
+
+The control page in a real browser, in English and Chinese at once. It needs Google Chrome:
+
+```sh
+python3 -B .claude/skills/verify-cogpu/scripts/click.py --out DIR
+```
+
+Run it for any change to `lib/web.html` or `lib/web.py`, then look at the screenshots. `scripts/record.py` films the README demos in the same way.
 
 Windows runs on GitHub Actions, through `scripts/verify_windows.py`. See `features/windows.md`.
 

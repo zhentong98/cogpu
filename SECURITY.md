@@ -6,7 +6,7 @@ Use [private vulnerability reporting](https://github.com/zhentong98/cogpu/securi
 
 ## Local permissions
 
-The launcher leaves each chat tool's permissions unchanged on a fresh install. OpenCode runs commands without asking by default. Enabling YOLO can allow local command execution and file writes without most prompts across future projects. Use `cogpu --safe` for one manual session or `cogpu config bypass off` to disable the saved preference. Keep your settings file private.
+The launcher leaves each chat tool's permissions unchanged on a fresh install. OpenCode runs commands without asking by default. Use `cogpu opencode --safe` to approve each one. In the control page it asks first. Enabling YOLO can allow local command execution and file writes without most prompts across future projects. Use `cogpu --safe` for one manual session or `cogpu config bypass off` to disable the saved preference. Keep your settings file private.
 
 ## Trust boundaries
 

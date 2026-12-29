@@ -21,6 +21,13 @@ FIX["ssh-keygen"] = FIX["ssh"]
 FIX["opencode"] = "npm.cmd install -g @opencode/cli" if WINDOWS else "npm install -g @opencode/cli"
 
 
+def check_python():
+    if sys.version_info < (3, 10):
+        raise RuntimeError(say(f"cogpu 需要 Python 3.10 以上版本，现在是 {sys.version.split()[0]}。请从 https://www.python.org/downloads/ 安装。没有申请显卡。",
+                               f"cogpu needs Python 3.10 or later, and this is {sys.version.split()[0]}. "
+                               "Install it from https://www.python.org/downloads/. No GPU requested."))
+
+
 def installed():
     return [name for name in agents.AGENTS if agents.find(name)]
 
@@ -31,6 +38,8 @@ def needed(chat):
 
 def check(chat=(), verbose=False):
     """Name every missing tool. Chatting needs the given agents and SSH, managing a GPU only colab."""
+    if chat:  # Any version can still turn a GPU off.
+        check_python()
     missing = []
     for name in needed(chat):
         path = agents.find(name)
@@ -152,6 +161,7 @@ def setup(chat=()):
     """Install only what is missing, and ask before each step."""
     if not sys.stdin.isatty():
         raise RuntimeError(say("请在终端窗口里直接运行 cogpu setup。", "Run cogpu setup in an interactive terminal."))
+    check_python()
     if not agents.find("colab"):
         install_colab()
     chat = chat or installed()[:1] or ["opencode"]
