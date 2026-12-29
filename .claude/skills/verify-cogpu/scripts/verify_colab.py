@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Drive cogpu against a container that plays the Colab machine. No Google account and no GPU.
 
-  verify_colab.py [CASE ...]    timer, lost-computer, reconnect and change-model, all by default
+  verify_colab.py [CASE ...]    timer, lost-computer, reconnect, change-model, full-drive and dead-model, all by default
 Options: --evidence DIR
 
 The SSH client and server, cogpu's remote code, its gateway and both shutdown timers are real. The timers
@@ -21,7 +21,7 @@ import sys
 import tempfile
 import time
 
-from verify import HERE, REPO, Box, alive, claude_calls, copy_repo, wait
+from verify import HERE, REPO, Box, Terminal, alive, claude_calls, copy_repo, wait
 
 DOCKER = shutil.which("docker")
 IMAGE = "cogpu-verify:colab"
@@ -35,7 +35,7 @@ class Machine(Box):
         self.label = f"cogpu-verify-{os.getpid()}-{name}"
         shutil.copy2(HERE / "machine/colab", self.root / "tools")
         endpoint = sp.run([DOCKER, "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], capture_output=True, text=True).stdout.strip()
-        self.env.update(COGPU_FAKE_DOCKER=DOCKER, COGPU_FAKE_IMAGE=IMAGE, COGPU_FAKE_LABEL=self.label,
+        self.env.update(COGPU_FAKE_DOCKER=DOCKER, COGPU_FAKE_IMAGE=self.image, COGPU_FAKE_LABEL=self.label,
                         COGPU_FAKE_SPEED=str(speed), DOCKER_HOST=os.environ.get("DOCKER_HOST") or endpoint)
 
     def running(self):
@@ -59,17 +59,24 @@ class Machine(Box):
     def tunnel(self):
         return next((self.home / ".local/share/cogpu").rglob("hub-*/tunnel"))
 
-    def ask(self):
-        """Send a message through the forwarded port, as Claude Code does."""
+    def send(self, content):
         port, header = ((self.tunnel() / name).read_text() for name in ("port", "header"))
         client = http.client.HTTPConnection("127.0.0.1", int(port), timeout=5)
+        client.request("POST", "/v1/messages", json.dumps({"model": "any", "messages": [{"role": "user", "content": content}]}),
+                       dict([header.strip().split(": ")]))
+        return client
+
+    def ask(self, content="hi"):
+        """Send a message through the forwarded port, as Claude Code does."""
+        client = None
         try:
-            client.request("POST", "/v1/messages", json.dumps({"model": "any"}), dict([header.strip().split(": ")]))
+            client = self.send(content)
             return json.load(client.getresponse()).get("reply")
         except (OSError, http.client.HTTPException, ValueError):
             return None
         finally:
-            client.close()
+            if client:
+                client.close()
 
     def tunnels(self):
         """Processes of this user's SSH connection. They share the group of the owner's child."""
@@ -83,7 +90,8 @@ class Machine(Box):
         names = sp.run([DOCKER, "ps", "-aq", "--filter", "label=" + self.label], capture_output=True, text=True).stdout.split()
         if names:
             sp.run([DOCKER, "rm", "-f", *names], capture_output=True)
-        shutil.copy2(self.root / "background.log", self.evidence / f"{self.name}-window.log")
+        if (self.root / "background.log").exists():
+            shutil.copy2(self.root / "background.log", self.evidence / f"{self.name}-window.log")
 
 
 def family(pid):
@@ -94,6 +102,18 @@ def family(pid):
     for parent in found:
         found += [child for child, owner in rows if owner == parent]
     return found
+
+
+MODEL = "org/Small-GGUF:Q4_K_M"
+
+
+def checked(user):
+    """Leave behind what cogpu check does."""
+    spec = {"model": MODEL, "repo": "org/Small-GGUF", "revision": "rev", "size": 4, "weights": "w.gguf", "projector": None,
+            "files": {"w.gguf": [4, hashlib.sha256(b"data").hexdigest()]}}
+    saved = user.home / ".local/share/cogpu/models"
+    saved.mkdir(parents=True)
+    (saved / "org--small-gguf--q4_k_m.json").write_text(json.dumps(spec))
 
 
 def timer(user):
@@ -132,6 +152,10 @@ def reconnect(user):
     yield "monitor", code == 0 and "37.6 / 40.0 GiB" in shown, "--monitor reads the machine through the open tunnel"
     hosts = user.tunnel() / "hosts"
     yield "host-key", hosts.exists() and "ssh-ed25519" in hosts.read_text(), "the machine's host key is saved for the checks on reconnect"
+    slow = user.send([{"type": "text", "text": "slow"}])
+    began = opened and wait(lambda: "reading" in user.machine("ls /tmp"), 5)
+    slow.close()
+    yield "cancelled", began and wait(lambda: "reading" not in user.machine("ls /tmp"), 5), "a message that the user cancels leaves the model before it answers"
     dropped = user.tunnels()
     for pid in dropped:
         os.kill(pid, signal.SIGKILL)
@@ -147,38 +171,64 @@ def reconnect(user):
 
 
 def change_model(user):
-    name = "org/Small-GGUF:Q4_K_M"
-    spec = {"model": name, "repo": "org/Small-GGUF", "revision": "rev", "size": 4, "weights": "w.gguf", "projector": None,
-            "files": {"w.gguf": [4, hashlib.sha256(b"data").hexdigest()]}}
-    saved = user.home / ".local/share/cogpu/models"
-    saved.mkdir(parents=True)
-    (saved / "org--small-gguf--q4_k_m.json").write_text(json.dumps(spec))  # What cogpu check leaves behind
+    checked(user)
     first, opened = user.open("one")
     opened = opened and user.leave("one", first)
     traces = "ls -d /tmp/cogpu-vllm; pgrep -x 'vllm|sleep'"
     before = user.machine(traces).split()
     busy, joined = user.open("two")
-    code, _, text = user.cogpu("--gpu", "A100", "--model", name, label="while-in-use")
+    code, _, text = user.cogpu("--gpu", "A100", "--model", MODEL, label="while-in-use")
     yield "change-refused", opened and joined and code == 1 and "其他窗口正在使用" in text and user.ask() == "pong", "a model that a window still uses is kept"
     user.leave("two", busy)
-    second, opened = user.open("three", "--model", name)
+    second, opened = user.open("three", "--model", MODEL)
     if not opened:
         yield "change-model", False, "the chat did not open. See the -window.log transcript"
         return
+    yield "download-progress", "  50%  已下载" in (user.root / "background.log").read_text(), "half of the only file counts as half"
     port, header = ((user.tunnel() / name).read_text() for name in ("port", "header"))
     client = http.client.HTTPConnection("127.0.0.1", int(port), timeout=5)
     client.request("GET", "/v1/models", headers=dict([header.strip().split(": ")]))
     running = json.load(client.getresponse())["data"][0]["id"]
     client.close()
     left = user.machine(traces)
-    yield "change-model", running == name and user.ask() == "pong", "a parked machine answers with the new model"
+    yield "change-model", running == MODEL and user.ask() == "pong", "a parked machine answers with the new model"
+    image = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": ""}}
+    yield "image", user.ask([image, {"type": "text", "text": "Color?"}]) == "pong", "a model without vision answers a message with an image"
     yield "change-removes-old", len(before) == 3 and not left, f"the old files, server and helper are gone (before {before}, after {left.split()})"
     yield "change-same-machine", len(user.events("new")) == 1 and not user.events("stop"), "no second GPU was requested"
     began = time.monotonic()
     yield "change-timer", user.leave("three", second) and user.running() and wait(lambda: not user.running(), 60), f"the timer still ends the machine ({(time.monotonic() - began) * 45 / 60:.0f} minutes at 45x speed)"
 
 
-CASES = {"change-model": (change_model, 45), "timer": (timer, 45), "lost-computer": (lost_computer, 90), "reconnect": (reconnect, 30)}
+def full_drive(user):
+    checked(user)
+    chat = Terminal(user, "--gpu", "A100", "--model", MODEL, "--drive")
+    asked = chat.until(lambda: "按一次回车" in chat.text)
+    chat.send("\n")
+    opened = chat.until(lambda: "CLAUDE {" in chat.text)
+    named = chat.until(lambda: "云盘空间不足" in chat.text, 15)
+    yield "drive-full", asked and opened and named, "a full Drive is named, and the chat still opens"
+    kept = chat.finish() == 0 and user.running()
+    user.machine("mount -t tmpfs tmpfs /content/drive")  # As when Google does not disconnect Drive
+    code, _, text = user.cogpu("--gpu", "A100", label="drive-left")
+    yield "drive-left", kept and code == 1 and "没能断开 Google 云盘" in text and "5 秒后换成" not in text and user.running(), "a Drive that is still connected stops a change before anything is removed"
+    code, _, _ = user.cogpu("--gpu", "A100", "--model", MODEL, label="old-model")
+    yield "drive-left-old-model", code == 0, "the model on the machine still opens"
+
+
+def dead_model(user):
+    client, opened = user.open("one")
+    user.machine("pkill -x vllm")
+    left = user.leave("one", client)
+    code, _, text = user.cogpu("--gpu", "A100", label="again")
+    yield "dead-model", opened and left and code == 1 and "已停止运行" in text and "cogpu --stop" in text, "a model that died is named, with the way to end the billing"
+    kept = user.running()
+    code, _, _ = user.cogpu("--stop", label="stop")
+    yield "dead-model-stop", kept and code == 0 and not user.running(), "that way works"
+
+
+CASES = {"change-model": (change_model, 45), "timer": (timer, 45), "lost-computer": (lost_computer, 90), "reconnect": (reconnect, 30),
+         "full-drive": (full_drive, 5), "dead-model": (dead_model, 5)}
 
 
 def main():
@@ -204,6 +254,7 @@ def main():
         built = sp.run([DOCKER, "build", "-q", "-t", IMAGE, str(HERE / "machine")], capture_output=True, text=True)
         if built.returncode:
             sys.exit(built.stderr[-1500:])
+        Machine.image = built.stdout.strip()  # Another checkout can move the tag during this run
 
         def one(name):
             check, speed = CASES[name]

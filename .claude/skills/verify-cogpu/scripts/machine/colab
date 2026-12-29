@@ -39,7 +39,7 @@ elif op == "status":
     print(machines().get(name) or sys.exit(f"[colab] Session '{name}' not found."))
 elif op == "new":
     card = args[args.index("--gpu") + 1]
-    done = docker("run", "-d", "--rm", "--name", box, "--network", "none", "--memory", "512m", "--label", LABEL, "--label", "session=" + name,
+    done = docker("run", "-d", "--rm", "--name", box, "--network", "none", "--memory", "512m", "--cap-add", "SYS_ADMIN", "--security-opt", "apparmor=unconfined", "--label", LABEL, "--label", "session=" + name,
                   "--label", "card=" + card, "-e", "CARD=" + card, "-e", "SPEED=" + os.environ["COGPU_FAKE_SPEED"], IMAGE)
     sys.exit(done.returncode and done.stderr)
 elif op == "exec":
@@ -49,6 +49,12 @@ elif op == "ssh":
     key = Path(args[args.index("--identity") + 1]).read_text()
     docker("exec", "-i", box, "sh", "-c", "cat > /root/.ssh/authorized_keys", input=key, check=True)
     os.execv(DOCKER, [DOCKER, "exec", "-i", box, "python3", "-c", BRIDGE])
+elif op == "drivemount":
+    print("https://example.invalid/drive\nPress Enter after you have granted access... ", end="", flush=True)
+    sys.stdin.readline()
+    # One page, already in use, so nothing more fits on this Drive.
+    full = "mkdir -p /content/drive && mount -t tmpfs -o size=4k tmpfs /content/drive && mkdir /content/drive/MyDrive && echo > /content/drive/MyDrive/mine"
+    print("Mounted at /content/drive" if not docker("exec", box, "sh", "-c", full).returncode else "ValueError: mount failed")
 elif op == "stop":
     docker("rm", "-f", box)
 elif op == "usage":

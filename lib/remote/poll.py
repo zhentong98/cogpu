@@ -18,6 +18,6 @@ def read_job():
         return value
     pid = root/"pid"
     if not pid.exists() or not pathlib.Path("/proc",pid.read_text()).exists():
-        return "CC_ERROR=后台进程已退出，最后进度 "+value
+        return "CC_ERROR=后台进程已退出，最后进度 "+value.partition("|")[0]
     return "CC_PROGRESS="+value
 print(read_job())

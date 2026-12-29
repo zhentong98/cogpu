@@ -2,7 +2,7 @@
 # Only the GPU, the model server and Google's runtime API are fake.
 FROM debian:12
 RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-  python3 openssh-server procps iproute2 >/dev/null && mkdir -p /run/sshd /root/.ssh /content /opt/colab/google/colab
+  python3 python3-tqdm openssh-server procps iproute2 >/dev/null && mkdir -p /run/sshd /root/.ssh /content /opt/colab/google/colab
 ENV PYTHONPATH=/opt/colab TBE_RUNTIME_ADDR=mock PYTHONUTF8=1
 WORKDIR /content
 
@@ -30,9 +30,18 @@ if "llama-b" in sys.orig_argv[-1]:
     hashlib.file_digest = Pinned
 PY
 
+COPY <<'PY' /opt/colab/google/colab/drive.py
+import subprocess
+def flush_and_unmount(timeout_ms):
+    subprocess.run(["umount", "/content/drive"], check=True)
+PY
+
 COPY <<'PY' /opt/colab/huggingface_hub.py
-import pathlib
-def snapshot_download(local_dir, allow_patterns, **_):
+import pathlib, time
+def snapshot_download(local_dir, allow_patterns, tqdm_class, **_):
+    network = tqdm_class(total=4, unit="B")
+    network.update(2)
+    time.sleep(9)  # The machine reports and the computer asks every 3 s
     for name in allow_patterns:
         (pathlib.Path(local_dir)/name).write_bytes(b"data")
 PY
@@ -55,7 +64,7 @@ SH
 
 COPY --chmod=755 <<'PY' /opt/server
 #!/usr/bin/python3
-import http.server, json, subprocess, sys
+import http.server, json, pathlib, select, subprocess, sys
 model = sys.argv[sys.argv.index("--served-model-name" if "--served-model-name" in sys.argv else "--alias") + 1]
 if "vllm" in sys.argv[0]:
     subprocess.Popen(["sleep", "9999"])  # vLLM keeps GPU memory in helper processes
@@ -64,6 +73,12 @@ class Server(http.server.BaseHTTPRequestHandler):
         pass
     def answer(self):
         asked = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if b'"image"' in asked:
+            return self.send_error(500)  # As llama.cpp without a projector does
+        if b'"slow"' in asked:  # Reads a long prompt until the client leaves
+            pathlib.Path("/tmp/reading").touch()
+            select.select([self.connection], [], [], 60)
+            return pathlib.Path("/tmp/reading").unlink()
         data = {"/v1/models": lambda: json.dumps({"data": [{"id": model}]}),
                 "/metrics": lambda: "vllm:generation_tokens_total 8\nvllm:num_requests_running 0",
                 "/v1/messages": lambda: json.dumps({"reply": "pong", "asked": json.loads(asked)["model"]})}[self.path]()

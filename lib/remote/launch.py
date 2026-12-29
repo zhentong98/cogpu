@@ -14,7 +14,7 @@ def report(message):
         pending.write_text(str(message))
         pending.replace("status")
 
-import os, re, subprocess as sp, time, json, urllib.request, pathlib, shutil
+import os, re, contextlib, errno, functools, subprocess as sp, time, json, urllib.request, pathlib, shutil
 def prepare():
     model = os.environ["CC_MODEL"]
     atomic = model == "qwen4-atomic"
@@ -190,17 +190,42 @@ def prepare():
         import sys
         total = sum(size for size, _ in selection.values())
         report("正在补下载视觉组件" if len(selection)==1 else "正在下载 "+model)
-        code = ("from huggingface_hub import snapshot_download; "
-                f"snapshot_download(repo_id={repo_id!r},"
-                f"revision={revision!r},local_dir={str(models)!r},allow_patterns={list(selection)!r},"
-                "token=False,max_workers=3)")
+        # Hugging Face writes a file in steps of hundreds of MB, so its size says little. Of its two progress bars
+        # one counts bytes from the network, which can be compressed, and one counts bytes written. Use the higher.
+        code = f'''
+from pathlib import Path
+from huggingface_hub import snapshot_download
+from tqdm.auto import tqdm
+class Arrived(tqdm):
+    most = 0
+    def update(self, n=1):
+        with self.get_lock():
+            super().update(n)
+            if self.unit == "B" and self.n > Arrived.most:
+                Arrived.most = self.n
+                Path("arrived").write_text(str(self.n))
+    def display(self, *args, **options):
+        pass
+snapshot_download(repo_id={repo_id!r},revision={revision!r},local_dir={str(models)!r},allow_patterns={list(selection)!r},
+                  token=False,max_workers=3,tqdm_class=Arrived)
+'''
         download = start("download.log",[sys.executable,"-c",code],
                          HF_HUB_DISABLE_IMPLICIT_TOKEN="1",HF_HUB_DISABLE_TELEMETRY="1")
+        completed, began = 0, time.monotonic()
+        moved = began
         while download.poll() is None:
-            completed = sum((models/f).stat().st_size for f in selection if (models/f).is_file())
-            report(f"正在下载模型|{completed*100//total}% {completed/1e9:.1f}/{total/1e9:.1f} GB")
+            with contextlib.suppress(OSError,ValueError):  # Not written yet, or being written
+                arrived = min(total,int((root/"arrived").read_text()))
+                if arrived > completed:
+                    completed, moved = arrived, time.monotonic()
+            silent = time.monotonic()-moved
+            speed = (f"已有 {silent:.0f} 秒没有收到数据" if silent >= 30 and completed < total else
+                     f"平均 {completed/1e6/max(1,time.monotonic()-began):.1f} MB/s")
+            report(f"正在下载模型|{completed*100//total}% {completed/1e9:.1f}/{total/1e9:.1f} GB · {speed}")
             time.sleep(3)
         if download.returncode:
+            if "No space left" in (root/"download.log").read_text(errors="ignore"):
+                raise RuntimeError(no_room)
             raise RuntimeError("Hugging Face 下载失败，请稍后重试")
         checked = 0
         for name, (size,digest) in selection.items():
@@ -222,6 +247,20 @@ def prepare():
             return hashlib.sha256()
         return hashlib.sha1(f"blob {size}\0".encode())
 
+    def server_stopped():
+        # A server that died under an open chat can leave its folder in /proc, with an empty command line.
+        for folder in ("/tmp/cogpu-atomic","/tmp/cogpu-vllm"):
+            recorded = pathlib.Path(folder)/"server.pid"
+            if recorded.exists():
+                cmdline = pathlib.Path("/proc")/recorded.read_text()/"cmdline"
+                return not cmdline.exists() or not cmdline.read_bytes()
+        return False
+
+    def check_drive():
+        # An earlier chat can fail to disconnect Drive. A chat without Drive must not start beside it.
+        if os.environ.get("CC_DRIVE")!="yes" and drive_root.is_mount() and not saving():
+            raise RuntimeError("上一个模型没能断开 Google 云盘，这台机器不能更换模型。请运行 cogpu --stop，再重新运行 cogpu。")
+
     def running_model():
         try:
             with urllib.request.urlopen("http://127.0.0.1:18992/v1/models",timeout=4) as r:
@@ -235,7 +274,7 @@ def prepare():
     def remove_model(other):
         # Only a parked service, which every chat has left. The computer first takes over the shutdown
         # timer, so a setup that fails or is cancelled releases the GPU as on a new machine.
-        import contextlib, signal
+        import signal
         old = pathlib.Path("/tmp/cogpu-vllm" if other=="qwen4:35b-a3b" else "/tmp/cogpu-atomic")
         try:
             pid = int((old/"server.pid").read_text())
@@ -246,6 +285,7 @@ def prepare():
         if not ours or not pathlib.Path("/tmp/cogpu.idle").is_file():
             hint = {"qwen4:35b-a3b": "--normal", "qwen4-atomic": "--atomic"}.get(other,f"--model {other}")
             raise RuntimeError(f"这台机器正在运行 {other}，请用 cogpu {hint} 重连。未关闭显卡，原倒计时不变")
+        check_drive()
         report("CC_SWAP="+other)
         for _ in range(300):
             if (root/"joined").exists():
@@ -256,6 +296,7 @@ def prepare():
         while saving():
             report("正在等上一个模型存好，再更换模型")
             time.sleep(3)
+        check_drive()
         report("正在移除上一个模型")
         os.killpg(pid,signal.SIGTERM)
         for _ in range(60):
@@ -339,6 +380,23 @@ def prepare():
                 j[field] = "\n\n".join(text for text in texts if text)
             j[key] = items
 
+    @functools.cache
+    def sees_images():
+        # llama.cpp lists what it can read. vLLM runs with --language-model-only and lists nothing.
+        with urllib.request.urlopen("http://127.0.0.1:18992/v1/models",timeout=30) as r:
+            return "image" in json.load(r)["data"][0].get("architecture",{}).get("input_modalities",[])
+
+    def hide_images(parts):
+        # A model without vision rejects an image, and then every later message of a chat that contains one.
+        for index,part in enumerate(parts if isinstance(parts,list) else []):
+            if not isinstance(part,dict):
+                continue
+            if part.get("type") in ("image","input_image"):
+                parts[index] = {"type":part["type"].replace("image","text"),
+                                "text":"[An image was removed here. This model cannot see images.]"}
+            for field in ("content","output"):
+                hide_images(part.get(field))
+
     def low_budget(j):
         # Match the tested Anthropic endpoint. Small requests must reserve
         # room for the answer; token counting has no generation budget.
@@ -348,6 +406,9 @@ def prepare():
             j["output_config"].pop("effort",None)
             if not j["output_config"]:
                 j.pop("output_config")
+        if not sees_images():
+            hide_images(j.get("messages"))
+            hide_images(j.get("input"))
         if llama:
             # llama.cpp lacks Anthropic's reference expansion. Keep tool schemas
             # in tools and render only message content references as text.
@@ -392,6 +453,8 @@ def prepare():
             requested not in ("131072","196608","262144") or not atomic or "A100" not in gpu_info):
         raise RuntimeError("当前运行时不支持指定的上下文")
     tag = model
+    no_room = "这台机器的磁盘放不下这个模型，请换一个更小的模型或版本"
+    drive_root = pathlib.Path("/content/drive")
     sync = pathlib.Path("/tmp/cogpu.save")
     def saving():
         return sync.exists() and sync.read_text().startswith("BUSY ")
@@ -399,7 +462,9 @@ def prepare():
         report("正在检查原来运行的模型")
         other = running_model()
         if other is None:
-            raise RuntimeError(f"没有找到 {model}，服务可能未就绪。未关闭显卡，原倒计时不变")
+            raise RuntimeError("这台机器上的模型已停止运行，但显卡仍在计费。请运行 cogpu --stop 停止计费，再重新运行 cogpu。"
+                               if server_stopped() else
+                               "这台机器上的模型没有回应，可能还没准备好。请稍后再试，或运行 cogpu --stop 停止计费。")
         if other == tag:
             if atomic and requested not in ("auto","65536"):
                 grow_parked_atomic(int(requested))
@@ -411,7 +476,6 @@ def prepare():
         configure_llama()
     else:
         configure_vllm()
-    drive_root = pathlib.Path("/content/drive")
     repo_id = "Ar4ikov/Qwen4-35B-A3B-AWQ-INT4-W4A16-ASYM"
     revision = "aa7f894d9af58db35e1a9ca69ffc715ebbce4ac2"
     models = engine_dir/"model"
@@ -525,6 +589,9 @@ def prepare():
             return {name:spec for name,spec in files.items() if name != vision}, {vision:files[vision]}
         return files, None
 
+    report("正在检查磁盘空间")
+    if not (models/manifest).is_file() and shutil.disk_usage(models).free < sum(size for size,_ in files.values()):
+        raise RuntimeError(no_room)
     supplement = None
     use_drive = os.environ.get("CC_DRIVE")=="yes" and not (models/manifest).is_file()
     if use_drive:
@@ -570,19 +637,18 @@ def prepare():
                 mirror(models,cache,"保存",supplement)
                 record("正在等 Google 云盘确认保存")
             except Exception as exc:
-                problem = "复制失败："+type(exc).__name__
+                full = getattr(exc,"errno",None) in (errno.ENOSPC,errno.EDQUOT)
+                problem = "云盘空间不足" if full else "复制失败："+type(exc).__name__
             try:
                 detach()
             except Exception as exc:
-                problem = "未能确认同步完成："+type(exc).__name__
+                problem = problem or "未能确认同步完成："+type(exc).__name__
             record("ERROR "+problem if problem else "DONE")
         record("正在把模型存到 Google 云盘")
         threading.Thread(target=save,daemon=False).start()
     elif use_drive:
         report("正在断开云盘连接")
         detach()
-    elif drive_root.is_mount() and not saving():
-        raise RuntimeError("发现其他云盘连接，已取消启动")
     if not warmed.done():
         report("正在把模型载入内存|首次可能要几分钟")
     warmed.result()
@@ -603,7 +669,7 @@ def prepare():
     serve_gateway(tag, sync, root, low_budget)
 
 def serve_gateway(tag, sync, root, low_budget):
-    import http.client, http.server, secrets, threading
+    import http.client, http.server, secrets, select, socket, threading
     from urllib.parse import urlsplit
     from metrics import sample
     key = secrets.token_hex(32)
@@ -614,6 +680,14 @@ def serve_gateway(tag, sync, root, low_budget):
             name = name[1].decode() if name else "" if block.startswith(b"data:") else None
             if name not in (None,"message_start","response.created","response.in_progress"):
                 return name
+    class Upstream(socket.socket):
+        # The model works on a request until its connection closes, and on an L4 the next message waits for that.
+        # So while waiting for output, also notice that the client left.
+        def recv_into(self, *args):
+            ready = select.select([self,self.client],[],[],900)[0]
+            if self not in ready and not (ready and self.client.recv(1,socket.MSG_PEEK)):
+                raise ConnectionAbortedError
+            return super().recv_into(*args)
     class Gateway(http.server.BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
@@ -657,8 +731,11 @@ def serve_gateway(tag, sync, root, low_budget):
             # A model can open its answer in a format that llama.cpp rejects, as gpt-oss often does.
             # The client has seen nothing yet, so ask again instead of ending its chat.
             for attempt in range(5):
-                upstream = http.client.HTTPConnection("127.0.0.1",18992,timeout=900)
+                upstream = http.client.HTTPConnection("127.0.0.1",18992)
                 try:
+                    upstream.connect()
+                    upstream.sock = Upstream(fileno=upstream.sock.detach())
+                    upstream.sock.client = self.connection
                     upstream.request(self.command,route,body=body,headers=headers)
                     response = upstream.getresponse()
                     head = b""
@@ -701,7 +778,7 @@ except Exception as exc:
     import traceback
     traceback.print_exc()
     previous = pathlib.Path("status")
-    stage = previous.read_text() if previous.exists() else "启动"
+    stage = previous.read_text().partition("|")[0] if previous.exists() else "启动"
     if isinstance(exc, urllib.error.HTTPError):
         exc = RuntimeError(str(exc)+" "+exc.read(180).decode(errors="replace"))
     detail = str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__
