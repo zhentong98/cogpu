@@ -204,7 +204,7 @@ class Arrived(tqdm):
     def update(self, n=1):
         with self.get_lock():
             super().update(n)
-            if self.unit == "B" and self.n > Arrived.most:
+            if getattr(self, "unit", None) == "B" and self.n > Arrived.most:
                 Arrived.most = self.n
                 Path("arrived").write_text(str(self.n))
     def display(self, *args, **options):

@@ -1,4 +1,5 @@
 """One local GPU owner per runtime; each chat holds one lease."""
+import codecs
 import contextlib
 import http.client
 import json
@@ -13,13 +14,14 @@ import tempfile
 import time
 
 if __package__:
-    from . import agents, models, runtimes
+    from . import agents, models, runtimes, words
     from .drive import mount
     from .progress import live_console
 else:
     import agents
     import models
     import runtimes
+    import words
     from drive import mount
     from progress import live_console
 
@@ -203,6 +205,7 @@ def register(gpu, wait, drive, model, context="auto", wait_minutes="60"):
 
 
 def follow(file, done, proc, seen):
+    decoder = codecs.getincrementaldecoder("utf8")("replace")
     while True:
         ended = done.exists() or (file.parent/"done").exists() or (proc is not None and proc.poll() is not None)
         try:
@@ -215,7 +218,10 @@ def follow(file, done, proc, seen):
                 data = stream.read()
                 seen[0] = stream.tell()
                 if data:
-                    sys.stderr.buffer.write(data)
+                    if words.language() == "en":  # An owner that the page started writes Chinese.
+                        sys.stderr.write(decoder.decode(data).replace("\r\n", "\n"))
+                    else:
+                        sys.stderr.buffer.write(data)
                     sys.stderr.flush()
         if ended:
             return
@@ -267,7 +273,7 @@ def leave(folder, proc, seen, again=""):
             (folder/name).unlink(missing_ok=True)
         with contextlib.suppress(OSError):
             folder.rmdir()
-    if again and not status:
+    if again and explained and not status:  # Not when another window turned the GPU off
         print(again, file=sys.stderr)
     if status and not isinstance(sys.exc_info()[1], KeyboardInterrupt):
         if explained:  # The owner already said what went wrong.

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Offline stand-in for the Google Colab CLI. State lives in $COGPU_FAKE."""
-import json, os, sys
+import json, os, sys, time
 from pathlib import Path
 
 root = Path(os.environ["COGPU_FAKE"])
@@ -53,6 +53,7 @@ elif op == "status":
     print(line(card))
 elif op == "new":
     log(op=op, name=option("-s"), gpu=option("--gpu"))
+    time.sleep(float(os.environ.get("COGPU_FAKE_SLOW", 0)))
     broken = fault("new")
     if broken == "lost reply":
         # The GPU was assigned, but the answer never reached the computer.

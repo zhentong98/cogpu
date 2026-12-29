@@ -295,6 +295,11 @@ def chat(new):
 
 
 def more_chats(new):
+    box = new("no-ps")
+    without_ps(box)
+    code, _, _ = box.cogpu("--gpu", "L4", "--", "-p", "hi", label="no-ps")
+    yield "chat-without-ps", not shutil.which("ps", path=box.env["PATH"]) and code == 0, "chats on a system without ps"
+
     box = new("english")
     box.fault("new", "HTTP 503 Service Unavailable")
     commands = (["--help"], ["--gpu"], ["config"], ["doctor"], ["stauts"], ["check", "not-a-name"], ["--gpu", "A100", "--", "-p", "hi"],
@@ -372,6 +377,22 @@ def waiting(new):
         requests = len(box.events("new"))
         yield "wait-" + name, bool(paused and owners and stopped) and requests == 1 and not box.cards(), f"{action} ends the request and leaves no GPU ({requests} request)"
 
+    lost = "[colab] Allocation request for A100 timed out."
+    box = new("cancel-lost")
+    box.fault("new", lost)
+    box.env["COGPU_FAKE_SLOW"] = "4"
+    terminal = Terminal(box, "--gpu", "A100", "--", "-p", "hi")
+    asked = terminal.until(lambda: box.events("new"))
+    time.sleep(1)
+    terminal.send("\x03")
+    code = terminal.finish()
+    yield "cancel-lost-answer", asked and code and box.cards() == ["lost"] and "colab stop -s" in terminal.text, "Ctrl+C during a request names the GPU that Google turned on anyway"
+    box = new("lost-check")
+    box.fault("new", lost)
+    box.fault("sessions", "ok", "ok", "Connection error")
+    code, _, text = box.cogpu("--gpu", "A100", "--", "-p", "hi", label="lost-check")
+    yield "lost-answer-unchecked", code == 1 and box.cards() == ["lost"] and "核对是否有显卡正在计费" in text, "a request that cogpu could not check ends with a warning about billing"
+
     for name in ("cancel-setup", "cancel-setup-close"):
         box = new(name)
         box.fault("poll", *["CC_PROGRESS=正在下载模型|10% 1.0/10.0 GB"] * 99)
@@ -440,6 +461,18 @@ def settings(new):
     yield "settings-apply", code == 0 and [e["model"] for e in box.events("launch")] == ["qwen4-atomic"], "the next chat uses the saved model"
 
 
+def without_ps(box):
+    """Hide ps, which small Linux images do not have."""
+    tools = box.root / "no-ps"
+    tools.mkdir()
+    for folder in ("/usr/bin", "/bin", "/usr/sbin", "/sbin"):
+        for tool in Path(folder).iterdir():
+            if tool.name != "ps" and not (tools / tool.name).is_symlink():
+                (tools / tool.name).symlink_to(tool)
+    system = {"/usr/bin", "/bin", "/usr/sbin", "/sbin"}
+    box.env["PATH"] = os.pathsep.join([*(part for part in box.env["PATH"].split(os.pathsep) if part not in system), str(tools)])
+
+
 def stopping(new):
     box = new("several", fakes=("colab", "ssh"))
     for name, gpu in (("cogpu-a100", "A100"), ("cogpu-g4", "G4"), ("someone-else", "T4")):
@@ -469,6 +502,8 @@ def stopping(new):
         (box.fake / "close-one").touch()
         ended = wait(lambda: client.poll() is not None)
         yield "stop-open-chat", opened and code == 0 and released and ended and len(box.events("new")) == 1 and not box.cards(), "releases the GPU under an open chat and never requests another"
+        said = (box.root / "background.log").read_text()
+        yield "stop-open-chat-says-off", "不再计费" in said and "要继续用" not in said, "the chat window does not suggest that the GPU is still on"
     finally:
         (box.fake / "close-one").touch()
         if client.poll() is None:

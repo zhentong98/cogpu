@@ -57,7 +57,10 @@ def agree(question):
 
 
 def tell(text):
-    return text if language() == "zh" else english(text)
+    if language() == "zh":
+        return text
+    codes = re.match(r"(?:\r|\x1b\[[0-9;?]*[A-Za-z])*", text)[0]  # They redraw a terminal line.
+    return codes+english(text[len(codes):])
 
 
 class Spoken:

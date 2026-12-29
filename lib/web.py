@@ -52,20 +52,22 @@ class Screen(io.RawIOBase):
             self.line = line
             if line.startswith("cogpu: "):
                 self.problem = line[7:]
-            refused = re.fullmatch(r"\[\w+\] (.+)，正在确认显卡…", line)
+            # A terminal that started the GPU may have written in English.
+            refused = re.fullmatch(r"\[\w+\] (.+)(?:，正在确认显卡…|\. Checking your GPUs…)", line)
             if refused:
-                self.reason = refused[1]+"。"
+                self.reason = refused[1]+("。" if "，" in line else ".")
         return len(data)
 
 
 def progress(line):
     """Split one progress line into words for the page and a percentage."""
-    line = re.sub(r"^共 [\d:]+  ·  (?:这一步 [\d:]+  ·  )?| · Ctrl\+C 取消$|Ctrl\+C 取消等待。$", "", line).rstrip("。…")
+    line = re.sub(r"^(?:共|Total) [\d:]+  ·  (?:(?:这一步|this step) [\d:]+  ·  )?| · Ctrl\+C (?:取消|cancels)$|Ctrl\+C 取消等待。$", "", line).rstrip("。…")
+    comma = "，" if words.CHINESE.search(line) else ", "
     found = re.search(r"  [█░]+  (\d+)%  \S+  ([^ ]+ / [^ ]+ GB)", line)
     if found:
-        silent = re.search(r"已有 \d+ 秒没有收到数据", line)
-        return line[:found.start()]+"，"+found[2]+("，"+silent[0] if silent else ""), int(found[1])
-    return line.replace("  ", "，"), None
+        silent = re.search(r"已有 \d+ 秒没有收到数据|no data for \d+ seconds", line)
+        return comma.join([line[:found.start()], found[2], *([silent[0]] if silent else [])]), int(found[1])
+    return line.replace("  ", comma), None
 
 
 class Server(sp.Popen):
@@ -156,9 +158,10 @@ class Control:
                 raise
         except (SystemExit, *FAILURES) as exc:
             problem = self.screen.problem or ("" if isinstance(exc, SystemExit) else runtimes.reason(exc)) or "没有成功，请再试一次。"
-            if not self.ended or "无法确认" in problem:
-                self.error = re.sub(r"[ ，]*请用 cogpu (--)?status.*$", "", problem).rstrip("。")+"。"
-                if "没有名字" in self.error:  # The page has a button for this.
+            if not self.ended or re.search("无法确认|Could not confirm", problem):
+                self.error = re.sub(r"[ ，]*请用 cogpu (--)?status.*$| Run cogpu status to see.*$", "", problem).rstrip("。.")
+                self.error += "。" if words.CHINESE.search(self.error) else "."
+                if re.search("没有名字|without a name", self.error):  # The page has a button for this.
                     self.error = "Google 没有及时回应，但可能已经开了一张显卡。请看费用一栏。"
         finally:
             sys.stderr.detach()
@@ -338,8 +341,9 @@ class Control:
 
     def release_stray(self, endpoint):
         if endpoint in self.strays:
-            owner.colab("stop", "-s", endpoint)
             self.look.set()
+            if owner.colab("stop", "-s", endpoint).returncode:
+                raise RuntimeError(f"无法确认 {self.strays[endpoint]} 已关闭。")
 
     def chat(self):
         """Return the address of this page's newest chat in the folder, and the cookie that signs in to it."""

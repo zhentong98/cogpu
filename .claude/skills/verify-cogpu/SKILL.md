@@ -61,7 +61,7 @@ Read `features/README.md`, then the file for the feature you changed. To add a c
 - `new("name")` creates a disposable user. `fakes=(...)` leaves tools out. `own_prefix=True` skips the preinstalled package.
 - `box.cogpu("--gpu", "L4")` runs a command and records it. `box.start(...)` runs one in the background.
 - `Terminal(box, "settings")` types into an interactive shell. Use `send`, `until`, `prompt` and `close`. Use it for Ctrl+C, menus and closing a window.
-- `box.fault("new", "HTTP 503 Service Unavailable")` makes the next allocation fail. `status` and `poll` work the same way. A line of `ok` lets one call through.
+- `box.fault("new", "HTTP 503 Service Unavailable")` makes the next allocation fail. `status` and `poll` work the same way. A line of `ok` lets one call through. `COGPU_FAKE_SLOW=4` makes each allocation take 4 seconds.
 - `box.events("new")` lists GPU requests. `box.cards()` lists GPUs that are still billing.
 
 Never call a real `colab` from a check. The harness refuses to start if one is reachable.

@@ -86,7 +86,10 @@ def owner_alive(hub):
             return False
         if os.name == "nt" or not process_alive(pid):
             return process_alive(pid)
-        shown = sp.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, stdin=sp.DEVNULL)
+        try:
+            shown = sp.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, stdin=sp.DEVNULL)
+        except OSError:  # Small Linux images have no ps.
+            return True
         return shown.returncode != 0 or "python" in shown.stdout.lower()
 
 

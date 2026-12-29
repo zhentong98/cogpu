@@ -66,6 +66,10 @@ class WordTests(unittest.TestCase):
         texts = [chinese for chinese, _ in words.MESSAGES]
         self.assertEqual(len(texts), len(set(texts)))
 
+    def test_keeps_the_codes_that_redraw_a_line(self):
+        with patch.object(words, "language", return_value="en"):
+            self.assertEqual(words.tell("\r\x1b[J已取消。"), "\r\x1b[JCancelled.")
+
     def test_translates_whole_lines(self):
         for chinese, english in (
                 ("cogpu: 已取消。 请用 cogpu status 核对是否有显卡正在计费。", "cogpu: Cancelled. Run cogpu status to see whether a GPU is billing."),

@@ -97,14 +97,15 @@ def stray(folder, before, card, listed, ui):
     def new():
         return [endpoint for endpoint, kind in runtimes.unnamed(listed).items() if kind == card and endpoint not in before]
     if new():
-        pause(folder, 5)  # A request from another window looks the same until Colab saves its name.
-        listed = settle(folder, sessions, time.monotonic()+60, ui)
+        with contextlib.suppress(RuntimeError, OSError, sp.TimeoutExpired):  # A cancel must not hide the GPU.
+            pause(folder, 5)  # A request from another window looks the same until Colab saves its name.
+            listed = settle(folder, sessions, time.monotonic()+60, ui)
     for endpoint in new():
         raise RuntimeError(f"账号里多了一张没有名字的 {card}，可能正在计费。如果不是你在 Colab 网页打开的，请运行 colab stop -s {endpoint} 关掉它。")
 
 
 def stop(name, endpoint):
-    """Release one session. After a lost reply its endpoint is None, so take the first one seen."""
+    """Release one session and return whether there was one. After a lost reply its endpoint is None, so take the first one seen."""
     end, told = time.monotonic()+RELEASE, False
     while True:
         try:
@@ -122,7 +123,7 @@ def stop(name, endpoint):
             if not current:
                 if endpoint:
                     print("显卡已释放，不再计费。", file=sys.stderr)
-                return
+                return bool(endpoint)
             if current[0] != endpoint:
                 raise RuntimeError("同名会话已更换，保留新会话，请检查 cogpu status。")
         if time.monotonic() >= end:
@@ -420,7 +421,8 @@ def run_service(folder, gpu, wait, drive, model, context, minutes, ui):
     current = state(name)
     ui.end()
     reuse = current is not None
-    ours = []  # The endpoint that this process must release on failure
+    ours = []  # The endpoint that this process must release on failure, or None after a request with an unknown result
+    failed = None
     try:
         if not reuse:
             before = runtimes.unnamed(settle(folder, sessions, time.monotonic()+60, ui))
@@ -492,13 +494,16 @@ def run_service(folder, gpu, wait, drive, model, context, minutes, ui):
         ui.end()
         (folder/"result").write_text(words.tell("已断开连接。显卡保留 15 分钟，若云盘还没存完则最多保留 40 分钟，期间计费。")+"\n", encoding="utf8")
     except RuntimeError as exc:
-        exc.settled = bool(ours) or not reuse  # Released below, or never assigned. A failed release raises its own error.
+        failed = exc
+        exc.settled = not ours and not reuse  # Never assigned
         raise
     finally:
         try:
             if ours:
                 ui.end()
-                stop(name, ours[0])
+                released = stop(name, ours[0])  # A failed release raises its own error.
+                if failed:
+                    failed.settled = released or ours[0] is not None
         finally:
             (folder.parent/"monitor").unlink(missing_ok=True)
             shutil.rmtree(tunnel, ignore_errors=True)

@@ -151,7 +151,7 @@ const words = {zh: {
 const $ = id => document.getElementById(id);
 const put = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
 let now = {phase: 'checking', cards: []}, sending = false, misses = 0, notice = null, moved = -1000, opened = -1500, chinese, T;
-const pick = text => text ? text[chinese ? 'zh' : 'en'] : '';
+const pick = text => text?.zh === undefined ? text || '' : text[chinese ? 'zh' : 'en'];  // cogpu 0.2.0 sends plain text.
 
 function speak(language) {
   chinese = language === 'zh'; T = words[language];
@@ -221,7 +221,7 @@ async function send(path, body = {}) {
   } finally { sending = false; await look(); }
 }
 const turnOn = () => send('/on', {gpu: document.querySelector('[name=gpu]:checked')?.value}).catch(show);
-const show = error => { if (error.zh) notice = error; draw(); };
+const show = error => { if (error.zh || typeof error === 'string') notice = error; draw(); };
 $('power').onclick = () => {
   // The button can change its meaning under a second click, for example from Turn on to Cancel.
   if ($('power').ariaDisabled === 'true' || performance.now() - moved < 1000) return;
@@ -246,7 +246,7 @@ $('chat').onclick = async () => {
   catch (error) { tab?.close(); show(error); }
 };
 $('language').onclick = () => { speak(chinese ? 'en' : 'zh'); send('/language', {language: chinese ? 'zh' : 'en'}).catch(show); };
-speak('SAVED' || (navigator.language.startsWith('zh') ? 'zh' : 'en'));
+speak(words['SAVED'] ? 'SAVED' : (navigator.language.startsWith('zh') ? 'zh' : 'en'));
 look(); setInterval(look, 2000);
 </script>
 </body>

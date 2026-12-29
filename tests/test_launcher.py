@@ -445,6 +445,22 @@ class LauncherTests(unittest.TestCase):
             owner.service(self.folder, gpu, wait, "no", models.NORMAL, "auto", "60")
         return output.getvalue()
 
+    def test_a_cancel_does_not_hide_a_gpu_left_by_a_lost_answer(self):
+        left = sp.CompletedProcess([], 0, "[?] left | Hardware: A100 | Shape: Standard | Variant: GPU", "")
+        with patch.object(owner, "pause", side_effect=RuntimeError("已取消。")), self.assertRaisesRegex(RuntimeError, "colab stop -s left "):
+            owner.stray(self.folder, {}, "A100", left.stdout, Mock())
+
+    def test_a_request_with_an_unknown_result_ends_with_a_billing_warning(self):
+        for error, asked, known in ((RuntimeError("无法核对分配结果"), [None], False), (RuntimeError("没有空卡"), [], True)):
+            def allocate(folder, name, gpu, wait, minutes, ui, ours, before):
+                ours[:] = asked
+                raise error
+            account = Account()
+            with self.subTest(asked=asked), patch.object(owner, "colab", side_effect=account), patch.object(owner, "allocate", side_effect=allocate), \
+                    redirect_stderr(StringIO()), self.assertRaises(RuntimeError) as raised:
+                owner.service(self.folder, "A100", "no", "no", models.NORMAL, "auto", "60")
+            self.assertEqual(raised.exception.settled, known)
+
     def test_stop_survives_failed_status_checks(self):
         for checks in ([BROKEN], [None, BROKEN], [BROKEN, BROKEN]):
             account = Account("ep", status=checks)
@@ -607,6 +623,8 @@ class LauncherTests(unittest.TestCase):
             self.assertFalse(owner.runtimes.owner_alive(hub))  # Power loss can leave it empty
             (hub/"pid").write_text(str(os.getpid()))
             self.assertTrue(owner.runtimes.owner_alive(hub))  # Starting, or an older version
+            with patch.object(owner.runtimes.sp, "run", side_effect=FileNotFoundError("ps")):
+                self.assertTrue(owner.runtimes.owner_alive(hub))  # Small Linux images have no ps
             code = "import runtimes, pathlib, sys\nwith runtimes.exclusive(pathlib.Path(sys.argv[1])): print(flush=True); input()"
             child = sp.Popen([sys.executable, "-c", code, str(hub/"alive")], cwd=Path(owner.__file__).parent,
                                      stdin=sp.PIPE, stdout=sp.PIPE)

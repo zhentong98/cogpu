@@ -169,11 +169,14 @@ class WebTests(unittest.TestCase):
                 patch.object(control.look, "wait", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             control.watch()
         self.assertEqual((control.state()["phase"], control.state()["strays"]), ("off", {"ep-1": "A100"}))
-        with patch.object(web.owner, "colab") as colab:
+        with patch.object(web.owner, "colab", return_value=MagicMock(returncode=0)) as colab:
             control.release_stray("ep-2")
             colab.assert_not_called()
             control.release_stray("ep-1")
             colab.assert_called_once_with("stop", "-s", "ep-1")
+            colab.return_value.returncode = 1
+            with self.assertRaisesRegex(RuntimeError, "A100"):
+                control.release_stray("ep-1")
 
     def test_cancelling_leaves_another_window_waiting(self):
         for card, windows, kept in ((None, 2, True), (None, 1, None), ("A100", 2, None)):
@@ -195,6 +198,13 @@ class WebTests(unittest.TestCase):
         print("第一行\n[A100] 暂时没有空卡，正在确认显卡…\ncogpu: 没有空卡\n半", end="", file=stream)
         self.assertEqual((screen.line, screen.problem, screen.reason), ("cogpu: 没有空卡", "没有空卡", "暂时没有空卡。"))
         stream.detach()
+
+    def test_reads_what_an_english_terminal_started(self):
+        self.assertEqual(web.progress("Total 00:16  ·  this step 00:04  ·  Downloading the model  ██░░░░  10%  5  1.0 / 10.0 GB  average 5.0 MB/s"),
+                         ("Downloading the model, 1.0 / 10.0 GB", 10))
+        screen = web.Screen(MagicMock())
+        screen.write("[A100] Google did not answer in time. Checking your GPUs…\n".encode())
+        self.assertEqual(screen.reason, "Google did not answer in time.")
 
     def test_ending_the_server_ends_what_it_started(self):
         code = ("import subprocess, sys, time\n"
