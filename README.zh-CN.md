@@ -127,7 +127,7 @@ cogpu --status
 
 同一张卡可以开多个聊天，共用一个模型。想[换模型](docs/zh-CN/usage.md#在同一张卡上换模型)又不想重新等卡，就退出所有聊天，再在 15 分钟内用另一个模型启动 cogpu。不同卡可以跑不同模型。请将 `cogpu`、`cogpu-a100`、`cogpu-g4`、`cogpu-h100` 和 `cogpu-l4` 这些会话名留给启动器。
 
-A100 和 L4 已在 macOS 上完成 Claude Code 对话。OpenCode、Codex 和控制网页已在 A100 上配合 Qwen4 实测。表中另外三个模型已在 L4 上用三种聊天工具实测。Linux 和 Windows 用模拟的 Google 和显卡测试。G4、H100、真实多卡并行和跨机器云盘恢复仍待验证。自动测试只用本地模拟环境，不申请 Colab 显卡。
+A100 和 L4 已在 macOS 上完成 Claude Code 对话。OpenCode、Codex 和控制网页已在 A100 上配合 Qwen4 实测。表中另外三个模型已在 L4 上用三种聊天工具实测。在同一张卡上连换两次模型也已在 L4 上测过。Linux 和 Windows 用模拟的 Google 和显卡测试。G4、H100、真实多卡并行和跨机器云盘恢复仍待验证。自动测试只用本地模拟环境，不申请 Colab 显卡。
 
 ## 文档导航
 
