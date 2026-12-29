@@ -3,6 +3,7 @@ from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from io import StringIO
 import os
 from pathlib import Path
+import shutil
 import subprocess as sp
 import sys
 import tempfile
@@ -15,6 +16,9 @@ import cli
 import models
 import owner
 sys.path.pop(0)
+
+# A test that forgets its stand-in must fail here too, not only on a computer without the real Colab CLI.
+os.environ["PATH"] = os.pathsep.join(folder for folder in os.environ["PATH"].split(os.pathsep) if not shutil.which("colab", path=folder))
 
 
 BROKEN = sp.CompletedProcess([], 1, "", "Connection reset by peer")
@@ -123,14 +127,14 @@ class LauncherTests(unittest.TestCase):
 
     def test_management_does_not_require_claude(self):
         with patch.object(cli.doctor.shutil, "which", side_effect=lambda x: x if x.startswith("colab") else None), \
-                patch.object(owner.runtimes, "inventory", return_value={}), \
+                patch.object(owner.runtimes, "listing", return_value=""), \
                 patch.object(cli.sp, "call", return_value=0) as call:
             self.assertEqual(cli.main(["--status"]), 0)
             call.assert_called_once_with(["colab", "usage"], stdin=sp.DEVNULL)
 
     def test_status_alias_and_unknown_commands_never_allocate(self):
         with patch.object(cli.doctor, "check"), patch.object(owner.chats, "chat") as chat, \
-                patch.object(owner.runtimes, "inventory", return_value={}), \
+                patch.object(owner.runtimes, "listing", return_value=""), \
                 patch.object(cli.sp, "call", return_value=0) as usage:
             for args in (["status"], ["--status"], ["status", "--gpu", "G4"]):
                 self.assertEqual(cli.main(args), 0)
@@ -564,6 +568,7 @@ class LauncherTests(unittest.TestCase):
                 replies += [slow]*late + [["CC_RESUMED"]]
             replies += [slow]*late + [["CC_ARMED"]]
             with patch.object(owner, "state", side_effect=[state if reuse else None, state, state]), \
+                    patch.object(owner, "sessions", return_value=""), \
                     patch.object(owner, "rpc", side_effect=replies) as rpc, \
                     patch("progress.sync_status", return_value="NONE"), patch.object(owner, "pause"), patch.object(owner, "stop") as stop, \
                     patch.object(owner, "allocate", return_value=None) as allocate, \

@@ -438,7 +438,7 @@ def setup(evidence):
                     paths.append(os.path.expandvars(winreg.QueryValueEx(handle, "Path")[0]))
                 except FileNotFoundError:
                     pass
-        console = Console(dict(os.environ, PATH=os.pathsep.join(paths)), work)
+        console = Console(dict(os.environ, COGPU_LANGUAGE="en", PATH=os.pathsep.join(paths)), work)
         console.run(command)
         for question in answers:
             if wait(lambda: question in console.text or console.prompt(), seconds) and question in console.text:
@@ -451,11 +451,11 @@ def setup(evidence):
         return code, console.text
 
     code, text = session("cogpu.cmd doctor", (), 60)
-    checks.append(("doctor-before", code == "1" and "没有申请显卡" in text, f"exit {code}, lists what is missing"))
+    checks.append(("doctor-before", code == "1" and "No GPU requested" in text, f"exit {code}, lists what is missing"))
     code, text = session("cogpu.cmd setup", ("Install Google's Colab CLI", "Install OpenCode", "authorization code"), 200)
     checks.append(("setup", "authorization code" in text, "installs both tools after a y, then reaches Google's sign-in"))
     code, text = session("cogpu.cmd doctor", (), 90)
-    checks.append(("doctor-after", code == "0" and "本机检查通过" in text, f"exit {code} in a new PowerShell window"))
+    checks.append(("doctor-after", code == "0" and "Local checks passed" in text, f"exit {code} in a new PowerShell window"))
     code, text = session("cogpu.cmd setup", ("authorization code",), 90)
     checks.append(("setup-again", "authorization code" in text and "[y/N]" not in text, "installs nothing twice"))
     return checks
