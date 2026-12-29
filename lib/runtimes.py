@@ -179,7 +179,7 @@ def select(cards, gpu, action="run", all_cards=False):
         matches = [name for name in ordered if cards[name] == gpu]
         if len(matches)>1 and action == "stop":
             raise RuntimeError("同型号有多台机器，请用 colab sessions 核对名称后单独关闭。")
-        if action == "stop" and not matches and cards.get("cogpu") == "auto":
+        if action == "stop" and not matches and gpu in TESTED and cards.get("cogpu") == "auto":
             return ["cogpu"]  # It may get this GPU next.
         if matches or action != "run":
             return matches if action=="status" else matches[:1]

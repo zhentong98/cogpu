@@ -54,7 +54,7 @@ Your messages, and the files that the chat tool reads, go to the GPU that you re
 
 ## In the terminal
 
-`cogpu` alone chats in [Claude Code](https://code.claude.com/docs/en/setup). It reuses your GPU, or requests an A100 and then an L4. It never picks a T4 by itself.
+`cogpu` alone chats in [Claude Code](https://code.claude.com/docs/en/setup). It reuses your GPU, or requests an A100 and then an L4. It never requests a T4 by itself, and reuses one only for the model that it runs.
 
 ```sh
 cogpu --wait

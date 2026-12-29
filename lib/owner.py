@@ -441,6 +441,8 @@ def run_service(folder, gpu, wait, drive, model, context, minutes, ui):
             ours[:] = [endpoint]
         if card not in runtimes.CARDS:
             raise RuntimeError(f"不支持的显卡型号 {card}，{'已保留原会话' if reuse else '已释放'}。")
+        if gpu == "auto" and card == "T4":  # Colab can hand out another card than the one asked for.
+            raise RuntimeError(f"Google 给的是 T4，不是 A100 或 L4，{'已保留原会话' if reuse else '已释放'}。")
         chats.check_gpu(gpu, card)
         if reuse:
             ui.note("找到上次的显卡，正在核对模型。")

@@ -364,6 +364,11 @@ def waiting(new):
     order = [item["gpu"] for item in box.events("new")]
     yield "wait-retry", code == 0 and order == ["A100", "L4", "A100"] and [p["seconds"] for p in box.events("pause")] == [60], f"tried {order}"
 
+    box = new("other-card")
+    (box.fake/"assign").write_text("T4")
+    code, _, text = box.cogpu("--wait", "--", "-p", "hi", label="other-card")
+    yield "wait-other-card", code and "不是 A100 或 L4" in text and not box.cards() and not box.events("launch"), "a T4 that nobody asked for is released"
+
     for name, action in (("cancel", "Ctrl+C"), ("close-window", "closing the terminal")):
         box = new(name)
         box.fault("new", busy)

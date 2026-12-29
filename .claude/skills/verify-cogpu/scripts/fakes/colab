@@ -63,7 +63,8 @@ elif op == "new":
         (root / "card-lost").write_text(option("--gpu"))
     if broken:
         sys.exit(broken)
-    (root / ("card-" + option("-s"))).write_text(option("--gpu"))
+    handed = root / "assign"  # Colab can hand out another card than the one asked for.
+    (root / ("card-" + option("-s"))).write_text(handed.read_text() if handed.exists() else option("--gpu"))
 elif op == "exec":
     code = sys.stdin.read()
     env = dict(args[i + 1].split("=", 1) for i, a in enumerate(args) if a == "--env")

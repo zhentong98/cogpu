@@ -58,3 +58,7 @@ class JoinTests(unittest.TestCase):
             (hub/"ready").write_text("/tmp/example T4 org/small-GGUF:Q4_0")
             for model, expected in (("org/small-GGUF:Q4_0","cogpu-t4"),("qwen4:35b-a3b","cogpu")):
                 self.assertEqual(chats.select_session({"cogpu-t4":"T4"},"auto",model),expected)
+            (hub/"done").write_text("0")
+            (hub.parent/"last-model").write_text("org/small-GGUF:Q4_0")
+            for model, expected in (("org/small-GGUF:Q4_0","cogpu-t4"),("qwen4:35b-a3b","cogpu")):
+                self.assertEqual(chats.select_session({"cogpu-t4":"T4"},"auto",model),expected)

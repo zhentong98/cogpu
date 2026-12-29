@@ -420,7 +420,8 @@ def handler(control, key):
                 if self.path == "/on":
                     control.on(given.get("gpu"))
                 elif self.path == "/off":
-                    threading.Thread(target=control.off).start()
+                    if not given.get("waiting") or control.state()["phase"] == "waiting":  # Else a GPU came just before the click.
+                        threading.Thread(target=control.off).start()
                 elif self.path == "/retry":
                     control.look.set()
                 elif self.path == "/release":

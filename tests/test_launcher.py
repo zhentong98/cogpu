@@ -406,6 +406,7 @@ class LauncherTests(unittest.TestCase):
     def test_stop_ends_a_window_that_is_still_choosing(self):
         self.assertEqual(cli.runtimes.select({"cogpu": "auto", "cogpu-l4": "L4"}, "A100", "stop"), ["cogpu"])
         self.assertEqual(cli.runtimes.select({"cogpu": "auto", "cogpu-l4": "L4"}, "L4", "stop"), ["cogpu-l4"])
+        self.assertEqual(cli.runtimes.select({"cogpu": "auto"}, "T4", "stop"), [])  # It never becomes a T4.
         self.assertEqual(cli.runtimes.select({"cogpu-l4": "L4"}, "A100", "stop"), [])
 
     def test_stop_without_a_network_ends_the_requests_and_says_so(self):

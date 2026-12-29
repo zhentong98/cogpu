@@ -54,7 +54,7 @@ cogpu web
 
 ## 在终端里用
 
-只输入 `cogpu` 会用 [Claude Code](https://code.claude.com/docs/en/setup) 聊天。有开着的显卡就继续用，没有就先申请 A100，再申请 L4，不会自动改用 T4。
+只输入 `cogpu` 会用 [Claude Code](https://code.claude.com/docs/en/setup) 聊天。有开着的显卡就继续用，没有就先申请 A100，再申请 L4，不会自动申请 T4。已经开着的 T4 只在模型相同时才会继续用。
 
 ```sh
 cogpu --wait

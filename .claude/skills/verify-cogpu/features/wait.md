@@ -4,6 +4,7 @@ A user waits for a scarce GPU, cancels at any point, or loses the terminal or ne
 
 ## Sub-features
 
+- `wait-other-card` releases a T4 that Colab hands out in place of an A100 or L4.
 - `wait-retry` waits for an A100 or L4 and pauses for 60 seconds between rounds.
 - `wait-cancel` ends the request on Ctrl+C.
 - `wait-close-window` ends the request when the terminal closes.
