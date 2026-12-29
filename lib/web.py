@@ -26,6 +26,7 @@ import models
 import monitor
 import owner
 import runtimes
+import words
 
 NAMES = {models.NORMAL: "Qwen4 35B", models.ATOMIC: "AtomicChat"}
 IDLE = 1800  # Seconds without a generated token before the GPU is released
@@ -36,22 +37,24 @@ class Screen(io.RawIOBase):
     """Stands in for the terminal of a chat. Keeps the last line for the page and still shows everything."""
 
     def __init__(self, terminal):
-        self.terminal, self.rest, self.line, self.problem = terminal, b"", "", ""
+        self.terminal, self.rest, self.line, self.problem, self.reason = terminal, b"", "", "", ""
 
     def writable(self):
         return True
 
     def write(self, data):
-        try:
-            self.terminal.buffer.write(data)
-            self.terminal.flush()
-        except OSError:
-            pass  # The terminal is closed, but the GPU still needs an orderly end.
         *lines, self.rest = (self.rest+bytes(data)).split(b"\n")
         for line in filter(None, (line.decode("utf8", "replace").strip() for line in lines)):
+            try:
+                print(line if (words.saved() or words.system()) == "zh" else words.english(line), file=self.terminal, flush=True)
+            except OSError:
+                pass  # The terminal is closed, but the GPU still needs an orderly end.
             self.line = line
             if line.startswith("cogpu: "):
                 self.problem = line[7:]
+            refused = re.fullmatch(r"\[\w+\] (.+)，正在确认显卡…", line)
+            if refused:
+                self.reason = refused[1]+"。"
         return len(data)
 
 
@@ -106,9 +109,11 @@ class Control:
         self.password, self.started = secrets.token_urlsafe(24), time.time()
         self.lock = threading.Lock()
         self.wanted, self.look = threading.Event(), threading.Event()
-        self.busy = self.stopping = self.ended = self.quitting = False
-        self.server = self.port = None
+        self.busy = self.stopping = self.ended = self.quitting = self.dropping = False
+        self.server = self.port = self.reused = None
         self.error, self.usage, self.cards, self.seen = "", {}, None, time.monotonic()
+        self.strays = {}  # GPUs that cogpu did not name
+        self.misses = 0  # Checks in a row that Colab did not answer
         self.screen = Screen(sys.stderr)
         size = models.load(opt.model)["size"] if models.custom(opt.model) else 0
         self.fitting = [card for card in runtimes.TESTED if models.fit(size, card) != "no"]
@@ -125,13 +130,16 @@ class Control:
 
     def quit(self, *_):
         """Handle Ctrl+C, a closed terminal or a shutdown. A second signal must not cut the first one short."""
+        if self.dropping:  # Our own signal: leave this chat, keep the page.
+            self.dropping = False
+            raise KeyboardInterrupt
         if not self.quitting:
             self.quitting = True
             raise KeyboardInterrupt
 
     def run(self):
         opt, terminal = self.opt, sys.stderr
-        self.screen.line = self.screen.problem = ""
+        self.screen.line = self.screen.problem = self.screen.reason = ""
         sys.stderr = io.TextIOWrapper(self.screen, encoding="utf8", write_through=True)
         try:
             with socket.socket() as sock:
@@ -142,15 +150,19 @@ class Control:
                        agent="opencode", mode="off" if opt.mode != "on" else None, launch=self.launch)
             if not self.ended:
                 self.error = "OpenCode 意外退出。显卡会保留 15 分钟，可以重新开始，或直接关机。"
+        except KeyboardInterrupt:
+            if self.quitting:
+                raise
         except (SystemExit, *FAILURES) as exc:
-            problem = self.screen.problem or ("" if isinstance(exc, SystemExit) else str(exc)) or "没有成功，请再试一次。"
+            problem = self.screen.problem or ("" if isinstance(exc, SystemExit) else runtimes.reason(exc)) or "没有成功，请再试一次。"
             if not self.ended or "无法确认" in problem:
-                self.error = re.sub(r" ?请用 cogpu (--)?status.*$", "", problem)
+                self.error = re.sub(r"[ ，]*请用 cogpu (--)?status.*$", "", problem).rstrip("。")+"。"
         finally:
             sys.stderr.detach()
             sys.stderr = terminal
             signal.signal(signal.SIGINT, self.quit)  # Leaving a chat ignores Ctrl+C.
-            self.server = self.cards = None  # A request in progress can look like a GPU that is on.
+            self.server = self.cards = self.reused = None  # A request in progress can look like a GPU that is on.
+            self.usage.pop("rate", None)
             self.busy = False
             self.look.set()
 
@@ -162,6 +174,15 @@ class Control:
     def tick(self):
         """Release the GPU after half an hour in which the model wrote nothing and no other window used it."""
         now = time.monotonic()
+        try:
+            done = self.hub()/"done"
+            if done.exists():  # The GPU is gone. Its owner has written down why, unless someone turned it off.
+                if done.read_text() == "0":
+                    self.ended, self.error = True, "这张显卡已经在别的窗口关掉了。"
+                self.server.end()
+                return
+        except OSError:
+            pass
         if now-self.checked >= 30:
             self.checked = now
             try:
@@ -187,7 +208,9 @@ class Control:
             if time.monotonic()-self.seen < 60:
                 busy = self.busy
                 try:
-                    cards = {name: card for name, card in runtimes.inventory().items() if card in runtimes.CARDS}
+                    listed = runtimes.listing()
+                    cards = {name: card for name, card in runtimes.inventory(False, listed).items() if card in runtimes.CARDS}
+                    self.strays, self.misses = runtimes.unnamed(listed), 0
                     shown = sp.run(["colab", "usage"], capture_output=True, text=True, stdin=sp.DEVNULL, timeout=20)
                     if not shown.returncode:
                         self.usage = {key: float(value.replace(",", "")) for key, value in (
@@ -196,8 +219,8 @@ class Control:
                     if busy == self.busy:
                         self.cards = cards
                 except FAILURES:
-                    pass
-            self.look.wait(20)
+                    self.misses += 1
+            self.look.wait(20 if self.cards is not None or self.misses > 1 else 3)
             self.look.clear()
 
     def request(self, method, path, body=None, status=200):
@@ -208,7 +231,7 @@ class Control:
                 "Authorization": "Basic "+token, "Accept": "text/html" if status == 302 else "application/json", "Content-Type": "application/json"})
             response = client.getresponse()
             if response.status != status:
-                raise RuntimeError("OpenCode 版本太旧，请运行 opencode upgrade 更新后重试。")
+                raise RuntimeError("OpenCode 没有按预期回应。请关机，运行 opencode upgrade --major 更新后再试。")
             return response.read(), response.getheader("Set-Cookie")
         finally:
             client.close()
@@ -223,13 +246,13 @@ class Control:
     def state(self):
         self.seen = time.monotonic()
         text, percent = progress(self.screen.line)
-        phase, card, others = "off", None, len(self.cards or {})
+        phase, card, others, loaded = "off", None, len(self.cards or {}), None
         if self.busy:
-            phase = "waiting"
+            phase, card = "preparing" if self.reused else "waiting", self.reused
             others -= chats.SESSION in (self.cards or {})
             try:
                 card = (self.hub()/"hardware").read_text().strip()
-                phase = "preparing"
+                phase = "drive" if (self.hub()/"mount").exists() else "preparing"
                 if self.server:
                     self.answer("GET", "/api/info")
                     phase = "ready"
@@ -238,14 +261,20 @@ class Control:
             except RuntimeError as exc:
                 self.error = str(exc)
         elif self.cards is None:
-            phase = "checking"
+            phase = "unreachable" if self.misses > 1 else "checking"
         elif self.cards:
-            phase, card, others = "kept", self.kept()[1], others-1
+            (name, card), phase, others = self.kept(), "kept", others-1
+            try:
+                loaded = (runtimes.directory(name)/"last-model").read_text().strip()
+            except OSError:
+                pass
         if self.stopping:
             phase = "stopping"
         ready = phase == "ready"
-        return dict(phase=phase, card=card, others=others, error=self.error, **self.usage, cards=self.fitting,
-                    text=text if phase in ("waiting", "preparing") else "", percent=percent if phase == "preparing" else None,
+        return dict(phase=phase, card=card, others=others, error=words.both(self.error), **self.usage, cards=self.fitting, strays=self.strays,
+                    text=words.both(text if phase in ("waiting", "preparing") else ""),
+                    reason=words.both(self.screen.reason if phase == "waiting" else ""),
+                    loaded=NAMES.get(loaded, loaded) if loaded not in (None, self.opt.model) else None, percent=percent if phase == "preparing" else None,
                     idle=max(0, int(IDLE-(self.seen-self.used))) if ready else None,
                     chosen=self.opt.gpu, model=NAMES.get(self.opt.model, self.opt.model), folder=str(Path.cwd()), asks=self.opt.mode != "on")
 
@@ -256,13 +285,18 @@ class Control:
             card = self.kept()[1]
             if card is None and gpu not in self.fitting:
                 raise ValueError("请先选一张显卡。")
-            self.opt.gpu, self.error, self.ended, self.busy = card or gpu, "", False, True
+            self.opt.gpu, self.error, self.ended, self.busy, self.reused = card or gpu, "", False, True, card
         self.wanted.set()
 
     def release(self):
-        """End our own chat. The process that owns the GPU then releases it."""
+        """End our own chat. The process that owns the GPU then releases it. Return True if another window keeps it."""
         try:
-            if (self.hub()/f"client-{os.getpid()}").exists():  # Never another window's request
+            hub = self.hub()
+            if (hub/f"client-{os.getpid()}").exists():  # Never another window's request
+                if len(chats.clients(hub)) > 1 and not (hub/"hardware").exists():
+                    self.dropping = True
+                    signal.raise_signal(signal.SIGINT)  # Another window still waits for this GPU.
+                    return True
                 chats.stop()
         except OSError:
             pass
@@ -274,28 +308,44 @@ class Control:
             if self.stopping:
                 return
             self.stopping = self.ended = True
+            self.error = ""
         try:
-            name = self.kept()[0]
+            name, left = self.kept()[0], False
             for _ in range(240):  # A request in progress must reach Colab before it can be undone.
                 if not self.busy:
                     break
-                self.release()
-                name = chats.SESSION
+                left = left or self.release()
+                name = None if left else chats.SESSION
                 time.sleep(.5)
-            current = name and owner.state(name)
-            if current:
-                owner.stop(name, current[0])
-            self.cards = {key: card for key, card in runtimes.inventory().items() if card in runtimes.CARDS}
-            if name in self.cards:
-                raise RuntimeError("还没确认关机，请再按一次关机。")
+            if name and name != chats.SESSION:
+                chats.use(name)
+            if name:
+                chats.stop()  # A terminal may be using or preparing it.
+                current = owner.retry(lambda: owner.state(name))
+                if current:
+                    owner.stop(name, current[0])
+            self.cards = {key: card for key, card in (self.cards or {}).items() if key != name}
+            self.error = ""
         except FAILURES as exc:
-            self.error = str(exc)
+            self.error = runtimes.reason(exc)
         finally:
             self.stopping = False
+            self.usage.pop("rate", None)
+            self.look.set()
+
+    def release_stray(self, endpoint):
+        if endpoint in self.strays:
+            owner.colab("stop", "-s", endpoint)
             self.look.set()
 
     def chat(self):
         """Return the address of this page's newest chat in the folder, and the cookie that signs in to it."""
+        try:
+            return self.open_chat()
+        except (OSError, ValueError, LookupError, TypeError, http.client.HTTPException):
+            raise RuntimeError("聊天页没有打开，请再按一次开始聊天。") from None
+
+    def open_chat(self):
         folder = os.path.realpath(os.getcwd())
         recent = self.answer("GET", "/api/session?limit=1&directory="+quote(folder, safe=""))["data"]
         if not recent or recent[0]["time"]["created"] < self.started*1000:
@@ -340,7 +390,7 @@ def handler(control, key):
             if url.path != "/":
                 return self.reply(404)
             nonce = secrets.token_urlsafe(16)
-            page = Path(__file__).with_name("web.html").read_text(encoding="utf8").replace("NONCE", nonce)
+            page = Path(__file__).with_name("web.html").read_text(encoding="utf8").replace("NONCE", nonce).replace("SAVED", words.saved() or "")
             self.reply(200, page.encode(), "text/html", Content_Security_Policy=(
                 f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; connect-src 'self'; "
                 "img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"))
@@ -355,6 +405,12 @@ def handler(control, key):
                     control.on(given.get("gpu"))
                 elif self.path == "/off":
                     threading.Thread(target=control.off).start()
+                elif self.path == "/retry":
+                    control.look.set()
+                elif self.path == "/release":
+                    control.release_stray(given.get("endpoint"))
+                elif self.path == "/language":
+                    words.save(given.get("language"))
                 elif self.path == "/chat":
                     url, cookie = control.chat()
                     return self.reply(200, json.dumps({"url": url}).encode(), Set_Cookie=cookie)
@@ -362,7 +418,7 @@ def handler(control, key):
                     return self.reply(404)
                 self.reply(200, b"{}")
             except (*FAILURES, http.client.HTTPException, AttributeError, KeyError) as exc:
-                self.reply(409, json.dumps({"error": str(exc)}, ensure_ascii=False).encode())
+                self.reply(409, json.dumps({"error": words.both(str(exc))}, ensure_ascii=False).encode())
     return Page
 
 
@@ -375,7 +431,9 @@ def main(opt):
         for work in (server.serve_forever, control.watch):
             threading.Thread(target=work, daemon=True).start()
         url = f"http://127.0.0.1:{server.server_port}/?key={key}"
-        print(f"控制页：{url}\n请保持这个窗口打开。按 Ctrl+C 退出，开着的显卡会保留 15 分钟后自动关机。", flush=True)
+        print(words.say(f"控制页：{url}\n请保持这个窗口打开。按 Ctrl+C 退出，开着的显卡会保留 15 分钟后自动关机。",
+                        f"Control page: {url}\nKeep this window open. Press Ctrl+C to leave. A GPU that is on then turns off after 15 minutes."), flush=True)
+        os.environ["COGPU_LANGUAGE"] = "zh"  # The page reads what the chat below prints. Screen translates it for this terminal.
         if os.environ.get("COGPU_BROWSER") != "no":
             webbrowser.open(url)
         try:

@@ -79,7 +79,7 @@ def stop():
             (folder/"stopping").touch()
 
 
-def hold(folder, tmp, gpu, model):
+def hold(folder, tmp, gpu, model, connected=lambda: True):
     with gate():
         if active() != folder:
             return 1
@@ -90,6 +90,11 @@ def hold(folder, tmp, gpu, model):
         with gate():
             if (folder/"stopping").exists():
                 return 1
+            if not connected():
+                (folder/"closing").touch()
+                if "主机密钥" in (Path(tmp)/"ssh-state").read_text():
+                    raise RuntimeError("显卡的身份校验失败，聊天断开了，并已关机。")
+                raise RuntimeError("Google 已经收回这台机器，聊天断开了。需要时请重新申请显卡。")
             if not clients(folder):
                 (folder/"closing").touch()
                 break
@@ -145,12 +150,13 @@ def context_limit(model, port, header):
 
 
 def check_join(folder, gpu, wait, model):
-    planned, mode, selected = (folder/"request").read_text().split()
+    request = (folder/"request").read_text()
+    planned, selected = runtimes.wanted(request), request.split()[2]
     if (folder/"hardware").exists():
         check_gpu(gpu, wait, (folder/"hardware").read_text().strip())
     elif planned != "auto":
         check_gpu(gpu, wait, planned)
-    elif gpu != "auto" or (wait == "yes" and mode != "yes"):
+    elif gpu != "auto" or wait == "yes":
         target = gpu if gpu != "auto" else "A100"
         raise RuntimeError(f"原窗口还在选卡，无法保证拿到 {target}。没有另开申请，请查看原窗口。")
     if selected != model:
@@ -217,7 +223,7 @@ def follow(file, done, proc, seen):
             if not proc:
                 print("原窗口已退出，请在这里完成 Google 云盘授权。", file=sys.stderr)
             try:
-                if mount(SESSION):
+                if mount(SESSION, lambda: runtimes.owner_alive(file.parent) and not (file.parent/"stopping").exists()):
                     print("这次没连上，正在检查云盘。", file=sys.stderr)
             finally:
                 (file.parent/"mount").unlink(missing_ok=True)
@@ -235,7 +241,8 @@ def leave(folder, proc, seen, again=""):
                 print((folder/"result").read_text(), end="", file=sys.stderr)
             return
         if others:
-            print(f"还有 {len(others)} 个聊天窗口，继续保留显卡和 SSH。", file=sys.stderr)
+            print(f"还有 {len(others)} 个聊天窗口，继续保留显卡和 SSH。" if (folder/"hardware").exists() else
+                  f"还有 {len(others)} 个窗口在等显卡，会继续申请。", file=sys.stderr)
             return
         if not proc:  # Another window started the owner. Show only what it says from now on.
             seen[0] = (folder/"startup").stat().st_size
@@ -360,8 +367,10 @@ def chat(gpu, wait, drive, model, context, wait_minutes, *args, agent="claude", 
     seen, again = [0], ""
     try:
         if proc is None and not (folder/"ready").exists():
-            print(f"正在等原窗口准备 {cards.get(SESSION,gpu)} · {model}。进度请看原窗口，不会重复申请。", file=sys.stderr)
-        follow(folder/"startup" if proc else folder/"empty", folder/"ready", proc, seen)
+            print(f"正在和另一个窗口一起等 {cards.get(SESSION,gpu)} · {model}，不会重复申请。", file=sys.stderr)
+        if proc is None:
+            seen[0] = (folder/"startup").stat().st_size
+        follow(folder/"startup", folder/"ready", proc, seen)
         if not (folder/"ready").exists() or (folder/"done").exists():
             raise RuntimeError("无法启动共享服务。")
         tmp, actual, selected = ready_info(folder)

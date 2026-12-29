@@ -15,10 +15,13 @@ class JoinTests(unittest.TestCase):
             hub.mkdir()
             (hub/"pid").write_text(str(os.getpid()))
             (home/"active").write_text("hub")
-            (hub/"request").write_text("auto yes qwen4-atomic")
+            (hub/"request").write_text("auto no qwen4-atomic")
             with patch.object(chats,"HOME",home), patch.object(chats,"ACTIVE",home/"active"):
                 with self.assertRaisesRegex(RuntimeError,"还在选卡"):
                     chats.register("G4","yes","yes","qwen4-atomic")
+                (hub/"request").write_text("auto yes qwen4-atomic")  # --wait asks only for an A100.
+                self.assertEqual(chats.register("A100","no","yes","qwen4-atomic"),(hub,None))
+                (hub/f"client-{os.getpid()}").unlink()
                 (hub/"hardware").write_text("A100")
                 with self.assertRaisesRegex(RuntimeError,"A100，.*G4"):
                     chats.register("G4","yes","yes","qwen4-atomic")

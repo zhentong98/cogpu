@@ -261,12 +261,16 @@ echo OK
         folder = root/"hub-test/tunnel"
         folder.mkdir(parents=True)
         (folder/"ssh-state").write_text("SSH retry 429\n")
+        (folder.parent/"pid").write_text(str(os.getpid()))
         other = self.home/"hub-other/tunnel"
         other.mkdir(parents=True)
         (other/"ssh-state").write_text("SSH retry 429\n")
         for value, shown in ((f"mock-cogpu {folder}", True), (f"previous {folder}", False), (f"mock-cogpu {other}", False)):
             (root/"monitor").write_text(value)
             self.assertEqual("SSH retry 429" in self.invoke("--status").stdout, shown)
+        (root/"monitor").write_text(f"mock-cogpu {folder}")
+        (folder.parent/"pid").write_text("")  # The computer lost power.
+        self.assertNotIn("SSH retry 429", self.invoke("--status").stdout)
 
     def test_settings_are_local_and_resettable(self):
         self.stub("colab", 'touch "$HOME/events"; exit 1')
@@ -465,7 +469,7 @@ echo OK
         self.simulate_allocations(["HTTP 503"])
         script = self.home/"bin/colab"
         script.write_text(script.read_text().replace('echo "HTTP 503" >&2', 'echo "$5" > "$HOME/$3.card"; echo "HTTP 503" >&2'))
-        self.fail_calls(sessions="2")
+        self.fail_calls(sessions="3")
         result = self.invoke("--gpu","A100")
         self.assertNotEqual(result.returncode,0)
         self.assertFalse((self.home/"cogpu-a100.card").exists())

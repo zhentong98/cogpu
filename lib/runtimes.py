@@ -39,7 +39,7 @@ def process_alive(pid):
     try:
         os.kill(pid, 0)
         return True
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):  # Every cogpu process belongs to this user.
         return False
 
 
@@ -81,9 +81,13 @@ def owner_alive(hub):
     except FileNotFoundError:
         # The owner is still starting, or comes from 0.1.0 or earlier.
         try:
-            return process_alive(int((hub/"pid").read_text()))
+            pid = int((hub/"pid").read_text())
         except ValueError:  # Power loss can leave the file empty.
             return False
+        if os.name == "nt" or not process_alive(pid):
+            return process_alive(pid)
+        shown = sp.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, stdin=sp.DEVNULL)
+        return shown.returncode != 0 or "python" in shown.stdout.lower()
 
 
 @contextmanager
@@ -92,6 +96,12 @@ def routing():
     BASE.mkdir(parents=True, exist_ok=True, mode=0o700)
     with exclusive(BASE/"routing.lock"):
         yield
+
+
+def wanted(request):
+    """The GPU that a window asks for. With --wait, cogpu asks only for the first tested one."""
+    gpu, wait = request.split()[:2]
+    return TESTED[0] if gpu == "auto" and wait == "yes" else gpu
 
 
 def pending(name):
@@ -105,7 +115,7 @@ def pending(name):
         if (hub/"hardware").exists():
             return (hub/"hardware").read_text().strip()
         if (hub/"request").exists():
-            return (hub/"request").read_text().split()[0]
+            return wanted((hub/"request").read_text())
         return "auto"
     except (OSError, ValueError, IndexError):
         return None
@@ -125,7 +135,17 @@ def tunnel(name, endpoint):
     return None
 
 
-def inventory():
+def reason(exc):
+    """The text to show for an error. Python's own timeout text is a command line."""
+    return "Colab 没有及时回应，请检查网络。" if isinstance(exc, sp.TimeoutExpired) else str(exc)
+
+
+def unnamed(listed):
+    """GPUs without a name on this computer: opened on Colab's website, or left by a request whose answer was lost."""
+    return {found[1]: found[2] for found in re.finditer(r"^\[\?\] (\S+) \| Hardware: (\S+)", listed, re.M) if found[2] in CARDS}
+
+
+def listing():
     try:
         result = sp.run(["colab","sessions"], capture_output=True, text=True, stdin=sp.DEVNULL, timeout=25)
     except sp.TimeoutExpired:
@@ -133,15 +153,20 @@ def inventory():
     text = result.stdout + "\n" + result.stderr
     if result.returncode or not ("No active sessions found on server." in text or " | Hardware: " in text):
         raise RuntimeError("无法核对会话，未申请或关闭显卡。请检查网络，运行 cogpu login 核对登录。")
+    return text
+
+
+def inventory(requests=True, text=None):
+    """Name the GPUs that Colab reports and, unless told otherwise, those that a window is still asking for."""
     cards = {}
-    for line in text.splitlines():
+    for line in (text or listing()).splitlines():
         match = re.match(r"^\[([^]]+)\] \S+ \| Hardware: (\S+)",line)
         if match and match[1] in NAMES:
             cards[match[1]] = match[2]
         elif any(line.startswith("["+name+"] ") for name in NAMES):
             raise RuntimeError("无法识别现有显卡，请先检查 colab sessions。")
     for name in NAMES:
-        if name not in cards:
+        if requests and name not in cards:
             card = pending(name)
             if card:
                 cards[name] = card
@@ -156,6 +181,8 @@ def select(cards, gpu, action="run", wait="no", all_cards=False):
         matches = [name for name in ordered if cards[name] == gpu]
         if len(matches)>1 and action == "stop":
             raise RuntimeError("同型号有多台机器，请用 colab sessions 核对名称后单独关闭。")
+        if action == "stop" and not matches and cards.get("cogpu") == "auto":
+            return ["cogpu"]  # It may get this GPU next.
         if matches or action != "run":
             return matches if action=="status" else matches[:1]
         name = "cogpu-"+gpu.lower()

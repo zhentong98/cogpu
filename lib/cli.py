@@ -128,7 +128,7 @@ def show_status(name, current):
     if not current:
         return
     tunnel = runtimes.tunnel(name, current[0])
-    if tunnel and (tunnel/"ssh-state").is_file():
+    if tunnel and (tunnel/"ssh-state").is_file() and runtimes.owner_alive(tunnel.parent):
         print((tunnel/"ssh-state").read_text().strip())
     try:
         identity, stamp, status = (runtimes.directory(name)/"save-status").read_text().strip().split(" ", 2)
@@ -138,20 +138,38 @@ def show_status(name, current):
         pass
 
 
+def requests_end(opt):
+    """Without Colab's answer, at least end the windows that would go on asking for this GPU."""
+    waiting = {name: card for name in runtimes.NAMES if (card := runtimes.pending(name))}
+    for name in runtimes.select(waiting, opt.gpu, "stop", all_cards=opt.all):
+        chats.use(name)
+        chats.stop()
+
+
 def manage(opt):
-    names = runtimes.select(runtimes.inventory(), opt.gpu, opt.action, all_cards=opt.all)
+    try:
+        listed = owner.retry(runtimes.listing) if opt.action == "stop" else runtimes.listing()
+    except RuntimeError:
+        if opt.action == "stop":
+            requests_end(opt)
+            raise RuntimeError("联系不上 Colab，没有确认关机，显卡可能还在计费。网络恢复后请再运行一次 cogpu --stop。") from None
+        raise
+    cards = runtimes.inventory(text=listed)
+    names = runtimes.select(cards, opt.gpu, opt.action, all_cards=opt.all)
     if opt.action == "monitor":
         if names:
             return monitor.main(names[0], opt.once)
         print(runtimes.NOTHING)
         return 0
     if not names:
-        print("off  "+runtimes.NOTHING)
+        print(f"没有 {opt.gpu} 在运行。开着的是 {'、'.join(cards.values())}。" if cards else "off  "+runtimes.NOTHING)
+    for endpoint, card in runtimes.unnamed(listed).items():
+        print(f"账号里还有一张不是 cogpu 管理的 {card}，可能正在计费。要关掉它请运行 colab stop -s {endpoint}。")
     failed = 0
     for name in names:
         # One GPU that cannot be checked must not keep the others running.
         try:
-            current = owner.state(name)
+            current = owner.retry(lambda: owner.state(name)) if opt.action == "stop" else owner.state(name)
             if current and opt.gpu not in ("auto", current[1]):
                 raise RuntimeError(f"显卡型号已变化，跳过 {name}")
             if opt.action == "status":
