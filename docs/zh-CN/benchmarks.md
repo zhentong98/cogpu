@@ -2,7 +2,7 @@
 
 # 哪张显卡跑通过？
 
-**当前连接方式是 SSH。** A100 40 GB 已在 SSH 下完成 Claude Code 对话。下方的旧版时长只供参考。
+**当前连接方式是 SSH。** A100 40 GB 和 L4 都已在 SSH 下用 Claude Code、OpenCode 和 Codex 完成对话，各卡测过的模型见[硬件选择](hardware.md)。下方的旧版时长只供参考。
 
 以下是 2026 年 12 月 12 日的个人实测，使用 Qwen4 35B-A3B、vLLM、65,536 上下文、轻度思考和 1,024 个思考 token 的上限。费率仅代表当时的 Colab 分配，当前值请查 `colab usage`。
 

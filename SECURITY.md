@@ -15,6 +15,8 @@ The launcher leaves each chat tool's permissions unchanged on a fresh install. O
 | Local checkout | Updates run directly from your checkout. Review diffs and installer changes |
 | SSH | A temporary identity and session header protect the loopback gateway. The first connection trusts the runtime host key |
 | Remote VM | The chat tool can include system prompts, tools, project instructions and file contents even in a short request |
+| Control page | `cogpu web` listens only on this computer. Anyone who can use this computer and has the address from your terminal can start billing and open OpenCode in your folder. Do not share the address |
+| Hugging Face | `cogpu check` and `--model OWNER/NAME` look the model up from your computer without an account. Hugging Face sees the model name and your IP address |
 | Google Drive | Optional mounting may grant the runtime access to unrelated files. Check the account and requested permissions |
 | Logs | CLI history, terminal scrollback, chat sessions and VM output may outlive the launcher |
 

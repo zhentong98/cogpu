@@ -16,9 +16,9 @@
 
 | 网页选项 | 代表硬件 | 架构 | 单卡显存 | 峰值显存带宽 | 适合当前项目的用法 |
 | --- | --- | --- | --- | ---: | --- |
-| A100 | A100 40 GB | Ampere | 40 GB HBM2 | 约 1,600 GB/s | 首选实测配置，`cogpu --gpu A100 --wait` |
+| A100 | A100 40 GB | Ampere | 40 GB HBM2 | 约 1,600 GB/s | 首选，`cogpu --gpu A100 --wait`。Qwen4 已用 Claude Code、OpenCode 和 Codex 实测 |
 | A100 | A100 80 GB | Ampere | 80 GB HBM2e | 约 1,900 GB/s | 另一种硬件规格；命令无法指定容量，也未实测该版 |
-| L4 | L4 | Ada Lovelace | 24 GB GDDR6 | 300 GB/s | 用量较低，`cogpu --gpu L4`。实测最多借用 5 GiB 系统内存 |
+| L4 | L4 | Ada Lovelace | 24 GB GDDR6 | 300 GB/s | 用量较低，`cogpu --gpu L4`。Qwen4 已用 Claude Code 实测，最多借用 5 GiB 系统内存。另外[三个模型](usage.md#其他模型)已用三种工具实测 |
 | G4 | RTX PRO 6000 Server Edition | Blackwell | 96 GB GDDR7 | 1,597 GB/s | 显存较大，`cogpu --gpu G4 --wait`。尚无本项目推理结果 |
 | H100 | H100 80 GB | Hopper | 80 GB HBM3 | 3,350 GB/s | `cogpu --gpu H100`。若网页灰显，检查账号权益和可选型号 |
 | T4 | Tesla T4 | Turing | 16 GB GDDR6 | 320 GB/s | 原版 Qwen4 推理组件需要 BF16。FP16 启动测试失败，已从候选中移除 |

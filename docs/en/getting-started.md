@@ -54,7 +54,7 @@ claude --version
 colab usage
 ```
 
-Look for `--proxy-mode` and `--identity`. Sign in through Google's own prompt. Never paste login codes into issues. Review the [Colab FAQ](https://research.google.com/colaboratory/faq.html) for remote-access restrictions and plan eligibility.
+If you use OpenCode or Codex, check `opencode` or `codex` instead of `claude`. Look for `--proxy-mode` and `--identity`. Sign in through Google's own prompt. Never paste login codes into issues. Review the [Colab FAQ](https://research.google.com/colaboratory/faq.html) for remote-access restrictions and plan eligibility.
 
 ## macOS and Linux · Choose one installation method
 

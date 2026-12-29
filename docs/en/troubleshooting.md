@@ -11,12 +11,33 @@
 | --- | --- | --- |
 | Windows command missing | `Get-Command cogpu.cmd -All` | Reopen PowerShell and check that the directory from `npm.cmd prefix -g` is on PATH |
 | Windows dependency missing | `cogpu.cmd doctor` | Run `cogpu.cmd setup`, reopen PowerShell and run `cogpu.cmd login` |
-| macOS command missing | `type -a cogpu` | Open a new zsh terminal or check the PATH entry |
-| macOS source checkout missing | Verify the original directory is mounted | Rerun `./install.sh` from its new location |
-| Login failed | Windows `cogpu.cmd login` or macOS `colab usage` | Follow Google's sign-in flow |
+| macOS or Linux command missing | `type -a cogpu` | Open a new terminal or check the PATH entry |
+| Source checkout missing | Verify the original directory is mounted | Rerun `./install.sh` from its new location |
+| Login failed | Windows `cogpu.cmd login`, macOS or Linux `colab usage` | Follow Google's sign-in flow |
 | Allocation returned 503 | Check existing assignments and account setup | Wait or request a different GPU. A 503 does not prove a specific cause |
-| Model mismatch | Check which model the original window runs | Use `--normal` or `--atomic` with the matching GPU |
+| Another window uses a different model | The message names that model | Join with the command it shows, or leave every chat and [change the model](usage.md#change-the-model-on-the-same-gpu) |
 | SSH connection lost | `colab ssh --help` and `cogpu --status` | Check the CLI version and runtime identity. Keep host verification enabled |
+
+## Chat tools and the control page
+
+| Symptom | Cause | Next step |
+| --- | --- | --- |
+| `claude` is reported missing, but you use another tool | `cogpu` alone opens Claude Code | Run `cogpu opencode` or `cogpu codex` |
+| Codex warns about missing model metadata | Codex does not know this model | Ignore the warning |
+| OpenCode runs commands without asking | This is its default | Start it with `cogpu opencode --safe` |
+| The page says to open the full address | The address has no key, or the browser lost its cookie | Open the whole address that `cogpu web` printed |
+| The page stopped responding | Its terminal was closed | Run `cogpu web` again. The GPU stays on for 15 minutes |
+| The page says that OpenCode is too old | The page needs OpenCode 2 or later | Run `opencode upgrade`, then `cogpu web` again |
+| The GPU went off while the page was open | The model wrote nothing for 30 minutes | Turn it on again |
+
+## Choosing or changing a model
+
+| Symptom | Cause | Next step |
+| --- | --- | --- |
+| `cogpu check` refuses a model | It needs a login, is not GGUF, or supports less than 64K of context | Use a version that the message suggests, or another public GGUF model |
+| Answers are slow and the check said **Tight** | Some layers run on the CPU | Pick a smaller version, or use an A100 |
+| gpt-oss still ends with an error | cogpu already tried five times | Send the message again or use another model |
+| The GPU was released during a model change | The change failed, or was cancelled after the first 5 seconds | Start cogpu again. It requests a new GPU |
 
 ## Connection refused or SSH 429
 
