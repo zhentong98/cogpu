@@ -23,8 +23,20 @@ def find(name):
     return shutil.which(name + ".exe") or (shutil.which(name + ".cmd") if name in AGENTS else None)
 
 
+def resume(name, args):
+    """Translate --resume [ID], which only Claude Code knows."""
+    if name == "claude" or "--resume" not in args:
+        return args
+    at = args.index("--resume")
+    chosen = args[at+1:at+2] if args[at+1:at+2] and not args[at+1].startswith("-") else []
+    rest = [*args[:at], *args[at+1+len(chosen):]]
+    if name == "codex":
+        return ["resume", *chosen, *rest]
+    return [*(["--session", *chosen] if chosen else ["--continue"]), *rest]
+
+
 def command(name, url, key, model, limit, mode, args):
-    agent = AGENTS[name]
+    agent, args = AGENTS[name], resume(name, list(args))
     return agent.launch(url, key, model, limit, mode, agent.permissions.get(mode, []), args)
 
 
@@ -63,7 +75,7 @@ def codex(url, key, model, limit, mode, flags, args):
 
 
 AGENTS = {
-    "claude": Agent("Claude Code", "winget install Anthropic.ClaudeCode" if WINDOWS else "https://code.claude.com/docs/en/setup",
+    "claude": Agent("Claude Code", "https://code.claude.com/docs/en/setup",
                      {"on": ["--dangerously-skip-permissions"], "off": ["--permission-mode", "manual"]},
                      ("--permission-mode", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions"),
                      claude),

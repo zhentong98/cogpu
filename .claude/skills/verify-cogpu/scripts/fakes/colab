@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Offline stand-in for the Google Colab CLI. State lives in $COGPU_FAKE."""
-import json, os, sys
+import json, os, sys, time
 from pathlib import Path
 
 root = Path(os.environ["COGPU_FAKE"])
@@ -26,7 +26,7 @@ def fault(name):
 
 def line(card):
     name = card.name[5:]
-    return f"[{name}] fake-{name} | Hardware: {card.read_text()} | Status: IDLE"
+    return f"[{'?' if name.startswith('lost') else name}] fake-{name} | Hardware: {card.read_text()} | Status: IDLE"
 
 
 def option(name):
@@ -37,6 +37,9 @@ if op == "ssh":
     print("--proxy-mode --identity")
 elif op == "sessions":
     log(op=op)
+    broken = fault("sessions")
+    if broken:
+        sys.exit(broken)
     cards = sorted(root.glob("card-*"))
     print("\n".join(map(line, cards)) if cards else "No active sessions found on server.")
 elif op == "status":
@@ -50,10 +53,14 @@ elif op == "status":
     print(line(card))
 elif op == "new":
     log(op=op, name=option("-s"), gpu=option("--gpu"))
+    time.sleep(float(os.environ.get("COGPU_FAKE_SLOW", 0)))
     broken = fault("new")
     if broken == "lost reply":
         # The GPU was assigned, but the answer never reached the computer.
         (root / ("card-" + option("-s"))).write_text(option("--gpu"))
+    elif broken and "timed out" in broken:
+        # The same, before Colab's tool could save the name.
+        (root / "card-lost").write_text(option("--gpu"))
     if broken:
         sys.exit(broken)
     (root / ("card-" + option("-s"))).write_text(option("--gpu"))
@@ -80,8 +87,11 @@ elif op == "drivemount":
     print("Credentials propagated. Resuming mount...\nMounted at /content/drive")
 elif op == "stop":
     log(op=op, name=option("-s"))
-    (root / ("card-" + option("-s"))).unlink(missing_ok=True)
+    (root / ("card-" + option("-s").removeprefix("fake-"))).unlink(missing_ok=True)
 elif op == "usage":
-    print("Current balance: 100\nUsage rate: 0\nActive assignments: 0")
+    cards = [card.read_text() for card in root.glob("card-*")]
+    rate = sum({"A100": 9.59, "L4": 2.73}.get(card, 5) for card in cards)
+    balance = root / "balance"
+    print(f"Current balance: {balance.read_text() if balance.exists() else 100}\nUsage rate: {rate}\nActive assignments: {len(cards)}")
 else:
     sys.exit(3)

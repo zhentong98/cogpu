@@ -17,6 +17,7 @@
 !/lib/metrics.py
 !/lib/models.py
 !/lib/web.py
+!/lib/words.py
 !/lib/web.html
 !/lib/monitor.py
 !/lib/chats.py
@@ -34,6 +35,8 @@
 !/.gitattributes
 !/bin/cli.cjs
 !/bin/help.txt
+!/bin/help.zh-CN.txt
+!/bin/gpu.zh-CN.txt
 !/bin/gpu.txt
 !/tests/windows.test.cjs
 !/lib/cli.py
@@ -47,6 +50,7 @@
 !/docs/assets/
 !/docs/assets/cogpu.svg
 !/docs/assets/preview.gif
+!/docs/assets/preview.zh-CN.gif
 !/docs/assets/social.png
 !/AGENTS.md
 !/GLOSSARY.md

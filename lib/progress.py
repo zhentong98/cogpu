@@ -10,6 +10,11 @@ import threading
 import time
 import unicodedata
 
+if __package__:
+    from . import words
+else:
+    import words
+
 
 def clock(seconds):
     minutes, seconds = divmod(max(0, int(seconds)), 60)
@@ -109,7 +114,8 @@ class Progress:
             if self.retry:
                 retry, deadline = self.retry
                 detail = f"{max(0, int(retry-now+.99))} 秒后再试 · 还可等 {clock(deadline-now)} · Ctrl+C 取消"
-            return [f"共 {self.elapsed()}  ·  这一步 {step}  ·  {self.phase}" + ("  "+detail if detail else "")]
+            taken = "" if self.retry else f"这一步 {step}  ·  "  # Keeps the line within 80 columns.
+            return [f"共 {self.elapsed()}  ·  {taken}{self.phase}" + ("  "+detail if detail else "")]
         filled = self.percent//5
         bar = "█"*filled + "░"*(20-filled)
         prefix = "已读取" if "云盘" in self.phase or "Google Drive" in self.phase else "已下载"
@@ -132,7 +138,7 @@ class Progress:
             self.drawn = False
 
     def draw(self):
-        rows = self.lines()
+        rows = [words.tell(row) for row in self.lines()]
         if not self.live:
             print("  ".join(rows), file=self.stream, flush=True)
             return

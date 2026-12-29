@@ -2,6 +2,8 @@
 import re
 import subprocess
 import sys
+import threading
+import time
 
 PROMPT = b"Press Enter after you have granted access..."
 
@@ -32,8 +34,16 @@ def translate(stream, emit):
             break
 
 
-def mount(name):
+def mount(name, active=lambda: True):
+    """Ask in this terminal. Give up when nobody needs the answer any more."""
     with subprocess.Popen(["colab", "drivemount", "-s", name, "/content/drive"],
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
-        translate(child.stdout, lambda line: print(line, file=sys.stderr, flush=True))
-        return child.wait()
+        reader = threading.Thread(target=translate, daemon=True,
+                                  args=(child.stdout, lambda line: print(line, file=sys.stderr, flush=True)))
+        reader.start()
+        while child.poll() is None:
+            if not active():
+                child.kill()
+            time.sleep(.2)
+        reader.join(5)
+        return child.returncode

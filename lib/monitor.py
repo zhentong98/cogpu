@@ -20,8 +20,6 @@ else:
     import runtimes
 
 SESSION = "cogpu"
-NOTHING = "当前没有 cogpu 会话。监控不会申请显卡。"
-
 
 def field(text, key):
     found = re.search(key + r":\s*([0-9,.]+)", text)
@@ -104,7 +102,7 @@ def session():
         return None
     match = re.search(rf"^\[{re.escape(SESSION)}\] (\S+) ", result.stdout, re.M)
     if result.returncode or not match:
-        raise RuntimeError("无法确认会话，请检查网络和 colab usage。")
+        raise RuntimeError("无法确认会话，请检查网络，运行 cogpu login 核对登录。")
     return match[1]
 
 
@@ -250,6 +248,6 @@ def main(name, once):
             if expected is not None:
                 monitor(expected, once)
                 return
-        print(NOTHING)
+        print(runtimes.NOTHING)
     except KeyboardInterrupt:
         print("\n已退出监控。未关闭 Colab 会话。", file=sys.stderr)

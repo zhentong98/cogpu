@@ -4,101 +4,81 @@
 
 # cogpu
 
-**Use Claude Code, OpenCode or Codex on your computer. Run Qwen4 and other open models on Google Colab. No local GPU required.**
+**Turn on a Google Colab GPU with one switch, then chat and code with Qwen4 and other open models on your own computer. No local GPU required.**
 
 [![npm](https://img.shields.io/npm/v/%40chentong98%2Fcogpu?color=cb3837)](https://www.npmjs.com/package/@chentong98/cogpu) &nbsp; [![CI](https://github.com/zhentong98/cogpu/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/zhentong98/cogpu/actions/workflows/test.yml) &nbsp; [![MIT](https://img.shields.io/badge/license-MIT-2563eb)](LICENSE) &nbsp; ![Windows](https://img.shields.io/badge/Windows-experimental-0078d4) &nbsp; ![macOS](https://img.shields.io/badge/macOS-supported-555) &nbsp; ![Linux](https://img.shields.io/badge/Linux-supported-555)
 
-[Quick start](#quick-start) · [GPU choices](docs/en/hardware.md) · [Documentation](#documentation) · [简体中文](README.zh-CN.md)
+[Quick start](#quick-start) · [What it costs](#what-it-costs) · [In the terminal](#in-the-terminal) · [Documentation](#documentation) · [简体中文](README.zh-CN.md)
 
-Running a model requires an eligible paid Colab plan with compute units. The two commands below check local dependencies and list supported GPUs without requesting one.
+<img src="https://raw.githubusercontent.com/zhentong98/cogpu/main/docs/assets/preview.gif" width="800" alt="The control page. cogpu web opens it, one click turns on an A100, the model downloads, a chat opens in OpenCode, and one click turns the GPU off">
 
-<img src="https://raw.githubusercontent.com/zhentong98/cogpu/main/docs/assets/preview.gif" width="800" alt="Local demo of cogpu doctor checking dependencies and cogpu --gpu listing GPU options">
+Recorded with a stand-in GPU, with the waiting cut short. A real start usually takes 10 to 20 minutes.
 
 </div>
 
-**macOS · Linux · native Windows (experimental).** cogpu requests a GPU, starts the model server and connects your local Claude Code, OpenCode or Codex session over SSH. The command help is in English. Most runtime messages are in Chinese. Both English and Chinese guides are available. This independent project uses third-party model builds.
+cogpu rents a GPU from your own Google Colab account, starts an open model on it and connects it to a chat on your computer. Use the page above, or stay in the terminal with Claude Code, OpenCode or Codex. Everything is in English or Chinese, whichever you choose. This is an independent project, not a Google product.
 
 ## Before you start
 
-- On macOS or Linux install Git, Bash, Python 3.12+, OpenSSH, the [Google Colab CLI](https://github.com/googlecolab/google-colab-cli) and one of [Claude Code](https://code.claude.com/docs/en/setup), [OpenCode](https://opencode.ai/docs) or [Codex](https://developers.openai.com/codex/cli). On Windows, follow the PowerShell steps below. The source installer adds `~/bin` to your PATH in `.zshrc`, or `.bashrc` if your shell is Bash. The npm option also needs Node.js and npm.
-- Review [Colab resource restrictions](https://research.google.com/colaboratory/faq.html). Free runtimes restrict remote control. Use an eligible paid plan with a positive compute-unit balance. Availability varies.
-- **Billing starts when a GPU is allocated.** Downloads, startup and idle time count. After the last chat exits, the GPU stays allocated for 15 minutes, or up to 40 minutes during a Drive upload. Check shutdown even after an error.
-- Start in an empty folder. Your code, credentials and other context may be exposed to the runtime if the chat tool reads them. Do not use a project whose contents must stay local.
+- **A paid Colab plan with compute units.** [Buy units or see prices](https://colab.research.google.com/signup). Google restricts remote control on [free runtimes](https://research.google.com/colaboratory/faq.html).
+- **If you have never used Colab**, open [colab.research.google.com](https://colab.research.google.com) once and accept its terms. Until then Google never gives you a GPU.
+- **[Node.js](https://nodejs.org) and [Python](https://www.python.org/downloads/)** 3.9 or later. Windows needs Python 3.13.
 
 ## Quick start
 
-### Native Windows (experimental)
-
-Install Node.js, Python 3.13 and Windows OpenSSH Client. Open PowerShell and install the npm package. WSL is optional.
-
-```powershell
-npm.cmd install -g @chentong98/cogpu
-cogpu.cmd setup
-cogpu.cmd doctor
-cogpu.cmd login
-cogpu.cmd --status
-```
-
-A missing Colab CLI or chat tool blocks allocation. Setup asks before each install. Doctor checks local tools. Login checks usage through Google authorization. See the [Windows guide](docs/en/getting-started.md#windows). The following installation steps are for macOS and Linux.
-
-### macOS and Linux · Install with npm
-
-Install the public npm package with Node.js and npm. The command is `cogpu`.
-
 ```sh
 npm install -g @chentong98/cogpu
-cogpu --version
-cogpu --help
+cogpu setup
+cogpu web
 ```
 
-To install the development version directly from GitHub instead, use `npm install -g github:zhentong98/cogpu`. Both methods install the launcher and its Python modules. You still need the Colab CLI, a chat tool and Python 3.12+. No GPU is requested at install time. If you already installed from source, use `type -a cogpu` to check which copy your shell finds first.
+1. `cogpu setup` installs what is missing, asks before each step and signs you in to Google.
+2. `cogpu web` opens the page in your browser. Run it in the folder that you want to work in, and keep the terminal open.
+3. Pick an A100 or L4 and press **Turn on**. When it is ready, press **Start chatting**.
+4. Press **Turn off** when you are done.
 
-### macOS and Linux · Install from source
+None of these commands rents a GPU. Only **Turn on** does. If the installation fails or a command is not found, see [installation](docs/en/getting-started.md).
 
-Keep the checkout in place. The launcher in `~/bin` points to it.
+**Windows** support is experimental, and Google does not officially support its Colab CLI there. In PowerShell, write `npm.cmd` and `cogpu.cmd` instead of `npm` and `cogpu`. WSL is optional. See the [Windows guide](docs/en/getting-started.md#windows).
 
-```sh
-git clone https://github.com/zhentong98/cogpu.git
-cd cogpu
-./install.sh
-export PATH="$HOME/bin:$PATH"
-cogpu --help
-colab usage
-cogpu --status
-```
-
-Sign in to Google when the Colab CLI prompts you. The checks above do not request a GPU.
-
-### Personal defaults
-
-Run `cogpu settings` to choose a model, context size, permission mode and GPU wait limit without starting a GPU. Press **S** to save, **Q** to discard or **R** then **S** to reset. Run `cogpu config` to see the saved values.
-
-| Setting | Fresh install | One chat only |
-| --- | --- | --- |
-| Model | Normal (vLLM) | `--atomic`, `--normal` or `--model OWNER/NAME` |
-| Context | Auto | `--context 128k` with AtomicChat on A100 |
-| YOLO | Off | `--bypass` or `--safe` |
-| GPU wait limit | 60 minutes when waiting | `--wait 90` |
+## What it costs
 
 > [!WARNING]
-> YOLO lets the chat tool run commands and change files on your computer without most prompts. Only use it in an isolated environment. See [settings and overrides](docs/en/usage.md#personal-defaults).
+> **Billing starts when you get a GPU.** Setup, download and idle time count too. An A100 used about 9.6 units per hour and an L4 about 2.7 when we measured them.
 
-### First chat
+The page shows your balance, the hourly rate and how long the balance lasts. It turns the GPU off after 30 minutes without a chat. If you close the terminal, the GPU stays on for 15 more minutes, or up to 40 while it saves to Google Drive.
 
-The next command can spend compute units. It waits for an A100, downloads about 45.5 GB into the runtime and opens Claude Code. Try a short greeting.
+cogpu cannot guarantee shutdown after a network failure. Check with `cogpu status`, or look at your sessions in Colab.
+
+Your messages, and the files that the chat tool reads, go to the GPU that you rent from Google. Do not use a project whose contents must stay on your computer. See [security](SECURITY.md).
+
+## In the terminal
+
+`cogpu` alone chats in [Claude Code](https://code.claude.com/docs/en/setup). It reuses your GPU, or requests an A100 and then an L4.
 
 ```sh
-cd "$(mktemp -d)" && cogpu --gpu A100 --wait
+cogpu --wait
 ```
 
-Enter `/exit` in Claude Code and wait for the launcher to finish disconnecting. To release the GPU immediately, run these commands in your terminal.
+Enter `/exit` to leave. The GPU stays on for 15 minutes in case you come back. To turn it off at once, run `cogpu --stop`, then check with `cogpu status`.
 
-```sh
-cogpu --stop --gpu A100
-cogpu --status
-```
+| Command | What it does |
+| --- | --- |
+| `cogpu opencode`, `cogpu codex` | Chat in [OpenCode](https://opencode.ai/docs) or [Codex](https://developers.openai.com/codex/cli) instead |
+| `cogpu --wait` | Wait for an A100, up to 60 minutes by default |
+| `cogpu --gpu L4 --wait` | Wait for an L4. An A100 that is already on stays on, and each GPU bills separately |
+| `cogpu --resume` | Continue an earlier conversation in the same folder |
+| `cogpu status` | Show your GPUs and account usage |
+| `cogpu --monitor` | Show load and speed |
+| `cogpu --stop --all` | Turn off every cogpu GPU, ending uploads and chats |
+| `cogpu settings` | Choose the default model, context, permissions, waiting limit and language |
+| `cogpu config language zh` | Switch the terminal and the page to Chinese |
+| `cogpu --help` | List every option |
 
-Check `colab sessions` if the account still shows active assignments. The launcher cannot guarantee shutdown after network failures.
+Several chats can share one GPU and model. Options, Google Drive caching and permissions are in [commands and costs](docs/en/usage.md).
+
+> [!WARNING]
+> With YOLO on, the chat tool runs commands and changes files on your computer without most prompts. It is off by default. Only use it in an isolated environment.
 
 ## Choose a model
 
@@ -117,25 +97,13 @@ Check `colab sessions` if the account still shows active assignments. The launch
 
 A new A100 running AtomicChat defaults to **256K per chat** with two slots. Other configurations use 64K. See [context sizes and local defaults](docs/en/usage.md#model-and-context). To resume a conversation, return to its project directory and add `--resume` to the command for the model you want. Use `/rewind` to shorten an oversized conversation before retrying `/compact`. A single long tool result can still overflow the window.
 
-## Common commands
+To [change the model](docs/en/usage.md#change-the-model-on-the-same-gpu) without waiting for a GPU again, leave every chat and start cogpu with another model within 15 minutes.
 
-| Command | Behavior |
-| --- | --- |
-| `cogpu` | Reuse the current GPU, or request an A100 and then an L4 |
-| `cogpu --gpu` | List GPU options locally |
-| `cogpu opencode`, `cogpu codex` | Chat in OpenCode or Codex instead of Claude Code |
-| `cogpu web` | Open a local page to turn a GPU on or off, see costs and chat in OpenCode |
-| `cogpu --wait` | Wait for an A100, up to 60 minutes by default |
-| `cogpu --drive` | Opt into Google Drive caching on a new runtime |
-| `cogpu config wait 90` | Save a 90-minute limit for future `--wait` requests |
-| `cogpu --gpu L4 --wait` | Wait for an L4 while keeping an existing A100. Each GPU bills separately |
-| `cogpu --monitor --gpu A100` | Show load and aggregate throughput |
-| `cogpu --status` | List managed GPUs and account usage |
-| `cogpu --stop --all` | Stop all managed runtimes, interrupting uploads and chats |
-
-Multiple chats can share one model. To [change the model](docs/en/usage.md#change-the-model-on-the-same-gpu) without waiting for a GPU again, leave every chat and start cogpu with another model within 15 minutes. A different GPU can run a different model. Reserve the names `cogpu`, `cogpu-a100`, `cogpu-g4`, `cogpu-h100` and `cogpu-l4` for this tool. It manages and can terminate sessions with these names.
+## What has been tested
 
 A100 and L4 have completed Claude Code conversations from macOS. OpenCode, Codex and the control page have run Qwen4 on an A100. The three other listed models have run on an L4 in all three tools. Changing the model twice on one GPU has worked on an L4. Linux and Windows are tested with stand-ins for Google and the GPU. G4, H100, simultaneous live GPUs and cross-runtime Drive restores still need validation. CI uses local fixtures and does not allocate GPUs.
+
+Keep the session names `cogpu`, `cogpu-a100`, `cogpu-g4`, `cogpu-h100` and `cogpu-l4` for this tool. It manages and can terminate sessions with these names.
 
 ## Documentation
 

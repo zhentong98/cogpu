@@ -159,7 +159,7 @@ class User:
         self.home, self.fake = work / name / "new user", work / name / "fake"
         self.home.mkdir(parents=True)
         self.fake.mkdir()
-        self.env = dict(os.environ, USERPROFILE=str(self.home), HOME=str(self.home), COGPU_FAKE=str(self.fake),
+        self.env = dict(os.environ, COGPU_LANGUAGE="zh", USERPROFILE=str(self.home), HOME=str(self.home), COGPU_FAKE=str(self.fake),
                         LOCALAPPDATA=str(self.home / "AppData/Local"), APPDATA=str(self.home / "AppData/Roaming"),
                         COGPU_PYTHON=str(work / "venv/Scripts/python.exe"), PYTHONUTF8="1",
                         PATH=os.pathsep.join(map(str, (work / "prefix", work / "tools", Path(shutil.which("node")).parent,
@@ -438,11 +438,11 @@ def setup(evidence):
                     paths.append(os.path.expandvars(winreg.QueryValueEx(handle, "Path")[0]))
                 except FileNotFoundError:
                     pass
-        console = Console(dict(os.environ, PATH=os.pathsep.join(paths)), work)
+        console = Console(dict(os.environ, COGPU_LANGUAGE="en", PATH=os.pathsep.join(paths)), work)
         console.run(command)
         for question in answers:
             if wait(lambda: question in console.text or console.prompt(), seconds) and question in console.text:
-                console.send("y\r")
+                console.send("\x03" if question == "authorization code" else "y\r")  # Never sign in from a check.
         wait(console.prompt, seconds)
         code = console.prompt()
         console.close()
@@ -452,12 +452,12 @@ def setup(evidence):
 
     code, text = session("cogpu.cmd doctor", (), 60)
     checks.append(("doctor-before", code == "1" and "No GPU requested" in text, f"exit {code}, lists what is missing"))
-    code, text = session("cogpu.cmd setup", ("Install google-colab-cli", "Install Claude Code", "Do you agree"), 200)
-    checks.append(("setup", code == "0", f"exit {code} after answering y to every question, the winget terms included"))
+    code, text = session("cogpu.cmd setup", ("Install Google's Colab CLI", "Install OpenCode", "authorization code"), 200)
+    checks.append(("setup", "authorization code" in text, "installs both tools after a y, then reaches Google's sign-in"))
     code, text = session("cogpu.cmd doctor", (), 90)
     checks.append(("doctor-after", code == "0" and "Local checks passed" in text, f"exit {code} in a new PowerShell window"))
-    code, text = session("cogpu.cmd setup", (), 90)
-    checks.append(("setup-again", code == "0" and "[y/N]" not in text, f"exit {code}, asks for nothing"))
+    code, text = session("cogpu.cmd setup", ("authorization code",), 90)
+    checks.append(("setup-again", "authorization code" in text and "[y/N]" not in text, "installs nothing twice"))
     return checks
 
 

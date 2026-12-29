@@ -71,10 +71,10 @@ case "$1" in
 esac
 """)
             stub.chmod(0o755)
-            env = dict(os.environ, HOME=folder, PATH=folder + ":" + os.environ["PATH"])
+            env = dict(os.environ, COGPU_LANGUAGE="zh", HOME=folder, PATH=folder + ":" + os.environ["PATH"])
             cmd = [str(ROOT/"bin/cogpu"), "--monitor"]
             result = sp.run(cmd, env=env, timeout=5, capture_output=True, text=True)
-            self.assertIn("没有 cogpu 会话", result.stdout)
+            self.assertIn("没有 cogpu 的显卡", result.stdout)
             self.assertNotEqual(sp.run(cmd + ["--stop"], env=env, capture_output=True).returncode, 0)
             (home/"active").touch()
             proc = sp.Popen(cmd, env=env, stdout=sp.PIPE, stderr=sp.PIPE, text=True)

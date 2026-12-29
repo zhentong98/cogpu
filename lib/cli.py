@@ -1,7 +1,9 @@
 """The cogpu command on every platform. Only the code under remote/ runs on Colab."""
 import argparse
+import difflib
 import json
 from pathlib import Path
+import re
 import subprocess as sp
 import sys
 
@@ -13,14 +15,36 @@ import monitor
 import owner
 import preferences
 import runtimes
+import words
 
 ROOT = Path(__file__).resolve().parents[1]
 FAILURES = (RuntimeError, ValueError, OSError, sp.SubprocessError)
+COMMANDS = ("status", "stop", "monitor", "settings", "config", "doctor", "setup", "login", "check", "web", "help", "version",
+            *agents.AGENTS)
+
+
+def refuse_typos(extra, known):
+    """A mistyped option would rent a GPU before the chat tool sees it."""
+    for place, word in enumerate(extra):
+        name = word.split("=")[0]
+        meant = "--version" if word in ("-v", "-V") else None
+        if name.startswith("--"):
+            meant = next(iter(difflib.get_close_matches(name, [item for item in known if item[2] == name[2:3]], 1, .8)), None)
+        elif place == 0 and word in COMMANDS:
+            raise ValueError(f"{word} 要紧跟在 cogpu 后面。没有申请显卡。要原样传给聊天工具，请写在 -- 后面。")
+        if meant:
+            raise ValueError(f"无法识别 {word}，是不是要用 {meant}？没有申请显卡。要原样传给聊天工具，请写在 -- 后面。")
 
 
 def options(argv, agent="claude"):
     parser = argparse.ArgumentParser(prog="cogpu", allow_abbrev=False, add_help=False)
-    parser.error = lambda message: sys.exit("cogpu: " + message)
+
+    def refuse(message):
+        for pattern, reply in ((r"argument (\S+?)(?:/\S+)?: expected one argument", r"\1 后面要跟一个值"),
+                               (r"argument (\S+?)(?:/\S+)?: not allowed with argument ([^\s/]+)(?:/\S+)?", r"\1 不能和 \2 一起用")):
+            message = re.sub(pattern, reply, message)
+        sys.exit("cogpu: " + message)
+    parser.error = refuse
     action = parser.add_mutually_exclusive_group()
     for name in ("stop", "status", "monitor"):
         action.add_argument("--"+name, dest="action", action="store_const", const=name)
@@ -42,7 +66,9 @@ def options(argv, agent="claude"):
     permission.add_argument("--safe", "--no-bypass", dest="mode", action="store_const", const="off")
     split = argv.index("--") if "--" in argv else len(argv)
     opt, extra = parser.parse_known_args(argv[:split])
+    refuse_typos(extra, [name for name in parser._option_string_actions if name.startswith("--")])
     opt.args = extra + argv[split+1:]
+    opt.gpu = opt.gpu if opt.gpu == "auto" else opt.gpu.upper()
     if opt.gpu not in ("auto", *runtimes.CARDS):
         parser.error("暂未开放 T4。请改用 --gpu L4 或 --wait。" if opt.gpu == "T4" else f"不支持的 GPU {opt.gpu}")
     if opt.backend is not None:
@@ -55,6 +81,8 @@ def options(argv, agent="claude"):
         parser.error("--normal、--atomic 和 --model 只能选一个模型")
     opt.model = opt.model and opt.model[0]
     if opt.action != "chat":
+        if opt.args and opt.args[0].upper() in runtimes.CARDS:
+            parser.error(f"请用 cogpu --{opt.action} --gpu {opt.args[0].upper()}")
         refused = {"status": [], "stop": [opt.args or None, opt.wait, opt.model],
                    "monitor": [opt.args or None, opt.wait, opt.drive]}[opt.action]
         if any(value is not None for value in (opt.context, opt.mode, *refused)):
@@ -85,7 +113,7 @@ def options(argv, agent="claude"):
     if not native and opt.mode is None and saved["bypass"] == "on":
         opt.mode = "on"
     if opt.mode == "on":
-        print(preferences.WARNING, file=sys.stderr)
+        print(preferences.warning(), file=sys.stderr)
     return opt
 
 
@@ -99,8 +127,9 @@ def use_model(opt):
         raise RuntimeError(f"{opt.model} 有 {spec['size']/1e9:.1f} GB，{'、'.join(cards)} 装不下。请换一个更小的版本。")
     if opt.gpu == "auto" and len(usable) < len(cards):
         opt.gpu, = usable
-    warning = "未经测试，可能无法正常聊天或改文件。" if models.untested(opt.model) else ""
-    print(f"{opt.model} {warning}下载 {spec['size']/1e9:.1f} GB。", file=sys.stderr)
+    size = f"{spec['size']/1e9:.1f}"
+    print(f"{opt.model} 未经测试，可能无法正常聊天或改文件。下载 {size} GB。" if models.untested(opt.model) else
+          f"{opt.model} 下载 {size} GB。", file=sys.stderr)
 
 
 def show_status(name, current):
@@ -108,7 +137,7 @@ def show_status(name, current):
     if not current:
         return
     tunnel = runtimes.tunnel(name, current[0])
-    if tunnel and (tunnel/"ssh-state").is_file():
+    if tunnel and (tunnel/"ssh-state").is_file() and runtimes.owner_alive(tunnel.parent):
         print((tunnel/"ssh-state").read_text().strip())
     try:
         identity, stamp, status = (runtimes.directory(name)/"save-status").read_text().strip().split(" ", 2)
@@ -118,20 +147,38 @@ def show_status(name, current):
         pass
 
 
+def requests_end(opt):
+    """Without Colab's answer, at least end the windows that would go on asking for this GPU."""
+    waiting = {name: card for name in runtimes.NAMES if (card := runtimes.pending(name))}
+    for name in runtimes.select(waiting, opt.gpu, "stop", all_cards=opt.all):
+        chats.use(name)
+        chats.stop()
+
+
 def manage(opt):
-    names = runtimes.select(runtimes.inventory(), opt.gpu, opt.action, all_cards=opt.all)
+    try:
+        listed = owner.retry(runtimes.listing) if opt.action == "stop" else runtimes.listing()
+    except RuntimeError:
+        if opt.action == "stop":
+            requests_end(opt)
+            raise RuntimeError("联系不上 Colab，没有确认关机，显卡可能还在计费。网络恢复后请再运行一次 cogpu --stop。") from None
+        raise
+    cards = runtimes.inventory(text=listed)
+    names = runtimes.select(cards, opt.gpu, opt.action, all_cards=opt.all)
     if opt.action == "monitor":
         if names:
             return monitor.main(names[0], opt.once)
-        print(monitor.NOTHING)
+        print(runtimes.NOTHING)
         return 0
     if not names:
-        print("off")
+        print(f"没有 {opt.gpu} 在运行。开着的是 {'、'.join(cards.values())}。" if cards else "off  "+runtimes.NOTHING)
+    for endpoint, card in runtimes.unnamed(listed).items():
+        print(f"账号里还有一张不是 cogpu 管理的 {card}，可能正在计费。要关掉它请运行 colab stop -s {endpoint}。")
     failed = 0
     for name in names:
         # One GPU that cannot be checked must not keep the others running.
         try:
-            current = owner.state(name)
+            current = owner.retry(lambda: owner.state(name)) if opt.action == "stop" else owner.state(name)
             if current and opt.gpu not in ("auto", current[1]):
                 raise RuntimeError(f"显卡型号已变化，跳过 {name}")
             if opt.action == "status":
@@ -148,7 +195,7 @@ def manage(opt):
     if opt.action == "status":
         sys.stdout.flush()
         if sp.call(["colab", "usage"], stdin=sp.DEVNULL):
-            raise RuntimeError("查询计算单位失败。请检查网络和登录，运行 colab usage 自行授权。")
+            raise RuntimeError("查询计算单位失败。请检查网络，运行 cogpu login 核对登录。")
     return failed
 
 
@@ -162,11 +209,11 @@ def settings(command, args):
     try:
         return preferences.main(args)
     except (EOFError, KeyboardInterrupt):
-        sys.exit("Cancelled · 已取消，未保存。")
+        sys.exit("已取消，未保存。")
 
 
 def show_help():
-    print((ROOT/"bin/help.txt").read_text(encoding="utf8"), end="")
+    print((ROOT/"bin"/words.say("help.zh-CN.txt", "help.txt")).read_text(encoding="utf8"), end="")
     try:
         preferences.main(["summary"])
     except (ValueError, OSError) as exc:
@@ -182,14 +229,9 @@ def main(argv):
     if command == "doctor":
         return doctor.doctor()
     if command in ("setup", "login"):
-        if not doctor.WINDOWS:
-            raise ValueError("Native Windows only. Run cogpu doctor or colab usage.")
         if len(argv) != 1:
             raise ValueError("请单独运行 setup 或 login")
-        if command == "setup":
-            return doctor.setup()
-        doctor.check()
-        return sp.call(["colab", "usage"])
+        return doctor.setup() if command == "setup" else doctor.login()
     if command == "check":
         if len(argv) != 2 or argv[1].startswith("-"):
             raise ValueError("请运行 cogpu check 作者/模型，例如 cogpu check unsloth/Qwen3.8-27B-GGUF")
@@ -199,7 +241,7 @@ def main(argv):
         opt = options(argv[1:], "opencode")
         if opt.args or opt.action != "chat":
             raise ValueError("cogpu web 只支持 --gpu、--model、--atomic、--normal、--wait、--drive、--safe 和 --bypass")
-        doctor.check(["opencode"])
+        doctor.ready(["opencode"])
         if models.custom(opt.model):
             use_model(opt)
         import web
@@ -209,7 +251,7 @@ def main(argv):
     if command in ("status", "monitor", "stop", "help", "version"):
         argv = ["--" + command, *argv[1:]]
     elif command and (not command.startswith("-") or command in ("-status", "--stats", "--stat", "--stauts")):
-        raise ValueError("Unknown command / 未知命令。请用 cogpu status 查看状态，或用 cogpu --help 查看帮助。"
+        raise ValueError("未知命令。请用 cogpu status 查看状态，或用 cogpu --help 查看帮助。"
                          "传入提示词请用 cogpu -- 提示词（可能计费）。")
     flags = argv[:argv.index("--")] if "--" in argv else argv
     for flag, value in zip(flags, [*flags[1:], "-"]):
@@ -219,7 +261,7 @@ def main(argv):
             print("cogpu " + json.loads((ROOT/"package.json").read_text(encoding="utf8"))["version"])
             return 0
         if flag == "--gpu=" or (flag == "--gpu" and (not value or value.startswith("-"))):
-            print((ROOT/"bin/gpu.txt").read_text(encoding="utf8"), end="")
+            print((ROOT/"bin"/words.say("gpu.zh-CN.txt", "gpu.txt")).read_text(encoding="utf8"), end="")
             return 0
         if flag in ("--settings", "--config"):
             raise ValueError("请单独运行 cogpu settings 或 cogpu config")
@@ -234,9 +276,10 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main(sys.argv[1:]))
-    except FAILURES as exc:
-        sys.exit(f"cogpu: {exc}")
-    except KeyboardInterrupt:
-        sys.exit(130)
+    with words.spoken():
+        try:
+            sys.exit(main(sys.argv[1:]))
+        except FAILURES as exc:
+            sys.exit(f"cogpu: {runtimes.reason(exc)}")
+        except KeyboardInterrupt:
+            sys.exit(130)

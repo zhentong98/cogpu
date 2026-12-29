@@ -58,7 +58,7 @@ class Box:
         if found and Path(found).parent != tools:
             raise SystemExit(f"Refusing to run: the real Colab CLI is reachable at {found}")
         self.env = dict(HOME=str(self.home), PATH=self.path, COGPU_FAKE=str(self.fake), TERM="xterm",
-                        LANG="C.UTF-8", PYTHONUTF8="1", PYTHONPATH=str(HERE / "fakes"), PYTHONDONTWRITEBYTECODE="1", COGPU_BROWSER="no", SHELL="/bin/zsh" if MAC else "/bin/bash",
+                        LANG="C.UTF-8", COGPU_LANGUAGE="zh", PYTHONUTF8="1", PYTHONPATH=str(HERE / "fakes"), PYTHONDONTWRITEBYTECODE="1", COGPU_BROWSER="no", SHELL="/bin/zsh" if MAC else "/bin/bash",
                         npm_config_prefix=str(self.prefix), npm_config_cache=str(self.root / "cache"))
 
     def save(self, label, command, code, out, err=""):
@@ -241,7 +241,7 @@ def first_run(new):
     results = [box.cogpu(*args) for args in (["--help"], ["--gpu"], ["config"], ["--version"])]
     yield "help-local", all(code == 0 for code, *_ in results), "help, GPU list, config and version need no dependencies"
     code, _, text = box.cogpu("doctor")
-    yield "doctor-missing", code == 1 and all(s in text for s in ("colab:", "claude:", "No GPU requested")), "names each missing tool"
+    yield "doctor-missing", code == 1 and all(s in text for s in ("colab:", "opencode:", "cogpu setup", "没有申请显卡")), "names each missing tool"
 
     box = new("no-claude", fakes=("colab", "ssh"))
     code, _, text = box.cogpu("--gpu", "L4")
@@ -249,9 +249,9 @@ def first_run(new):
 
     box = new("ready")
     code, _, text = box.cogpu("doctor")
-    yield "doctor-ready", code == 0 and "Local checks passed" in text, "passes with every tool present"
+    yield "doctor-ready", code == 0 and "本机检查通过" in text, "passes with every tool present"
     code, _, text = box.cogpu("stauts")
-    yield "typo", code == 1 and "Unknown command" in text, "a misspelled command is refused"
+    yield "typo", code == 1 and "未知命令" in text, "a misspelled command is refused"
     code, _, text = box.cogpu("status")
     yield "status-empty", code == 0 and "off" in text, "status works with no GPU"
     yield "local-commands-no-gpu", not box.events("new"), "none of these requested a GPU"
@@ -293,8 +293,24 @@ def chat(new):
     code, _, text = box.cogpu("doctor")
     yield "doctor-agents", code == 0 and "codex:" in text and "opencode:" in text, "passes without Claude Code when another agent is installed"
 
+
+def more_chats(new):
+    box = new("no-ps")
+    without_ps(box)
+    code, _, _ = box.cogpu("--gpu", "L4", "--", "-p", "hi", label="no-ps")
+    yield "chat-without-ps", not shutil.which("ps", path=box.env["PATH"]) and code == 0, "chats on a system without ps"
+
+    box = new("english")
+    box.fault("new", "HTTP 503 Service Unavailable")
+    commands = (["--help"], ["--gpu"], ["config"], ["doctor"], ["stauts"], ["check", "not-a-name"], ["--gpu", "A100", "--", "-p", "hi"],
+                ["--gpu", "L4", "--", "-p", "hi"], ["status"], ["--monitor", "--once"], ["--stop"])
+    said = [box.cogpu(*command, COGPU_LANGUAGE="en")[2] for command in commands]
+    mixed = [line for text in said for line in text.splitlines() if re.search("[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]", line)]
+    yield "english-only", all(said) and not mixed and len(box.events("launch")) == 1 and not box.cards(), f"no Chinese for an English user, from help to shutdown {mixed or ''}"
+
     box = new("named-model")
-    spec = {"model": "Org/Some-GGUF:Q8_0", "repo": "Org/Some-GGUF", "size": 30e9, "files": {}}
+    spec = {"model": "Org/Some-GGUF:Q8_0", "repo": "Org/Some-GGUF", "size": 30e9, "files": {},
+            "revision": "0" * 40, "weights": ["model.gguf"], "projector": None}
     saved = box.home / ".local/share/cogpu/models"
     saved.mkdir(parents=True)
     for name in ("org--some-gguf", "org--some-gguf--q8_0"):  # What cogpu check leaves behind
@@ -361,6 +377,22 @@ def waiting(new):
         requests = len(box.events("new"))
         yield "wait-" + name, bool(paused and owners and stopped) and requests == 1 and not box.cards(), f"{action} ends the request and leaves no GPU ({requests} request)"
 
+    lost = "[colab] Allocation request for A100 timed out."
+    box = new("cancel-lost")
+    box.fault("new", lost)
+    box.env["COGPU_FAKE_SLOW"] = "4"
+    terminal = Terminal(box, "--gpu", "A100", "--", "-p", "hi")
+    asked = terminal.until(lambda: box.events("new"))
+    time.sleep(1)
+    terminal.send("\x03")
+    code = terminal.finish()
+    yield "cancel-lost-answer", asked and code and box.cards() == ["lost"] and "colab stop -s" in terminal.text, "Ctrl+C during a request names the GPU that Google turned on anyway"
+    box = new("lost-check")
+    box.fault("new", lost)
+    box.fault("sessions", "ok", "ok", "Connection error")
+    code, _, text = box.cogpu("--gpu", "A100", "--", "-p", "hi", label="lost-check")
+    yield "lost-answer-unchecked", code == 1 and box.cards() == ["lost"] and "核对是否有显卡正在计费" in text, "a request that cogpu could not check ends with a warning about billing"
+
     for name in ("cancel-setup", "cancel-setup-close"):
         box = new(name)
         box.fault("poll", *["CC_PROGRESS=正在下载模型|10% 1.0/10.0 GB"] * 99)
@@ -399,26 +431,26 @@ def waiting(new):
 def settings(new):
     box = new("menu")
     terminal = Terminal(box, "settings")
-    terminal.until(lambda: "Select >" in terminal.text)
+    terminal.until(lambda: "选择 >" in terminal.text)
     terminal.send("1\n", "[2] atomic")
-    terminal.send("2\n", "Select >")
+    terminal.send("2\n", "选择 >")
     terminal.send("s\n")
     code = terminal.finish()
     _, shown, _ = box.cogpu("config")
     yield "menu-save", code == 0 and "AtomicChat" in shown, "the saved model shows in config"
     terminal = Terminal(box, "settings")
-    terminal.until(lambda: "Select >" in terminal.text)
+    terminal.until(lambda: "选择 >" in terminal.text)
     terminal.send("1\n", "[1] normal")
-    terminal.send("1\n", "Select >")
+    terminal.send("1\n", "选择 >")
     terminal.send("q\n")
     terminal.finish()
     yield "menu-discard", "AtomicChat" in box.cogpu("config")[1], "Q discards the draft"
     terminal = Terminal(box, "settings")
-    terminal.until(lambda: "Select >" in terminal.text)
+    terminal.until(lambda: "选择 >" in terminal.text)
     terminal.send("3\n", "[2] on")
-    terminal.send("2\n", "Select >")
-    terminal.send("s\n", "Type YOLO")
-    terminal.send("no\n", "Select >")
+    terminal.send("2\n", "选择 >")
+    terminal.send("s\n", "输入 YOLO")
+    terminal.send("no\n", "选择 >")
     terminal.send("q\n")
     terminal.finish()
     yield "yolo-confirm", "YOLO" in terminal.text and '"bypass": "off"' in (box.home / ".local/share/cogpu/settings.json").read_text(), "YOLO stays off without typing YOLO"
@@ -427,6 +459,18 @@ def settings(new):
     yield "settings-no-gpu", not box.events(), "settings never contact Colab"
     code, out, _ = box.cogpu("--gpu", "A100", "--", "-p", "hi", label="chat-with-default")
     yield "settings-apply", code == 0 and [e["model"] for e in box.events("launch")] == ["qwen4-atomic"], "the next chat uses the saved model"
+
+
+def without_ps(box):
+    """Hide ps, which small Linux images do not have."""
+    tools = box.root / "no-ps"
+    tools.mkdir()
+    for folder in ("/usr/bin", "/bin", "/usr/sbin", "/sbin"):
+        for tool in Path(folder).iterdir():
+            if tool.name != "ps" and not (tools / tool.name).is_symlink():
+                (tools / tool.name).symlink_to(tool)
+    system = {"/usr/bin", "/bin", "/usr/sbin", "/sbin"}
+    box.env["PATH"] = os.pathsep.join([*(part for part in box.env["PATH"].split(os.pathsep) if part not in system), str(tools)])
 
 
 def stopping(new):
@@ -458,6 +502,8 @@ def stopping(new):
         (box.fake / "close-one").touch()
         ended = wait(lambda: client.poll() is not None)
         yield "stop-open-chat", opened and code == 0 and released and ended and len(box.events("new")) == 1 and not box.cards(), "releases the GPU under an open chat and never requests another"
+        said = (box.root / "background.log").read_text()
+        yield "stop-open-chat-says-off", "不再计费" in said and "要继续用" not in said, "the chat window does not suggest that the GPU is still on"
     finally:
         (box.fake / "close-one").touch()
         if client.poll() is None:
@@ -532,12 +578,12 @@ def web(new):
         page.ask("POST", "/off", {})
         off, asked = page.reach("off"), len(box.events("new"))
         time.sleep(4)
-        yield "web-cancel", waited and off and not page.state()["error"] and len(box.events("new")) == asked and not box.cards(), "cancelling a wait ends the requests"
+        yield "web-cancel", waited and off and not page.state()["error"]["zh"] and len(box.events("new")) == asked and not box.cards(), "cancelling a wait ends the requests"
 
         box.fault("new", "Backend rejected accelerator")
         page.ask("POST", "/on", {"gpu": "A100"})
-        failed = wait(lambda: page.state()["error"])
-        yield "web-error", failed and page.reach("off") and "权限" in page.state()["error"], "a refused request says why and the switch works again"
+        failed = wait(lambda: page.state()["error"]["zh"])
+        yield "web-error", failed and page.reach("off") and "权限" in page.state()["error"]["zh"], "a refused request says why and the switch works again"
 
     finally:
         page.client.terminate()
@@ -568,7 +614,7 @@ def web_exit(new):
         wait(lambda: page.client.poll() is not None)
 
 
-FEATURES = {"web": web, "web-exit": web_exit, "install": install, "first-run": first_run, "chat": chat, "wait": waiting,
+FEATURES = {"web": web, "web-exit": web_exit, "install": install, "first-run": first_run, "chat": chat, "more-chats": more_chats, "wait": waiting,
             "settings": settings, "stop": stopping}
 
 

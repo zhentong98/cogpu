@@ -2,9 +2,13 @@
 
 # Installation and first chat
 
+Every system follows the same three steps. Install cogpu, run `cogpu setup`, then open the [control page](usage.md#control-page) or chat in the terminal. If you have never used Colab, open [colab.research.google.com](https://colab.research.google.com) once and accept its terms first.
+
+`cogpu setup` asks before it installs the Colab CLI, and OpenCode if you have no chat tool yet. It keeps the tools that you have, then signs you in to Google. You can run it again at any time.
+
 ## Windows
 
-Install Node.js, Python 3.13 and the OpenSSH Client optional feature. In PowerShell, run `npm.cmd install -g @chentong98/cogpu` and check `cogpu.cmd --version` (at least `0.2.0`). If Python is missing, run `winget install Python.Python.3.13` and restart PowerShell. Native `cogpu setup` asks before installing Colab CLI into `%USERPROFILE%\AppData\Local\cogpu\venv` or installing Claude Code via WinGet. Existing tools are reused. Run `cogpu doctor` and then `cogpu login` to authorize Google. You can still stop a session without Claude Code.
+Windows support is experimental, and Google does not officially support its Colab CLI there. Install Node.js, Python 3.13 and the OpenSSH Client optional feature. If Python is missing, run `winget install Python.Python.3.13` and restart PowerShell. Then install cogpu with `npm.cmd install -g @chentong98/cogpu`. Setup puts the Colab CLI into `%USERPROFILE%\AppData\Local\cogpu\venv`.
 
 Run these checks in PowerShell. They do not allocate a GPU.
 
@@ -15,7 +19,7 @@ cogpu.cmd login
 cogpu.cmd --status
 ```
 
-To update, repeat the npm install command. To uninstall, first verify your runtimes have stopped, then run `npm.cmd uninstall -g @chentong98/cogpu`. If PowerShell blocks scripts, use `cogpu.cmd` for all examples.
+To update, repeat the npm install command. To uninstall, first verify your runtimes have stopped, then run `npm.cmd uninstall -g @chentong98/cogpu`. Write `cogpu.cmd` in all examples if PowerShell blocks scripts. Also do so when a command contains `--`, because PowerShell removes it from `cogpu`.
 
 ### Optional WSL 2 mode
 
@@ -41,34 +45,21 @@ cogpu.cmd --status
 
 Settings and sessions live in the selected Linux user account. Keep using the same distribution to monitor and stop GPUs. If WSL is inaccessible, check active sessions in Colab directly. Run chats from an empty folder. Skip the macOS installation steps below.
 
-## macOS and Linux · Check dependencies
-
-Install Git, OpenSSH, Python 3.12 or later, the [Google Colab CLI](https://github.com/googlecolab/google-colab-cli) and one of [Claude Code](https://code.claude.com/docs/en/setup), [OpenCode](https://opencode.ai/docs) or [Codex](https://developers.openai.com/codex/cli). The Colab CLI sets the Python version. cogpu itself needs only 3.10. The source installer sets up PATH for zsh and Bash. Run these checks before spending compute units.
-
-```sh
-command -v git bash ssh ssh-keygen python3 colab claude
-python3 --version
-colab version
-colab ssh --help
-claude --version
-colab usage
-```
-
-If you use OpenCode or Codex, check `opencode` or `codex` instead of `claude`. Look for `--proxy-mode` and `--identity`. Sign in through Google's own prompt. Never paste login codes into issues. Review the [Colab FAQ](https://research.google.com/colaboratory/faq.html) for remote-access restrictions and plan eligibility.
-
 ## macOS and Linux · Choose one installation method
 
 ### Install with npm
 
-Install the public npm package with Node.js and npm. The command is `cogpu`.
+You need [Node.js](https://nodejs.org) and Python 3.9 or later.
 
 ```sh
 npm install -g @chentong98/cogpu
-cogpu --version
-cogpu --help
+cogpu setup
+cogpu doctor
 ```
 
-To install the development version directly from GitHub instead, use `npm install -g github:zhentong98/cogpu`. Both methods install the launcher and its Python modules. You still need the Colab CLI, a chat tool and Python 3.12+. No GPU is requested at install time. If you already installed from source, use `type -a cogpu` to check which copy your shell finds first.
+`cogpu doctor` checks the tools on your computer. If npm reports `EACCES`, its folder belongs to the system. Run `npm config set prefix ~/.local` and install again. Then make sure that `~/.local/bin` is on your PATH.
+
+To install the development version directly from GitHub instead, use `npm install -g github:zhentong98/cogpu`. Both methods install the launcher and its Python modules. No GPU is requested at install time. If you already installed from source, use `type -a cogpu` to check which copy your shell finds first.
 
 ### Install from source
 
@@ -79,8 +70,8 @@ git clone https://github.com/zhentong98/cogpu.git
 cd cogpu
 ./install.sh
 export PATH="$HOME/bin:$PATH"
-cogpu --help
-cogpu --status
+cogpu setup
+cogpu status
 ```
 
 | Location | Purpose |
@@ -89,6 +80,12 @@ cogpu --status
 | `~/.local/share/cogpu/` | Launcher, local session state and monitoring pointers |
 | `~/.zshrc`, or `~/.bashrc` if `$SHELL` is bash | PATH check, added once. ZDOTDIR can move `.zshrc` |
 | Source checkout | Executable code. Keep it mounted and only install trusted changes |
+
+## Tools that setup installs
+
+You can also install them yourself. cogpu needs OpenSSH, the [Google Colab CLI](https://github.com/googlecolab/google-colab-cli), which needs Python 3.12 or later, and one of [Claude Code](https://code.claude.com/docs/en/setup), [OpenCode](https://opencode.ai/docs) or [Codex](https://developers.openai.com/codex/cli). The control page needs OpenCode 2 or later. `colab ssh --help` must list `--proxy-mode` and `--identity`. Never paste login codes into issues.
+
+On a Linux computer without a keyring, the Colab CLI cannot save your Google sign-in. Setup then offers to keep it in a file that only your user can read. The file is not encrypted.
 
 ## First chat
 

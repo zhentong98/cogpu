@@ -3,6 +3,7 @@ from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from io import StringIO
 import os
 from pathlib import Path
+import shutil
 import subprocess as sp
 import sys
 import tempfile
@@ -15,6 +16,9 @@ import cli
 import models
 import owner
 sys.path.pop(0)
+
+# A test that forgets its stand-in must fail here too, not only on a computer without the real Colab CLI.
+os.environ["PATH"] = os.pathsep.join(folder for folder in os.environ["PATH"].split(os.pathsep) if not shutil.which("colab", path=folder))
 
 
 BROKEN = sp.CompletedProcess([], 1, "", "Connection reset by peer")
@@ -88,23 +92,49 @@ class LauncherTests(unittest.TestCase):
                 chat.assert_not_called()
 
     def test_setup_requires_consent(self):
-        with patch.object(cli.doctor, "WINDOWS", True), patch.object(cli.doctor.shutil, "which", side_effect=lambda x: x if x == "winget.exe" else None), \
-                patch.object(sys.stdin, "isatty", return_value=True), \
-                patch("builtins.input", return_value="n"), patch.object(cli.sp, "run") as run:
-            with self.assertRaises(RuntimeError):
-                cli.main(["setup"])
-            run.assert_not_called()
+        for windows in (False, True):
+            with patch.object(cli.doctor, "WINDOWS", windows), patch.object(cli.doctor.shutil, "which", return_value=None), \
+                    patch.object(sys, "stdin", StringIO("n\n\n")), patch.object(sys.stdin, "isatty", return_value=True), \
+                    patch.object(cli.sp, "call") as call, patch.object(cli.sp, "run") as run:
+                with self.assertRaisesRegex(RuntimeError, "colab"):
+                    cli.main(["setup"])
+                call.assert_not_called()
+                run.assert_not_called()
+
+    def test_page_refuses_what_it_could_not_explain(self):
+        """Each of these used to leave the page waiting, in one case with a GPU billing."""
+        answers = {"--version": sp.CompletedProcess([], 0, "1.19.6", ""), "usage": sp.CompletedProcess([], 0, "", "")}
+        with patch.object(cli.doctor.shutil, "which", side_effect=lambda x: x), patch.object(sys, "stdin", StringIO()), \
+                patch.object(cli.doctor.subprocess, "run", side_effect=lambda args, **_: answers[args[1]]), \
+                patch.object(cli.chats, "chat") as chat:
+            with self.assertRaisesRegex(RuntimeError, r"1\.19\.6.*upgrade --major"):
+                cli.main(["web"])
+            answers.update({"--version": sp.CompletedProcess([], 0, "opencode v2.3.2", ""),
+                            "usage": sp.CompletedProcess([], 1, "", "Enter the authorization code: Aborted")})
+            with self.assertRaisesRegex(RuntimeError, "cogpu login"):
+                cli.main(["web"])
+            chat.assert_not_called()
+
+    def test_mistyped_options_never_request_a_gpu(self):
+        for words in (["-v"], ["--sttop"], ["--stp"], ["--staus"], ["--gup", "L4"], ["--gpu", "L4", "stop"], ["--gpu", "L4", "opencode"]):
+            with self.subTest(words), self.assertRaisesRegex(ValueError, "没有申请显卡"):
+                cli.options(words)
+        with patch.object(cli.preferences, "load", return_value=dict(cli.preferences.DEFAULTS)):
+            for words in (["-p", "stop"], ["--continue"], ["--verbose"], ["--desktop"], ["explain this"], ["--", "stop"], ["--", "--sttop"]):
+                with self.subTest(words):
+                    self.assertEqual(cli.options(words).args, [word for word in words if word != "--"])
+            self.assertEqual(cli.options(["--gpu", "l4"]).gpu, "L4")
 
     def test_management_does_not_require_claude(self):
         with patch.object(cli.doctor.shutil, "which", side_effect=lambda x: x if x.startswith("colab") else None), \
-                patch.object(owner.runtimes, "inventory", return_value={}), \
+                patch.object(owner.runtimes, "listing", return_value=""), \
                 patch.object(cli.sp, "call", return_value=0) as call:
             self.assertEqual(cli.main(["--status"]), 0)
             call.assert_called_once_with(["colab", "usage"], stdin=sp.DEVNULL)
 
     def test_status_alias_and_unknown_commands_never_allocate(self):
         with patch.object(cli.doctor, "check"), patch.object(owner.chats, "chat") as chat, \
-                patch.object(owner.runtimes, "inventory", return_value={}), \
+                patch.object(owner.runtimes, "listing", return_value=""), \
                 patch.object(cli.sp, "call", return_value=0) as usage:
             for args in (["status"], ["--status"], ["status", "--gpu", "G4"]):
                 self.assertEqual(cli.main(args), 0)
@@ -138,6 +168,31 @@ class LauncherTests(unittest.TestCase):
             finally:
                 self.assertEqual(inventory.call_count, 2)
                 sleep.assert_called_once_with(.5)
+
+    def test_waits_for_a_cancelled_window_that_was_still_choosing(self):
+        chats = owner.chats
+        (self.root/"active").write_text(self.folder.name)
+        (self.folder/"pid").write_text(str(os.getpid()))
+        (self.folder/"request").write_text(f"auto no {models.NORMAL}")
+        def inventory():
+            card = chats.runtimes.pending("cogpu")
+            return {"cogpu": card} if card else {}
+        for cancelled, asked in ((True, "registered A100"), (False, "原窗口还在选卡")):
+            with self.subTest(cancelled=cancelled), patch.object(chats.runtimes, "BASE", self.root), \
+                    patch.object(chats, "HOME", self.root), patch.object(chats, "ACTIVE", self.root/"active"), \
+                    patch.object(chats, "SESSION", "cogpu"), redirect_stderr(StringIO()), \
+                    patch.object(chats.runtimes, "inventory", side_effect=inventory), \
+                    patch.object(chats, "register", side_effect=lambda gpu, *_: (_ for _ in ()).throw(RuntimeError("registered "+gpu))), \
+                    patch.object(chats.time, "sleep", side_effect=lambda _: (self.folder/"done").touch()), \
+                    self.assertRaisesRegex(RuntimeError, asked):
+                if cancelled:
+                    (self.folder/"closing").touch()
+                try:
+                    chats.chat("A100", "yes", "no", models.NORMAL, "auto", "60")
+                finally:
+                    for name in ("closing", "done"):
+                        (self.folder/name).unlink(missing_ok=True)
+                    (self.root/"active").write_text(self.folder.name)
 
     def test_cancel_during_503_never_requests_next_card(self):
         def fake(*args, **kwargs):
@@ -229,8 +284,8 @@ class LauncherTests(unittest.TestCase):
 
     def test_failed_usage_query_says_how_to_log_in(self):
         with patch.object(cli.doctor, "check"), patch.object(cli.runtimes, "inventory", return_value={}), \
-                patch.object(cli.sp, "call", return_value=7), redirect_stdout(StringIO()), \
-                self.assertRaisesRegex(RuntimeError, "colab usage"):
+                patch.object(cli.runtimes, "listing", return_value=""), patch.object(cli.sp, "call", return_value=7), redirect_stdout(StringIO()), \
+                self.assertRaisesRegex(RuntimeError, "cogpu login"):
             cli.main(["--status"])
 
     def test_rate_limit_retry_after_and_reuse(self):
@@ -243,12 +298,12 @@ class LauncherTests(unittest.TestCase):
     def test_lost_poll_never_relaunches_missing_or_replaced_job(self):
         for reply, current, error in ((["CC_MISSING"], ("ep", "A100", ""), "找不到"),
                                       ([], ("changed", "A100", ""), "换了"),
-                                      ([], None, "收回")):
+                                      ([], None, "收回"), ([], None, "保留时间已到")):
             with patch.object(owner, "rpc", side_effect=[["CC_STARTED"], reply]) as rpc, \
                     patch.object(owner, "state", return_value=current), patch.object(owner, "pause"), \
                     self.assertRaisesRegex(RuntimeError, error):
                 try:
-                    owner.prepare(self.folder, "cogpu", "job", Mock(), "ep", [])
+                    owner.prepare(self.folder, "cogpu", "job", Mock(), "ep", [] if "保留" in error else ["ep"])
                 finally:
                     self.assertEqual([c.args[2] for c in rpc.call_args_list], ["launch", "poll"])
 
@@ -292,7 +347,7 @@ class LauncherTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt" or sys.platform == "darwin", "Desktop notifications")
     def test_failed_notification_is_nonfatal(self):
-        with patch.object(owner.sp, "run", side_effect=sp.TimeoutExpired("notify", 5)) as notify:
+        with patch.object(owner.sp, "run", side_effect=sp.TimeoutExpired("notify", 5)) as notify, patch.object(owner.words, "chosen", return_value="zh"):
             owner.notify_gpu("invalid")
             notify.assert_not_called()
             owner.notify_gpu("A100")
@@ -301,6 +356,7 @@ class LauncherTests(unittest.TestCase):
     def test_stop_all_continues_after_one_unknown_session(self):
         with patch.object(cli.doctor, "check"), patch.object(cli.chats, "use"), patch.object(cli.chats, "stop"), \
                 patch.object(cli.runtimes, "inventory", return_value={"cogpu": "A100", "cogpu-g4": "G4"}), \
+                patch.object(cli.runtimes, "listing", return_value=""), patch.object(owner, "retry", side_effect=lambda ask: ask()), \
                 patch.object(owner, "state", side_effect=[RuntimeError("mock"), ("ep", "G4", "")]), \
                 patch.object(owner, "stop") as release, redirect_stderr(StringIO()):
             self.assertEqual(cli.main(["--stop", "--all"]), 1)
@@ -313,6 +369,53 @@ class LauncherTests(unittest.TestCase):
                 cli.main(["--gpu", "L4", "--settings", "x"])
             chat.assert_not_called()
         self.assertTrue(shown.getvalue().startswith("cogpu "))
+
+    def test_a_gpu_left_by_a_lost_answer_is_reported(self):
+        def line(name, endpoint, card="A100"):
+            return f"[{name}] {endpoint} | Hardware: {card} | Shape: Standard | Variant: GPU"
+        timeout = "[colab] Allocation request for A100 timed out. Run `colab sessions` to check"
+        old, new = line("?", "notebook"), line("?", "left")
+        for answer, lists, error, requests in (
+                (timeout, [old+"\n"+new]*2, "colab stop -s left ", 1), ("HTTP 503", [old+"\n"+new]*2, "colab stop -s left ", 1),
+                ("odd answer", [old+"\n"+new]*2, "colab stop -s left ", 1),
+                (timeout, [old], None, 2),  # Opened on Colab's website before
+                (timeout, [new, line("cogpu-l4", "left")], None, 2),  # Another window's request, saved a moment later
+                (timeout, [line("?", "other", "L4")], None, 2)):
+            with self.subTest(answer=answer, lists=lists):
+                news = iter([sp.CompletedProcess([], 1, "", answer), sp.CompletedProcess([], 0)])
+                listed = iter(lists)
+
+                def colab(op, *args, **kwargs):
+                    return next(news) if op == "new" else sp.CompletedProcess([], 0 if op == "sessions" else 1, next(listed) if op == "sessions" else "", "Session 'cogpu' not found.")
+                with patch.object(owner, "colab", side_effect=colab) as calls, patch.object(owner, "pause"), patch.object(owner.time, "sleep"):
+                    if error:
+                        with self.assertRaisesRegex(RuntimeError, error):
+                            owner.allocate(self.folder, "cogpu", "A100", "yes", "60", Mock(), before={"notebook": "A100"})
+                    else:
+                        owner.allocate(self.folder, "cogpu", "A100", "yes", "60", Mock(), before={"notebook": "A100"})
+                    self.assertEqual([c.args[0] for c in calls.call_args_list].count("new"), requests)
+
+    def test_time_asleep_counts_towards_the_wait(self):
+        clock = [time.time()]
+        with patch.object(owner, "colab", side_effect=Account(new=[BUSY])) as calls, patch.object(owner.time, "time", lambda: clock[0]), \
+                patch.object(owner, "pause", side_effect=lambda *_: clock.__setitem__(0, clock[0]+7200)), \
+                self.assertRaisesRegex(RuntimeError, "等待上限"):
+            owner.allocate(self.folder, "cogpu", "A100", "yes", "60", Mock())
+        self.assertEqual([c.args[0] for c in calls.call_args_list].count("new"), 1)
+
+    def test_stop_ends_a_window_that_is_still_choosing(self):
+        self.assertEqual(cli.runtimes.select({"cogpu": "auto", "cogpu-l4": "L4"}, "A100", "stop"), ["cogpu"])
+        self.assertEqual(cli.runtimes.select({"cogpu": "auto", "cogpu-l4": "L4"}, "L4", "stop"), ["cogpu-l4"])
+        self.assertEqual(cli.runtimes.select({"cogpu-l4": "L4"}, "A100", "stop"), [])
+
+    def test_stop_without_a_network_ends_the_requests_and_says_so(self):
+        with patch.object(cli.doctor, "check"), patch.object(cli.chats, "use") as use, patch.object(cli.chats, "stop") as stop, \
+                patch.object(cli.runtimes, "listing", side_effect=RuntimeError("offline")), \
+                patch.object(cli.runtimes, "pending", side_effect={"cogpu-l4": "L4"}.get), \
+                patch.object(owner, "retry", side_effect=lambda ask: ask()), self.assertRaisesRegex(RuntimeError, "没有确认关机"):
+            cli.main(["--stop"])
+        use.assert_called_once_with("cogpu-l4")
+        stop.assert_called_once()
 
     def test_429_does_not_change_cards(self):
         with patch.object(owner, "colab", return_value=sp.CompletedProcess([], 1, "", "HTTP 429")) as call:
@@ -342,6 +445,26 @@ class LauncherTests(unittest.TestCase):
             owner.service(self.folder, gpu, wait, "no", models.NORMAL, "auto", "60")
         return output.getvalue()
 
+    def test_a_cancel_does_not_hide_a_gpu_left_by_a_lost_answer(self):
+        left = "[?] left | Hardware: A100 | Shape: Standard | Variant: GPU"
+        with patch.object(owner, "pause", side_effect=RuntimeError("已取消。")), patch.object(owner.time, "sleep"), \
+                patch.object(owner, "sessions", side_effect=RuntimeError("offline")), self.assertRaisesRegex(RuntimeError, "colab stop -s left "):
+            owner.stray(self.folder, {}, "A100", left, Mock())
+        with patch.object(owner, "pause", side_effect=RuntimeError("已取消。")), patch.object(owner.time, "sleep"), \
+                patch.object(owner, "sessions", return_value=left.replace("[?]", "[cogpu-l4]")):
+            owner.stray(self.folder, {}, "A100", left, Mock())  # Another window's request
+
+    def test_a_request_with_an_unknown_result_ends_with_a_billing_warning(self):
+        for error, asked, known in ((RuntimeError("无法核对分配结果"), [None], False), (RuntimeError("没有空卡"), [], True)):
+            def allocate(folder, name, gpu, wait, minutes, ui, ours, before):
+                ours[:] = asked
+                raise error
+            account = Account()
+            with self.subTest(asked=asked), patch.object(owner, "colab", side_effect=account), patch.object(owner, "allocate", side_effect=allocate), \
+                    redirect_stderr(StringIO()), self.assertRaises(RuntimeError) as raised:
+                owner.service(self.folder, "A100", "no", "no", models.NORMAL, "auto", "60")
+            self.assertEqual(raised.exception.settled, known)
+
     def test_stop_survives_failed_status_checks(self):
         for checks in ([BROKEN], [None, BROKEN], [BROKEN, BROKEN]):
             account = Account("ep", status=checks)
@@ -352,7 +475,11 @@ class LauncherTests(unittest.TestCase):
 
     def test_stop_reports_a_gpu_it_could_not_check(self):
         account = Account("ep", status=[BROKEN]*9)
-        with patch.object(owner, "colab", side_effect=account), patch.object(owner.time, "sleep"), \
+        with patch.object(owner, "colab", side_effect=account), patch.object(owner.time, "sleep"), redirect_stderr(StringIO()):
+            owner.stop("cogpu", "ep")  # Offline for a while
+            self.assertIsNone(account.endpoint)
+        account = Account("ep", status=[BROKEN]*9)
+        with patch.object(owner, "colab", side_effect=account), patch.object(owner.time, "sleep"), patch.object(owner, "RELEASE", 0), \
                 redirect_stderr(StringIO()), self.assertRaisesRegex(RuntimeError, "核对计费"):
             owner.stop("cogpu", "ep")
 
@@ -461,6 +588,7 @@ class LauncherTests(unittest.TestCase):
                 replies += [slow]*late + [["CC_RESUMED"]]
             replies += [slow]*late + [["CC_ARMED"]]
             with patch.object(owner, "state", side_effect=[state if reuse else None, state, state]), \
+                    patch.object(owner, "sessions", return_value=""), \
                     patch.object(owner, "rpc", side_effect=replies) as rpc, \
                     patch("progress.sync_status", return_value="NONE"), patch.object(owner, "pause"), patch.object(owner, "stop") as stop, \
                     patch.object(owner, "allocate", return_value=None) as allocate, \
@@ -499,6 +627,8 @@ class LauncherTests(unittest.TestCase):
             self.assertFalse(owner.runtimes.owner_alive(hub))  # Power loss can leave it empty
             (hub/"pid").write_text(str(os.getpid()))
             self.assertTrue(owner.runtimes.owner_alive(hub))  # Starting, or an older version
+            with patch.object(owner.runtimes.sp, "run", side_effect=FileNotFoundError("ps")):
+                self.assertTrue(owner.runtimes.owner_alive(hub))  # Small Linux images have no ps
             code = "import runtimes, pathlib, sys\nwith runtimes.exclusive(pathlib.Path(sys.argv[1])): print(flush=True); input()"
             child = sp.Popen([sys.executable, "-c", code, str(hub/"alive")], cwd=Path(owner.__file__).parent,
                                      stdin=sp.PIPE, stdout=sp.PIPE)

@@ -4,6 +4,8 @@ cogpu 0.2.0   Run Qwen4 and other open models on Colab from Claude Code, OpenCod
   cogpu opencode            Chat in OpenCode instead of Claude Code
   cogpu codex               Chat in Codex instead of Claude Code
   cogpu web                 Open a page to switch the GPU on and off, see costs and chat in OpenCode
+  cogpu setup               Install what is missing and sign in to Google. Asks before each step
+  cogpu login               Sign in to Google, or check that you are signed in
   cogpu doctor              Check dependencies without allocating a GPU
   cogpu settings            Edit local defaults without requesting a GPU
   cogpu config              Show defaults. Use cogpu config reset to restore them
@@ -11,6 +13,7 @@ cogpu 0.2.0   Run Qwen4 and other open models on Colab from Claude Code, OpenCod
   cogpu config model VALUE  normal, atomic or OWNER/NAME
   cogpu config context SIZE auto, 64k, 128k, 192k or 256k
   cogpu config bypass MODE  off (default) or on. YOLO can change local files
+  cogpu config language en  zh or en. The control page uses the same language
   cogpu --bypass            Skip most permission prompts for one chat (--yolo)
   cogpu --safe              Require manual permissions for one chat (--no-bypass)
   cogpu --normal            Use Qwen4 AWQ with vLLM
@@ -24,7 +27,7 @@ cogpu 0.2.0   Run Qwen4 and other open models on Colab from Claude Code, OpenCod
   cogpu --gpu               List GPU choices without allocating
   cogpu --drive             Opt into Google Drive caching on a new runtime
   cogpu --no-drive          Download directly (default, 45.5 GB or 36.3 GB)
-  cogpu --resume            Select a local conversation in this project
+  cogpu --resume            Pick up an earlier conversation. OpenCode continues the last one
   cogpu --monitor [--once]  Show load without starting a runtime
   cogpu status, --status    Show managed runtimes and account usage without allocating
   cogpu --stop --gpu G4     Stop only G4, including unfinished uploads
@@ -32,7 +35,7 @@ cogpu 0.2.0   Run Qwen4 and other open models on Colab from Claude Code, OpenCod
   cogpu --stop --all        Stop every managed runtime
   cogpu --version           Print version
   cogpu --help              Print this help
-  cogpu -- ARGS             Pass remaining arguments to Claude Code, OpenCode or Codex
+  cogpu -- ARGS             Rent a GPU, then pass remaining arguments to Claude Code, OpenCode or Codex
 
 Each GPU bills separately. The last chat leaves its GPU running for 15 minutes
 (up to 40 during an upload). Start another model in that time to change the model

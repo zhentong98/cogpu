@@ -23,9 +23,9 @@ colab usage
 | Windows 找不到命令 | 用 `Get-Command cogpu.cmd -All` 查看路径，确认 `npm.cmd prefix -g` 显示的目录已加入 PATH，重新打开 PowerShell。 |
 | Windows 缺少依赖 | 运行 `cogpu.cmd doctor` 和 `cogpu.cmd setup`，重新打开 PowerShell 后运行 `cogpu.cmd login`。 |
 | macOS 或 Linux 源码安装后提示 `command not found` | 在仓库根目录运行 `./install.sh`，新开终端；用 `type -a cogpu` 检查是否存在其他同名程序。 |
-| 提示「Reconnect the drive」 | 连接硬盘，检查仓库路径与执行权限。若移动过目录，重跑安装器。 |
+| 提示 `Reconnect the drive` | 连接硬盘，检查仓库路径与执行权限。若移动过目录，重跑安装器。 |
 | `--help` 居然开始申请显卡 | 旧版会透传帮助参数。准备期间按一次 Ctrl+C，确认已关机。核对当前分支、命令路径和版本。新版 `--help` 和单独的 `--gpu` 都只在本机显示说明。 |
-| 登录或状态失败 | Windows 运行 `cogpu.cmd login`，macOS 和 Linux 运行 `colab usage`，按提示授权。确认网络和钥匙串可用，检查 `colab version`。不要手动复制他人的凭据。 |
+| 登录或状态失败 | 运行 `cogpu login`，按提示授权。Windows 写成 `cogpu.cmd login`。确认网络和钥匙串可用，检查 `colab version`。不要手动复制他人的凭据。 |
 | 提示其他窗口正在使用另一个模型 | 用提示里的命令加入。想改用别的模型，先退出所有聊天，再[换模型](usage.md#在同一张卡上换模型)。 |
 
 ## 聊天工具和控制页
@@ -37,7 +37,9 @@ colab usage
 | OpenCode 不询问就执行命令 | 这是它的默认设置 | 用 `cogpu opencode --safe` 启动。 |
 | 网页提示要打开完整网址 | 网址里没有钥匙，或浏览器丢了 Cookie | 打开 `cogpu web` 在终端里显示的完整网址。 |
 | 网页没有反应 | 运行它的终端已经关掉 | 重新运行 `cogpu web`。显卡会保留 15 分钟。 |
-| 网页提示 OpenCode 版本太旧 | 控制页需要 OpenCode 2 或更新版本 | 运行 `opencode upgrade`，再运行 `cogpu web`。 |
+| 网页提示 OpenCode 版本太旧 | 控制页需要 OpenCode 2 或更新版本 | 运行 `opencode upgrade --major`，再运行 `cogpu web`。 |
+| 网页或终端的语言不对 | 一开始跟随系统语言 | 按网页右上角的按钮，或运行 `cogpu config language zh`。 |
+| 网页提示联系不上 Colab | 网络中断，或 Google 登录过期 | 检查网络，再在终端按 Ctrl+C，运行 `cogpu login` 和 `cogpu web`。 |
 | 网页开着，显卡却关了 | 模型连续 30 分钟没有输出 | 再开机一次。 |
 
 ## 选模型和换模型
@@ -51,6 +53,7 @@ colab usage
 
 ## 一直等不到显卡
 
+- **新账号** 从没用过 Colab 时，请先打开一次 [colab.research.google.com](https://colab.research.google.com) 并接受条款。否则每次申请都是 503。
 - **503** 表示申请没有正常完成，不能只凭这个判断是容量、账号还是服务故障。用 `colab sessions` 确认没有遗留机器。想换卡可用 `cogpu --gpu L4 --no-drive`，想等大卡用 `cogpu --wait --no-drive`。
 - **权限或额度限制** 请先查看账号权益和 `colab usage`。余额充足也不保证能分到特定型号，参见 [Colab FAQ](https://research.google.com/colaboratory/faq.html)。
 - **已有不匹配的卡** 脚本会保留它。指定其他型号会另开机器并分别计费。仅关闭 G4 请用 `cogpu --stop --gpu G4`。不要在两个终端同时申请同名会话。
@@ -85,9 +88,9 @@ Claude Code 会附带工具定义、系统指令和其他上下文。短问候�
 
 若出现连接器或 Advisor 被禁用的提示，先看普通对话能否返回。不要为了排查而把 API 变量写入 `~/.zshrc`。遇到持续超时，先记录时间、显卡、最后一步和错误码，按 [安全说明](security.md) 去掉敏感信息。
 
-## 图片请求报错，提示缺少 mmproj
+## 模型说看不到图片
 
-用 `cogpu --atomic` 启动 AtomicChat。新机器会自动校验并加载约 899 MB 的 F16 视觉组件，已有完整旧版云盘缓存时只补下载缺少的组件。原版 vLLM 仍为纯文字模式。重新打开聊天不会更新旧服务，换机器前请确认其他聊天和上传已结束。
+默认的 Qwen4 和部分其他模型只能读文字。cogpu 会把图片换成一句说明，聊天可以照常继续。要发截图，请退出这张卡上的所有聊天，再用 `cogpu --atomic` 启动。第一次会多下载约 899 MB 的看图组件。`cogpu check` 会显示一个模型能不能看图。
 
 ## 自动压缩没有发生，手动 /compact 也报 400
 

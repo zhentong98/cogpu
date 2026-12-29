@@ -16,8 +16,10 @@ import models
 from progress import Progress, clock, track_save
 import runtimes
 import ssh_bridge
+import words
 
 LIB = Path(__file__).resolve().parent
+RELEASE = 300  # Seconds to keep trying. Nothing else ends a GPU whose model has not started.
 
 
 def colab(*args, source=None, timeout=45, folder=None, **env):
@@ -53,13 +55,13 @@ def state(name):
     for line in result.stdout.splitlines():
         if not result.returncode and line.startswith(f"[{name}] ") and " | Hardware: " in line:
             return line.split()[1], line.split(" | Hardware: ")[1].split()[0], line
-    raise RuntimeError(f"无法核对 {name}。请检查网络，运行 colab usage 核对登录。")
+    raise RuntimeError(f"无法核对 {name}。请检查网络，运行 cogpu login 核对登录。")
 
 
 def sessions():
     result = colab("sessions")
     if result.returncode:
-        raise RuntimeError("无法核对分配结果，停止换卡。请检查网络，运行 colab usage 核对登录。")
+        raise RuntimeError("无法核对分配结果，停止换卡。请检查网络，运行 cogpu login 核对登录。")
     return result.stdout
 
 
@@ -77,27 +79,57 @@ def settle(folder, ask, deadline, ui):
             pause(folder, 4)
 
 
+def retry(ask, seconds=60):
+    """Repeat a question that Colab did not answer, for a user who has already left the GPU."""
+    end = time.monotonic()+seconds
+    while True:
+        try:
+            return ask()
+        except (RuntimeError, OSError, sp.TimeoutExpired):
+            if time.monotonic() >= end:
+                raise
+            print("暂时联系不上 Colab，正在重试…", file=sys.stderr)
+            time.sleep(4)
+
+
+def stray(folder, before, card, listed, ui):
+    """Stop asking after a request that left a GPU without a name. The user may have opened it, so never release it."""
+    def new():
+        return [endpoint for endpoint, kind in runtimes.unnamed(listed).items() if kind == card and endpoint not in before]
+    if new():
+        # A request from another window looks the same until Colab saves its name. A cancel waits too, or it would hide the GPU.
+        time.sleep(5)
+        with contextlib.suppress(RuntimeError, OSError, sp.TimeoutExpired):
+            listed = settle(folder, sessions, time.monotonic()+60, ui)
+    for endpoint in new():
+        raise RuntimeError(f"账号里多了一张没有名字的 {card}，可能正在计费。如果不是你在 Colab 网页打开的，请运行 colab stop -s {endpoint} 关掉它。")
+
+
 def stop(name, endpoint):
-    """Release one session. After a lost reply its endpoint is None, so take the first one seen."""
-    for attempt in range(1, 4):
+    """Release one session and return whether there was one. After a lost reply its endpoint is None, so take the first one seen."""
+    end, told = time.monotonic()+RELEASE, False
+    while True:
         try:
             current = state(name)
             if current and current[0] == (endpoint or current[0]):
                 endpoint = current[0]
-                print(f"[关机 {attempt}/3] 正在释放显卡，请稍等…", file=sys.stderr)
+                if not told:
+                    print("正在释放显卡，请稍等…", file=sys.stderr)
+                    told = True
                 colab("stop", "-s", name)
                 current = state(name)
         except (RuntimeError, OSError, sp.TimeoutExpired):
-            pass
+            print("暂时联系不上 Colab，会继续尝试关机。请保持网络连接，不要关闭电脑。", file=sys.stderr)
         else:
             if not current:
                 if endpoint:
                     print("显卡已释放，不再计费。", file=sys.stderr)
-                return
+                return bool(endpoint)
             if current[0] != endpoint:
                 raise RuntimeError("同名会话已更换，保留新会话，请检查 cogpu status。")
-        time.sleep(2)
-    raise RuntimeError(f"无法确认 {name} 已关闭，请立即运行 cogpu status 核对计费。")
+        if time.monotonic() >= end:
+            raise RuntimeError(f"无法确认 {name} 已关闭，请立即运行 cogpu status 核对计费。")
+        time.sleep(5)
 
 
 def rpc(name, job, operation, folder=None, **env):
@@ -132,7 +164,7 @@ def cancelled(folder):
     if not chats.clients(folder):
         (folder/"closing").touch()
     if (folder/"closing").exists() or (folder/"stopping").exists():
-        raise RuntimeError("已取消")
+        raise RuntimeError("已取消。")
 
 
 def pause(folder, seconds):
@@ -142,14 +174,16 @@ def pause(folder, seconds):
         time.sleep(min(.4, max(0, end-time.monotonic())))
 
 
-def allocate(folder, name, gpu, wait, minutes, ui=None, ours=None):
+def allocate(folder, name, gpu, wait, minutes, ui=None, ours=None, before=()):
     """Return None for a GPU requested here, or the session that appeared from elsewhere.
 
     ours holds None from each request until an answer shows that it left no GPU.
+    before holds the GPUs without a name that were there first.
     """
     ui = ui or Progress()
     ours = [] if ours is None else ours
     deadline = time.monotonic() + int(minutes)*60
+    awake = time.time() + int(minutes)*60  # The clock above stops while a computer sleeps.
     cards = [gpu] if gpu != "auto" else list(runtimes.TESTED[:1] if wait == "yes" else runtimes.TESTED)
     last = folder.parent/"last-gpu"
     if gpu == "auto" and wait == "no" and last.exists():
@@ -172,7 +206,7 @@ def allocate(folder, name, gpu, wait, minutes, ui=None, ours=None):
         denied = 0
         for index, card in enumerate(cards, 1):
             cancelled(folder)
-            if wait == "yes" and time.monotonic() >= deadline:
+            if wait == "yes" and (time.monotonic() >= deadline or time.time() >= awake):
                 raise RuntimeError(f"已到 {minutes} 分钟等待上限，停止申请。")
             if card == "L4":
                 ui.note("这张卡可能需要借用云端机器的内存，第一次回答会慢一些。")
@@ -196,17 +230,14 @@ def allocate(folder, name, gpu, wait, minutes, ui=None, ours=None):
                 delay = max(cooldown, int(hint[1]) if hint else 0)
                 ours.clear()
                 break
-            if not re.search("HTTP 50[234]|Service Unavailable|ConnectionError|"
-                             "Backend rejected accelerator|Allocation refused", text):
-                for line in text.splitlines()[-8:]:
-                    ui.note(line)
-                raise RuntimeError("无法核对分配结果，请用 cogpu status 检查后再试。")
             if "503" in text or "Service Unavailable" in text:
                 reason = "Google 暂时分配不了这张卡（503）"
             elif "Backend rejected accelerator" in text:
                 reason = "账号暂时不能用这张卡，可能是权限或额度限制"
             elif "Allocation refused" in text:
                 reason = "Google 未分配显卡，可能已达到使用上限"
+            elif "timed out" in text:
+                reason = "Google 没有及时回应"
             else:
                 reason = "暂时连不上 Google"
             ui.note(f"[{card}] {reason}，正在确认显卡…")
@@ -214,16 +245,20 @@ def allocate(folder, name, gpu, wait, minutes, ui=None, ours=None):
             listed = settle(folder, sessions, deadline if wait == "yes" else 0, ui)
             if f"[{name}] " in listed:
                 return
-            if "[?] " in listed:
-                raise RuntimeError("存在未命名的运行时，请先检查 colab sessions。")
             if not ("No active sessions found on server." in listed or " | Hardware: " in listed):
                 raise RuntimeError("无法识别 Colab 的运行时列表，停止换卡。")
+            stray(folder, before, card, listed, ui)
+            if not re.search("HTTP 50[234]|Service Unavailable|ConnectionError|timed out|"
+                             "Backend rejected accelerator|Allocation refused", text):
+                for line in text.splitlines()[-8:]:
+                    ui.note(line)
+                raise RuntimeError("无法核对分配结果，请用 cogpu status 检查后再试。")
             ours.clear()
         cancelled(folder)
-        if wait == "no":
-            raise RuntimeError(f"这次没拿到显卡（{order}），请稍后再试。")
         if denied == len(cards):
             raise RuntimeError("账号暂时不能使用所选显卡，请检查权限或额度。")
+        if wait == "no":
+            raise RuntimeError(f"这次没拿到显卡（{order}），请稍后再试。")
         if time.monotonic()+delay >= deadline:
             raise RuntimeError(f"剩余等卡时间不足 {delay} 秒，已停止申请（上限 {minutes} 分钟）。")
         if not limited:
@@ -279,7 +314,7 @@ def prepare(folder, name, job, ui, endpoint, ours, **params):
                     pause(folder, 4)
                     failures += 1
             if current is None:
-                raise RuntimeError("Google 已经收回这台机器，下载无法继续。")
+                raise RuntimeError("Google 已经收回这台机器，下载无法继续。" if ours else "显卡的保留时间已到，它已经关机。请再运行一次。")
             if current[0] != endpoint:
                 raise RuntimeError("这台机器已经换了，无法接着上次的任务。")
             if reply == "CC_MISSING":
@@ -298,8 +333,9 @@ def prepare(folder, name, job, ui, endpoint, ours, **params):
                 if "挂载超时" in reply:
                     raise RuntimeError("等了 10 分钟仍没连上云盘。请重新运行 cogpu 并按提示授权。")
                 if "校验失败" in reply:
-                    raise RuntimeError("模型文件不完整。可用 cogpu --no-drive 重新下载。")
-                raise RuntimeError("这一步出了问题：" + reply[9:])
+                    raise RuntimeError("云盘里的模型文件已损坏。请删除云盘中 cogpu 文件夹里的这个模型，或不用 --drive 重新下载。"
+                                       if params["CC_DRIVE"] == "yes" and "正在检查模型文件" not in reply else "下载的模型文件不完整，请再试一次。")
+                raise RuntimeError("这一步出了问题：" + reply[9:].replace("|", " "))
             if reply.startswith("CC_SWAP=") and not ours:
                 ui.end()
                 ui.note(f"这张卡上是 {models.title(reply[8:])}，5 秒后换成 {models.title(params['CC_MODEL'])}。"
@@ -314,13 +350,18 @@ def prepare(folder, name, job, ui, endpoint, ours, **params):
                 ui.note(f"正在连接 Google 云盘（第 {mounts}/2 次）。如果浏览器打开授权页，请按提示操作。")
                 # Only a chat window can read Enter. chats.follow() mounts there, then removes the request.
                 # Ask the window that started this process, or another one once that has left.
-                request, asked = folder/"mount", None
+                request, asked, contact = folder/"mount", None, time.monotonic()+20
                 while time.monotonic() < deadline and (asked is None or request.exists()):
                     windows = [entry.name for entry in chats.clients(folder)]
                     if windows and asked not in windows:
                         first = f"client-{os.getppid()}"
                         asked = first if first in windows else windows[0]
                         request.write_text(asked)
+                    if time.monotonic() >= contact:  # The machine stops waiting after 10 minutes.
+                        contact = time.monotonic()+20
+                        with contextlib.suppress(RuntimeError, OSError):
+                            if any("挂载超时" in line for line in rpc(name, job, "poll", folder)):
+                                break
                     pause(folder, .4)
                 ui.show("正在检查能否打开云盘")
                 last = ""
@@ -344,6 +385,7 @@ def notify_gpu(card):
     if card not in runtimes.CARDS or (os.name != "nt" and sys.platform != "darwin"):
         return
     text = f"已拿到 {card}，正在准备模型。请留意终端提示。"
+    text = words.english(text) if words.chosen() == "en" else text
     if sys.platform == "darwin":
         run_quietly(["/usr/bin/osascript", "-e", f'display notification "{text}" with title "cogpu"'])
         return
@@ -380,10 +422,12 @@ def run_service(folder, gpu, wait, drive, model, context, minutes, ui):
     current = state(name)
     ui.end()
     reuse = current is not None
-    ours = []  # The endpoint that this process must release on failure
+    ours = []  # The endpoint that this process must release on failure, or None after a request with an unknown result
+    failed = None
     try:
         if not reuse:
-            current = allocate(folder, name, gpu, wait, minutes, ui, ours)
+            before = runtimes.unnamed(settle(folder, sessions, time.monotonic()+60, ui))
+            current = allocate(folder, name, gpu, wait, minutes, ui, ours, before)
             reuse = current is not None
             if not reuse:
                 current = settle(folder, lambda: state(name), time.monotonic()+60, ui)
@@ -435,26 +479,32 @@ def run_service(folder, gpu, wait, drive, model, context, minutes, ui):
                 ui.note(f"已重新连接 {engine}，并取消旧关机倒计时。")
             (folder.parent/"monitor").write_text(f"{endpoint} {tunnel}")
             (folder.parent/"last-gpu").write_text(card)
+            (folder.parent/"last-model").write_text(model)
             with track_save(ui, folder.parent, endpoint, port, header):
                 ui.note(f"模型已准备好，用时 {ui.elapsed()}。")
-                if chats.hold(folder, str(tunnel), card, model):
+                if chats.hold(folder, str(tunnel), card, model, thread.is_alive):
                     return
                 ui.note("最后一个聊天窗口已退出。正在保留显卡 15 分钟，请等确认后再关闭终端。")
             ui.show("正在断开连接并设置自动关机")
-        current = state(name)
+        current = retry(lambda: state(name))
         if not current or current[0] != endpoint:
             raise RuntimeError("原运行时已不在，跳过保留。")
         if not confirm(name, job, "idle", "CC_ARMED"):
             raise RuntimeError("无法确认自动关机任务已启动，改为立即关闭。")
         ours.clear()
         ui.end()
-        (folder/"result").write_text("已断开连接。显卡保留 15 分钟，若云盘还没存完则最多保留 40 分钟，期间计费。"
-                                    f"要继续用就输入 cogpu {models.flag(model)} --gpu {card}，立即关机请输入 cogpu --stop --gpu {card}。\n")
+        (folder/"result").write_text(words.tell("已断开连接。显卡保留 15 分钟，若云盘还没存完则最多保留 40 分钟，期间计费。")+"\n", encoding="utf8")
+    except RuntimeError as exc:
+        failed = exc
+        exc.settled = not ours and not reuse  # Never assigned
+        raise
     finally:
         try:
             if ours:
                 ui.end()
-                stop(name, ours[0])
+                released = stop(name, ours[0])  # A failed release raises its own error.
+                if failed:
+                    failed.settled = released or ours[0] is not None
         finally:
             (folder.parent/"monitor").unlink(missing_ok=True)
             shutil.rmtree(tunnel, ignore_errors=True)
@@ -476,8 +526,9 @@ def main(args):
         service(folder, *args)
         status = 0
     except (OSError, RuntimeError, ValueError, sp.SubprocessError) as exc:
-        message = f"cogpu: {exc} 请用 cogpu status 核对是否有显卡正在计费。\n"
-        (folder/"result").write_text(message)
+        known = getattr(exc, "settled", False) or "cogpu status" in str(exc)
+        message = f"cogpu: {runtimes.reason(exc)}"+("" if known else " 请用 cogpu status 核对是否有显卡正在计费。")
+        (folder/"result").write_text(words.tell(message)+"\n", encoding="utf8")
     finally:
         (folder/"done.new").write_text(str(status))
         (folder/"done.new").replace(folder/"done")
@@ -485,4 +536,5 @@ def main(args):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    with words.spoken():
+        sys.exit(main(sys.argv[1:]))

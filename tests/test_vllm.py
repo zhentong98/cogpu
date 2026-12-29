@@ -1,14 +1,21 @@
 """Offline checks of the exact Python worker sent to Colab by bin/cogpu."""
 import ast
-import os
+import contextlib
+import functools
 import hashlib
+import http.client
+import http.server
+import io
 import json
+import os
 import pathlib
 import re
+import select
 import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -22,9 +29,9 @@ WORKER = SCRIPT.split('worker = r"""', 1)[1].split('"""', 1)[0]
 
 def extract():
     namespace = dict(atomic=False, llama=False, spec=None, pathlib=pathlib, re=re, json=json,
-                     record=lambda _: None, report=lambda _: None)
+                     record=lambda _: None, report=lambda _: None, sees_images=lambda: True)
     for node in ast.walk(ast.parse(WORKER)):
-        if isinstance(node, ast.FunctionDef) and node.name in {"low_budget", "one_system", "file_hash", "mirror", "cache_plan", "execution_args"}:
+        if isinstance(node, ast.FunctionDef) and node.name in {"low_budget", "hide_images", "one_system", "file_hash", "mirror", "cache_plan", "execution_args"}:
             exec(textwrap.dedent(ast.get_source_segment(WORKER, node)), namespace)
         if isinstance(node, ast.Assign) and any(
             isinstance(target, ast.Name) and target.id == "files" for target in node.targets
@@ -165,6 +172,167 @@ class WorkerTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 ns["mirror"](drive,Path(tmp)/"new","恢复")
 
+    def test_a_model_without_vision_gets_text_for_every_image(self):
+        ns = extract()
+        note = "[An image was removed here. This model cannot see images.]"
+        claude = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "fixture"}}
+        codex = {"type": "input_image", "image_url": "data:image/png;base64,fixture"}
+        call = {"type": "tool_use", "id": "1", "name": "Draw", "input": {"content": [claude]}}
+
+        def messages(image):
+            return {"messages": [{"role": "user", "content": [image, {"type": "text", "text": "Color?"}]},
+                                 {"role": "assistant", "content": [call]},
+                                 {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "1", "content": [image]}]},
+                                 {"role": "user", "content": "thanks"}]}
+
+        def responses(image):
+            return {"input": [{"type": "message", "role": "user", "content": [image, {"type": "input_text", "text": "Color?"}]},
+                              {"type": "function_call_output", "call_id": "1", "output": [image]},
+                              {"type": "function_call_output", "call_id": "2", "output": "plain"}]}
+        for llama, spec in ((False, None), (True, None), (True, {"model": "a/b"})):
+            for body, image, kind in ((messages, claude, "text"), (responses, codex, "input_text")):
+                for sees in (True, False):
+                    with self.subTest(llama=llama, spec=spec, kind=kind, sees=sees):
+                        ns.update(llama=llama, spec=spec, sees_images=lambda: sees)
+                        sent = ns["low_budget"](json.loads(json.dumps(body(image))))
+                        key = "input" if kind == "input_text" else "messages"
+                        self.assertEqual(sent[key], body(image if sees else {"type": kind, "text": note})[key])
+            ns["sees_images"] = lambda: False
+            self.assertEqual(ns["low_budget"]({"input": "hi"})["input"], "hi")
+
+    def test_the_running_engine_says_whether_it_sees_images(self):
+        ns = dict(json=json, urllib=__import__("urllib.request"), functools=functools)
+        source = WORKER.split("    @functools.cache\n", 1)[1].split("\n    def hide_images", 1)[0]
+        for listing, sees in (({"architecture": {"input_modalities": ["text", "image"]}}, True),  # llama.cpp b13171
+                              ({"architecture": {"input_modalities": ["text"]}}, False),
+                              ({"id": "qwen4:35b-a3b", "owned_by": "vllm"}, False)):
+            exec(textwrap.dedent(source), ns)
+            with patch("urllib.request.urlopen") as models:
+                models.return_value.__enter__.return_value.read.return_value = json.dumps({"data": [listing]})
+                self.assertEqual(ns["sees_images"](), sees)
+
+    @unittest.skipIf(os.name == "nt", "Remote code runs on Linux")
+    def test_a_cancelled_request_leaves_the_model_at_once(self):
+        left = []
+
+        class Model(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if body["started"]:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.end_headers()
+                    self.wfile.write(b"event: content_block_start\ndata: {}\n\n")
+                began = time.monotonic()
+                select.select([self.connection], [], [], 8)  # Still reading the prompt, or between two words
+                left.append(time.monotonic()-began)
+        with patch("socket.getfqdn", return_value="localhost"):  # The lookup can take 35 seconds on a hosted Mac
+            model = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model)
+        threading.Thread(target=model.serve_forever, daemon=True).start()
+        self.addCleanup(model.server_close)
+        self.addCleanup(model.shutdown)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = WORKER.split("\ntry:\n    prepare()")[0].replace("/tmp/cogpu", tmp+"/cogpu").replace("18992", str(model.server_port))
+            ns, reports = {}, []
+            exec(source, ns)
+            ns["report"] = reports.append
+            with patch.dict(os.environ, CC_REUSE="no"), patch.object(sys, "path", [str(REMOTE.parent), *sys.path]), \
+                    patch("socket.getfqdn", return_value="localhost"), contextlib.redirect_stderr(io.StringIO()):
+                gateway = threading.Thread(target=ns["serve_gateway"], args=("m", root/"none", root, lambda body: body))
+                gateway.start()
+                try:
+                    while not reports:
+                        time.sleep(.01)
+                    port, key = reports[0].removeprefix("CC_READY=").split(":")
+                    for started in (False, True):
+                        with self.subTest(started=started):
+                            client = http.client.HTTPConnection("127.0.0.1", int(port), timeout=10)
+                            client.request("POST", "/v1/messages", json.dumps({"started": started}), {"X-CC-Session": key})
+                            if started:
+                                client.getresponse().read1(10)
+                            time.sleep(.3)
+                            client.close()
+                            while not left:
+                                time.sleep(.01)
+                            self.assertLess(left.pop(), 4)
+                finally:
+                    (root/"close").touch()
+                    gateway.join()
+
+    def fetch(self, hub, seen=lambda _: None):
+        """Run the real download step with a stand-in for Hugging Face."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/"model").mkdir()
+            (root/"tqdm").mkdir()
+            (root/"tqdm/auto.py").write_text(textwrap.dedent("""
+                import threading
+                class tqdm:
+                    lock = threading.RLock()
+                    def __init__(self, unit="it"):
+                        self.unit, self.n = unit, 0
+                    def update(self, n=1):
+                        self.n += n
+                    def get_lock(self):
+                        return self.lock
+                """))
+            (root/"huggingface_hub.py").write_text("import pathlib, time\ndef snapshot_download(local_dir, tqdm_class, **_):\n"
+                                                   + textwrap.indent(textwrap.dedent(hub), "    "))
+            ns = {}
+            exec(WORKER.split("\ntry:\n    prepare()")[0], ns)
+
+            def report(message):
+                seen(message)
+                if "40%" in message and "没有收到数据" in message:
+                    (root/"go").touch()
+
+            def start(name, command, **env):
+                with (root/name).open("w") as log:
+                    return subprocess.Popen(command, cwd=root, stdout=log, stderr=log, env=dict(os.environ, PYTHONPATH=tmp, **env))
+            ns.update(root=root, models=root/"model", manifest="complete.txt", model="a/b", repo_id="a/b", revision="rev",
+                      start=start, report=report, no_room="磁盘放不下")
+            for node in ast.walk(ast.parse(WORKER)):
+                if isinstance(node, ast.FunctionDef) and node.name in ("fetch_model", "file_hash"):
+                    exec(textwrap.dedent(ast.get_source_segment(WORKER, node)).replace("silent >= 30", "silent >= .4"), ns)
+            with patch.object(time, "sleep", side_effect=lambda _, wait=time.sleep: wait(.05)):
+                ns["fetch_model"]({"w.gguf": [2000000000, "0"*64]})
+
+    def test_download_counts_bytes_as_they_arrive(self):
+        seen = []
+        with self.assertRaises(FileNotFoundError):  # The stand-in delivers no file to check
+            self.fetch("""
+                network, files, count = tqdm_class(unit="B"), tqdm_class(unit="B"), tqdm_class()
+                network.update(800000000)
+                files.update(100000000)
+                count.update(1)
+                while not pathlib.Path("go").exists():
+                    time.sleep(.01)
+                """, seen.append)
+        arrived = [message for message in seen if message.startswith("正在下载模型|40% 0.8/2.0 GB · ")]
+        self.assertRegex(arrived[0], r"平均 [\d.]+ MB/s$")
+        self.assertRegex(arrived[-1], r"已有 \d+ 秒没有收到数据$")
+
+    def test_a_full_disk_is_not_a_network_failure(self):
+        with self.assertRaisesRegex(RuntimeError, "^磁盘放不下$"):
+            self.fetch('raise OSError(28, "No space left on device")')
+        with self.assertRaisesRegex(RuntimeError, "Hugging Face 下载失败"):
+            self.fetch('raise ConnectionError("huggingface.co unreachable")')
+
+    @unittest.skipIf(os.name == "nt", "Remote code runs on Linux")
+    def test_errors_name_the_step_without_its_progress(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            step = 'report("正在下载模型|43% 7.8/18.2 GB")'
+            for ending, reply in ((f"{step}; raise RuntimeError('坏了')", "CC_ERROR=正在下载模型 / 坏了"),
+                                  (f"{step}; os._exit(1)", "CC_ERROR=后台进程已退出，最后进度 正在下载模型")):
+                subprocess.run([sys.executable, "-c", WORKER.replace("\n    prepare()\n", f"\n    {ending}\n")], cwd=tmp, capture_output=True)
+                poll = (REMOTE/"poll.py").read_text().replace("/tmp", tmp)
+                shown = subprocess.run([sys.executable, "-c", poll], env=dict(os.environ, CC_JOB=""), capture_output=True, text=True).stdout
+                self.assertEqual(shown.strip(), reply)
+
     def test_pinned_snapshot(self):
         files = extract()["files"]
         self.assertEqual(len(files), 28)
@@ -277,13 +445,14 @@ with ThreadPoolExecutor(2) as pool:
         source = WORKER.split("\ntry:\n    prepare()")[0].replace("        configure_llama()", "        raise RuntimeError('install')")
         script = "import subprocess, time; subprocess.Popen(['sleep', '60']); print(flush=True); time.sleep(60)"
         for case, error in (("parked", "install"), ("in use", "--normal"), ("unknown process", "--normal"),
-                            ("no answer", "没有等到电脑确认")):
+                            ("no answer", "没有等到电脑确认"), ("drive left connected", "没能断开 Google 云盘"),
+                            ("drive left while saving", "没能断开 Google 云盘")):
             with self.subTest(case), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
                 job, old, idle, sync = base/"cogpu.job", base/"cogpu-vllm", base/"cogpu.idle", base/"cogpu.save"
                 job.mkdir()
                 (old/"model").mkdir(parents=True)
-                sync.write_text("DONE")
+                sync.write_text("BUSY 10%" if case == "drive left while saving" else "DONE")
                 if case != "in use":
                     idle.write_text("owner")
                 server = subprocess.Popen([sys.executable, "-c", script], cwd=tmp if case == "unknown process" else job,
@@ -298,15 +467,17 @@ with ThreadPoolExecutor(2) as pool:
                 def report(message):
                     if message.startswith("CC_SWAP="):
                         asked.append((message, server.poll(), old.exists()))
-                        if case == "parked":
+                        if case != "no answer":
                             (job/"joined").touch()
+                    elif message.startswith("正在等上一个模型存好"):
+                        sync.write_text("ERROR")
                 ns = {}
                 exec(source.replace("/tmp/cogpu", tmp+"/cogpu"), ns)
                 ns["report"] = report
                 with patch.dict(os.environ, CC_MODEL="qwen4-atomic", CC_REUSE="yes", CC_CONTEXT="auto"), \
                         patch("pathlib.Path.cwd", return_value=job), patch("os.sysconf", return_value=2**20), \
                         patch("subprocess.check_output", return_value="NVIDIA A100"), \
-                        patch("urllib.request.urlopen") as models, \
+                        patch("urllib.request.urlopen") as models, patch("pathlib.Path.is_mount", return_value="drive" in case), \
                         patch.object(time, "sleep", side_effect=lambda _, wait=time.sleep: wait(.01)), \
                         self.assertRaisesRegex(RuntimeError, error):
                     models.return_value.__enter__.return_value.read.return_value = b'{"data":[{"id":"qwen4:35b-a3b"}]}'
@@ -315,7 +486,8 @@ with ThreadPoolExecutor(2) as pool:
                 gone = case == "parked"
                 self.assertEqual((old.exists(), sync.exists(), bool(left)), (not gone,)*3)
                 # The old model is still running while the machine waits for the computer
-                self.assertEqual(asked, [("CC_SWAP=qwen4:35b-a3b", None, True)] if case in ("parked", "no answer") else [])
+                self.assertEqual(asked, [("CC_SWAP=qwen4:35b-a3b", None, True)] if case in (
+                    "parked", "no answer", "drive left while saving") else [])
 
     def test_named_model_launch(self):
         import os
@@ -357,6 +529,11 @@ with ThreadPoolExecutor(2) as pool:
                 (root/"model/a/w.gguf").write_bytes(b"data")
                 with self.assertRaisesRegex(RuntimeError, "打不开这个模型"):
                     ns["prepare"]()
+                (root/"model/complete.txt").unlink()
+                launch.reset_mock()
+                with patch("shutil.disk_usage", return_value=Mock(free=3)), self.assertRaisesRegex(RuntimeError, "磁盘放不下"):
+                    ns["prepare"]()
+                launch.assert_not_called()
 
     def test_atomic_launch_and_wrong_model_reconnect(self):
         import os
@@ -401,6 +578,13 @@ with ThreadPoolExecutor(2) as pool:
                 install.reset_mock()
                 with self.assertRaisesRegex(RuntimeError,"cogpu --normal"):
                     ns["prepare"]()
+                request.side_effect = OSError
+                with self.assertRaisesRegex(RuntimeError, "已停止运行.*cogpu --stop"):
+                    ns["prepare"]()
+                (root/"server.pid").unlink()
+                with self.assertRaisesRegex(RuntimeError, "没有回应.*cogpu --stop"):
+                    ns["prepare"]()
+                request.side_effect = None
                 install.assert_not_called()
                 launch.assert_called_once()
                 os.environ["CC_REUSE"] = "no"

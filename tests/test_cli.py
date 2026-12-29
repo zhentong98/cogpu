@@ -66,7 +66,7 @@ class LauncherTests(unittest.TestCase):
         shutil.copytree(ROOT / "bin", self.project / "bin")
         shutil.copytree(ROOT / "lib", self.project / "lib")
         shutil.copy2(ROOT / "install.sh", self.project)
-        self.env = dict(HOME=str(self.home), PATH=f"{self.home}/bin:/usr/bin:/bin")
+        self.env = dict(HOME=str(self.home), PATH=f"{self.home}/bin:/usr/bin:/bin", COGPU_LANGUAGE="zh")
         self.log = self.home / "events"
         self.install()
 
@@ -98,8 +98,8 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(package["name"], "@chentong98/cogpu")
         files = {entry["path"] for entry in package["files"]}
         self.assertEqual({f for f in files if f.startswith("lib/") and f.count("/")==1},
-                         {f"lib/{module}.py" for module in ("agents","chats","metrics","models","web","monitor","preferences","runtimes","ssh_bridge","ssh_recovery","cli","owner","doctor","progress","drive")} | {"lib/web.html"})
-        self.assertTrue({"bin/cogpu", "bin/cli.cjs", "bin/help.txt", "bin/gpu.txt", "LICENSE", "package.json"} <= files)
+                         {f"lib/{module}.py" for module in ("agents","chats","metrics","models","web","words","monitor","preferences","runtimes","ssh_bridge","ssh_recovery","cli","owner","doctor","progress","drive")} | {"lib/web.html"})
+        self.assertTrue({"bin/cogpu", "bin/cli.cjs", "bin/help.txt", "bin/gpu.txt", "bin/help.zh-CN.txt", "bin/gpu.zh-CN.txt", "LICENSE", "package.json"} <= files)
         self.assertFalse(any(f.startswith(("tests/",".github/")) for f in files))
         npm("install", "-g", "--prefix", str(prefix), str(self.home/package["filename"]))
         self.env["PATH"] = os.pathsep.join([str(prefix/"bin"), self.env["PATH"], str(Path(shutil.which("node")).parent)])
@@ -109,7 +109,7 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("OFF", self.invoke("config").stdout)
         self.fake_runtime()
         self.assertIn("off", self.invoke("--status").stdout)
-        self.assertIn("没有 cogpu 会话", self.invoke("--monitor","--once").stdout)
+        self.assertIn("没有 cogpu 的显卡", self.invoke("--monitor","--once").stdout)
         result = self.invoke("--normal", "--gpu", "L4", "-p", "a b")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("OK", result.stdout)
@@ -261,12 +261,16 @@ echo OK
         folder = root/"hub-test/tunnel"
         folder.mkdir(parents=True)
         (folder/"ssh-state").write_text("SSH retry 429\n")
+        (folder.parent/"pid").write_text(str(os.getpid()))
         other = self.home/"hub-other/tunnel"
         other.mkdir(parents=True)
         (other/"ssh-state").write_text("SSH retry 429\n")
         for value, shown in ((f"mock-cogpu {folder}", True), (f"previous {folder}", False), (f"mock-cogpu {other}", False)):
             (root/"monitor").write_text(value)
             self.assertEqual("SSH retry 429" in self.invoke("--status").stdout, shown)
+        (root/"monitor").write_text(f"mock-cogpu {folder}")
+        (folder.parent/"pid").write_text("")  # The computer lost power.
+        self.assertNotIn("SSH retry 429", self.invoke("--status").stdout)
 
     def test_settings_are_local_and_resettable(self):
         self.stub("colab", 'touch "$HOME/events"; exit 1')
@@ -338,7 +342,7 @@ echo OK
         self.assertFalse(self.log.exists())
         pref.write_text("atomic\n")
         self.install()
-        self.assertIn("Local default: AtomicChat", self.invoke("--help").stdout)
+        self.assertIn("当前默认：AtomicChat", self.invoke("--help").stdout)
         result = self.invoke("--resume","old-id")
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(result.stdout.strip(),"--model qwen4-atomic --resume old-id")
@@ -365,7 +369,7 @@ echo OK
         path = self.home/".local/share/cogpu/settings.json"
         old = {"model":"atomic","context":"128k","bypass":"on"}
         path.write_text(json.dumps(old))
-        self.assertIn("60 min",self.invoke("config").stdout)
+        self.assertIn("60 分钟",self.invoke("config").stdout)
         self.assertEqual(json.loads(path.read_text()),old)
         self.assertEqual(self.invoke("config","wait","95").returncode,0)
         self.assertEqual(json.loads(path.read_text()),dict(old,wait="95"))
@@ -375,7 +379,7 @@ echo OK
             self.assertEqual(result.returncode,0,result.stderr)
             self.assertIn(f"最多等 {minutes} 分钟",result.stderr)
             self.assertEqual(result.stdout.strip(),"--model qwen4-atomic --dangerously-skip-permissions -p a b")
-            self.assertIn("95 min",self.invoke("config").stdout)
+            self.assertIn("95 分钟",self.invoke("config").stdout)
         result = self.invoke("--gpu","A100","--","--wait","70")
         self.assertNotIn("最多等",result.stderr)
         self.assertIn("--wait 70",result.stdout)
@@ -465,7 +469,7 @@ echo OK
         self.simulate_allocations(["HTTP 503"])
         script = self.home/"bin/colab"
         script.write_text(script.read_text().replace('echo "HTTP 503" >&2', 'echo "$5" > "$HOME/$3.card"; echo "HTTP 503" >&2'))
-        self.fail_calls(sessions="2")
+        self.fail_calls(sessions="3")
         result = self.invoke("--gpu","A100")
         self.assertNotEqual(result.returncode,0)
         self.assertFalse((self.home/"cogpu-a100.card").exists())

@@ -1,4 +1,5 @@
 """One local GPU owner per runtime; each chat holds one lease."""
+import codecs
 import contextlib
 import http.client
 import json
@@ -13,13 +14,14 @@ import tempfile
 import time
 
 if __package__:
-    from . import agents, models, runtimes
+    from . import agents, models, runtimes, words
     from .drive import mount
     from .progress import live_console
 else:
     import agents
     import models
     import runtimes
+    import words
     from drive import mount
     from progress import live_console
 
@@ -79,7 +81,7 @@ def stop():
             (folder/"stopping").touch()
 
 
-def hold(folder, tmp, gpu, model):
+def hold(folder, tmp, gpu, model, connected=lambda: True):
     with gate():
         if active() != folder:
             return 1
@@ -90,6 +92,11 @@ def hold(folder, tmp, gpu, model):
         with gate():
             if (folder/"stopping").exists():
                 return 1
+            if not connected():
+                (folder/"closing").touch()
+                if "主机密钥" in (Path(tmp)/"ssh-state").read_text():
+                    raise RuntimeError("显卡的身份校验失败，聊天断开了，并已关机。")
+                raise RuntimeError("Google 已经收回这台机器，聊天断开了。需要时请重新申请显卡。")
             if not clients(folder):
                 (folder/"closing").touch()
                 break
@@ -145,16 +152,17 @@ def context_limit(model, port, header):
 
 
 def check_join(folder, gpu, wait, model):
-    planned, mode, selected = (folder/"request").read_text().split()
+    request = (folder/"request").read_text()
+    planned, selected = runtimes.wanted(request), request.split()[2]
     if (folder/"hardware").exists():
         check_gpu(gpu, wait, (folder/"hardware").read_text().strip())
     elif planned != "auto":
         check_gpu(gpu, wait, planned)
-    elif gpu != "auto" or (wait == "yes" and mode != "yes"):
+    elif gpu != "auto" or wait == "yes":
         target = gpu if gpu != "auto" else "A100"
         raise RuntimeError(f"原窗口还在选卡，无法保证拿到 {target}。没有另开申请，请查看原窗口。")
     if selected != model:
-        raise RuntimeError(f"其他窗口正在使用 {selected}。请用 cogpu {models.flag(selected)} 加入，原窗口不受影响。")
+        raise RuntimeError(f"其他窗口正在使用 {selected}。请加上 {models.flag(selected)} 再运行一次来加入，原窗口不受影响。")
 
 
 class ServiceClosing(RuntimeError):
@@ -197,6 +205,7 @@ def register(gpu, wait, drive, model, context="auto", wait_minutes="60"):
 
 
 def follow(file, done, proc, seen):
+    decoder = codecs.getincrementaldecoder("utf8")("replace")
     while True:
         ended = done.exists() or (file.parent/"done").exists() or (proc is not None and proc.poll() is not None)
         try:
@@ -209,7 +218,10 @@ def follow(file, done, proc, seen):
                 data = stream.read()
                 seen[0] = stream.tell()
                 if data:
-                    sys.stderr.buffer.write(data)
+                    if words.language() == "en":  # An owner that the page started writes Chinese.
+                        sys.stderr.write(decoder.decode(data).replace("\r\n", "\n"))
+                    else:
+                        sys.stderr.buffer.write(data)
                     sys.stderr.flush()
         if ended:
             return
@@ -217,7 +229,7 @@ def follow(file, done, proc, seen):
             if not proc:
                 print("原窗口已退出，请在这里完成 Google 云盘授权。", file=sys.stderr)
             try:
-                if mount(SESSION):
+                if mount(SESSION, lambda: runtimes.owner_alive(file.parent) and not (file.parent/"stopping").exists()):
                     print("这次没连上，正在检查云盘。", file=sys.stderr)
             finally:
                 (file.parent/"mount").unlink(missing_ok=True)
@@ -226,7 +238,7 @@ def follow(file, done, proc, seen):
         time.sleep(.2)
 
 
-def leave(folder, proc, seen):
+def leave(folder, proc, seen, again=""):
     with gate():
         (folder/f"client-{os.getpid()}").unlink(missing_ok=True)
         others = clients(folder)
@@ -235,14 +247,16 @@ def leave(folder, proc, seen):
                 print((folder/"result").read_text(), end="", file=sys.stderr)
             return
         if others:
-            print(f"还有 {len(others)} 个聊天窗口，继续保留显卡和 SSH。", file=sys.stderr)
+            print(f"还有 {len(others)} 个聊天窗口，继续保留显卡和 SSH。" if (folder/"hardware").exists() else
+                  f"还有 {len(others)} 个窗口在等显卡，会继续申请。", file=sys.stderr)
             return
         if not proc:  # Another window started the owner. Show only what it says from now on.
             seen[0] = (folder/"startup").stat().st_size
         (folder/"closing").touch()
     if not (folder/"ready").exists() and not (folder/"done").exists():
         with contextlib.suppress(OSError):  # The terminal may already be closed.
-            print("正在取消，请等待 Colab 返回申请结果，不要重复按 Ctrl+C。", file=sys.stderr)
+            print("\r\033[J"*live_console(sys.stderr)+"正在取消，请稍等。如果 Colab 还在处理申请，要等它返回结果。不要重复按 Ctrl+C。",
+                  file=sys.stderr)
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     follow(folder/"startup", folder/"done", proc, seen)
     follow(folder/"result", folder/"done", proc, [0])
@@ -259,6 +273,8 @@ def leave(folder, proc, seen):
             (folder/name).unlink(missing_ok=True)
         with contextlib.suppress(OSError):
             folder.rmdir()
+    if again and explained and not status:  # Not when another window turned the GPU off
+        print(again, file=sys.stderr)
     if status and not isinstance(sys.exc_info()[1], KeyboardInterrupt):
         if explained:  # The owner already said what went wrong.
             sys.exit(1)
@@ -328,6 +344,12 @@ def chat(gpu, wait, drive, model, context, wait_minutes, *args, agent="claude", 
         try:
             with runtimes.routing():
                 cards = runtimes.inventory()
+                if gpu != "auto" and cards.get("cogpu") == "auto":
+                    use("cogpu")
+                    with gate():
+                        other = active()
+                        if other and (other/"closing").exists():  # Cancelled, but Colab has yet to answer.
+                            raise ServiceClosing("上一个窗口仍在断开连接，请几秒后重试。")
                 use(select_session(cards, gpu, wait, model))
                 if gpu=="auto" and SESSION!="cogpu":
                     gpu = cards[SESSION]
@@ -348,11 +370,13 @@ def chat(gpu, wait, drive, model, context, wait_minutes, *args, agent="claude", 
                 if time.monotonic() >= deadline:
                     raise RuntimeError("旧请求尚未结束，已停止等待。请运行 cogpu status。")
                 time.sleep(.5)
-    seen = [0]
+    seen, again = [0], ""
     try:
         if proc is None and not (folder/"ready").exists():
-            print(f"正在等原窗口准备 {cards.get(SESSION,gpu)} · {model}。进度请看原窗口，不会重复申请。", file=sys.stderr)
-        follow(folder/"startup" if proc else folder/"empty", folder/"ready", proc, seen)
+            print(f"正在和另一个窗口一起等 {cards.get(SESSION,gpu)} · {model}，不会重复申请。", file=sys.stderr)
+        if proc is None:
+            seen[0] = (folder/"startup").stat().st_size
+        follow(folder/"startup", folder/"ready", proc, seen)
         if not (folder/"ready").exists() or (folder/"done").exists():
             raise RuntimeError("无法启动共享服务。")
         tmp, actual, selected = ready_info(folder)
@@ -360,6 +384,8 @@ def chat(gpu, wait, drive, model, context, wait_minutes, *args, agent="claude", 
         if selected != model:
             raise RuntimeError("无法核对当前模型，请检查原窗口。")
         print(f"已连接 {actual}，正在打开 {agents.AGENTS[agent].title}。",file=sys.stderr)
+        tool = "" if agent == "claude" else ("web" if launch else agent)+" "
+        again = f"要继续用请运行 cogpu {tool}{models.flag(model)} --gpu {actual}，要立即关机请运行 cogpu --stop --gpu {actual}。"
         return run_client(tmp, model, args, context if actual == "A100" else "auto", agent, mode, launch)
     finally:
-        leave(folder, proc, seen)
+        leave(folder, proc, seen, again)

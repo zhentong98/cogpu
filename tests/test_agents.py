@@ -64,6 +64,14 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(argv[-4:], ["--model", MODEL, "exec", "hi"])
         self.assertEqual(env["COGPU_SESSION"], KEY)
 
+    def test_resume_reaches_each_agent_in_its_own_words(self):
+        """OpenCode and Codex reject --resume, after the GPU has started billing."""
+        for args, opencode, codex in ((["--resume"], ["--continue"], ["resume"]),
+                                      (["--resume", "abc", "--verbose"], ["--session", "abc", "--verbose"], ["resume", "abc", "--verbose"])):
+            self.assertEqual(self.launch("claude", *args)[0][-len(args):], args)
+            self.assertEqual(self.launch("opencode", *args)[0][-len(opencode):], opencode)
+            self.assertEqual(self.launch("codex", *args)[0][-len(codex):], codex)
+
     def test_codex_permissions(self):
         self.assertEqual(self.launch("codex", mode="on")[0][-1], "--dangerously-bypass-approvals-and-sandbox")
         self.assertEqual(self.launch("codex", mode="off")[0][-4:],
@@ -102,7 +110,12 @@ class AgentTests(unittest.TestCase):
         with patch.object(doctor.agents, "find", side_effect=lambda name: name in have and "/bin/"+name):
             self.assertEqual(doctor.installed(), ["codex"])
             doctor.check(["codex"])
-            with self.assertRaisesRegex(RuntimeError, "opencode: https"):
+            # setup would find Codex and install nothing, so it must not be the advice.
+            with patch.object(doctor, "say", side_effect=lambda zh, en: en), self.assertRaises(RuntimeError) as refused:
+                doctor.check(["opencode"])
+            self.assertIn("npm install -g @opencode/cli", str(refused.exception).replace("npm.cmd", "npm"))
+            self.assertNotIn("cogpu setup", str(refused.exception))
+            with self.assertRaisesRegex(RuntimeError, "opencode: npm"):
                 doctor.check(["opencode"])
 
 

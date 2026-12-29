@@ -6,9 +6,12 @@ import sys
 import tempfile
 
 if __package__:
-    from . import models
+    from . import models, words
 else:
     import models
+    import words
+
+say = words.say
 
 ROOT = Path.home()/".local/share/cogpu"
 FILE = ROOT/"settings.json"
@@ -16,8 +19,11 @@ DEFAULTS = {"model": "normal", "context": "auto", "bypass": "off", "wait": "60"}
 OPTIONS = {"model": ("normal", "atomic"), "context": ("auto", "64k", "128k", "192k", "256k"),
            "bypass": ("off", "on")}
 MODELS = {"normal": "Normal · vLLM", "atomic": "AtomicChat · llama.cpp"}
-WARNING = ("YOLO skips most permission prompts. Commands and file changes run on your computer.\n"
-           "YOLO 会跳过大部分权限确认，可直接执行本机命令和改写文件。仅在隔离环境中使用。")
+
+
+def warning():
+    return say("YOLO 会跳过大部分权限确认，可直接执行本机命令和改写文件。仅在隔离环境中使用。",
+               "YOLO skips most permission prompts. Commands and file changes run on your computer.")
 
 
 def valid_minutes(value):
@@ -26,22 +32,26 @@ def valid_minutes(value):
 
 def validate(settings):
     if not isinstance(settings, dict) or set(settings) != set(DEFAULTS):
-        raise ValueError("Invalid preferences. Run cogpu config reset to restore defaults.")
+        raise ValueError(say("设置文件无效。请运行 cogpu config reset 恢复默认。", "Invalid preferences. Run cogpu config reset to restore defaults."))
     if not valid_minutes(settings["wait"]):
-        raise ValueError("Wait must be a positive whole number of minutes (1 to 999999).")
+        raise ValueError(say("wait 要写 1 到 999999 之间的整数分钟。", "Wait must be a positive whole number of minutes (1 to 999999)."))
     for key, choices in OPTIONS.items():
         if key == "model" and isinstance(settings[key], str) and models.NAME.fullmatch(settings[key]):
             continue
         if settings[key] not in choices:
-            raise ValueError(f"Invalid {key}. Choose {' / '.join(choices)} or use cogpu config reset.")
+            raise ValueError(say(f"{key} 的值无效。可选 {' / '.join(choices)}，或运行 cogpu config reset。",
+                                 f"Invalid {key}. Choose {' / '.join(choices)} or use cogpu config reset."))
     return settings
 
 
 def load():
     if FILE.is_symlink():
-        raise ValueError("Refusing a symlinked settings.json")
+        raise ValueError(say("settings.json 是链接文件，没有读取。", "Refusing a symlinked settings.json"))
     if FILE.exists():
-        data = json.loads(FILE.read_text(encoding="utf-8"))
+        try:
+            data = json.loads(FILE.read_text(encoding="utf-8"))
+        except ValueError:
+            data = None
         if isinstance(data, dict):
             # Settings saved before beta.6 have no wait field.
             data.setdefault("wait", DEFAULTS["wait"])
@@ -69,21 +79,23 @@ def save(settings):
 
 
 def show(settings):
-    model = MODELS.get(settings["model"], settings["model"]+models.untested(settings["model"]))
+    model = MODELS.get(settings["model"]) or words.tell(settings["model"]+models.untested(settings["model"]))
     ctx = settings["context"].upper()
     limit = "256K" if ctx=="AUTO" else ctx
-    print("\n  cogpu  /  Settings · 本机设置\n")
-    print(f"  1  Model     默认模型    {model}")
-    print(f"  2  Context   上下文      {ctx}")
-    print(f"  3  YOLO      跳过确认    {settings['bypass'].upper()}")
-    print(f"  4  Wait      等卡上限    {settings['wait']} min · 仅限 --wait\n")
+    print(say("\n  cogpu  /  本机设置\n", "\n  cogpu  /  Settings\n"))
+    print(say("  1  默认模型    ", "  1  Model        ")+model)
+    print(say("  2  上下文      ", "  2  Context      ")+ctx)
+    print(say("  3  跳过确认    ", "  3  Skip prompts ")+f"{settings['bypass'].upper()} (YOLO)")
+    print(say("  4  等卡上限    ", "  4  Wait         ")+say(f"{settings['wait']} 分钟，只用于 --wait", f"{settings['wait']} minutes, only with --wait"))
+    print(say("  5  语言        中文\n", "  5  Language     English\n"))
     if settings["model"]=="atomic":
-        print(f"  AtomicChat · A100 {limit}  /  其他显卡 64K · Other GPUs 64K")
+        print(say(f"  AtomicChat 在 A100 上 {limit}，其他显卡 64K", f"  AtomicChat has {limit} on an A100 and 64K on other GPUs"))
     else:
-        print("  Normal · 64K  /  >64K requires AtomicChat + A100")
+        print(say("  上下文 64K。更大的只支持 A100 的 AtomicChat", "  Context is 64K. More needs AtomicChat on an A100"))
     if settings["bypass"]=="on":
-        print("  ⚠ YOLO ON · 可直接执行本机命令。单次恢复确认请用 --safe。")
-    print("  Local only · 无需申请显卡，已打开的窗口不受影响。")
+        print(say("  ⚠ YOLO 已开，可直接执行本机命令。单次恢复确认请用 --safe。",
+                  "  ⚠ YOLO is on. Commands run without asking. Use --safe to be asked in one chat."))
+    print(say("  这里不申请显卡，已打开的窗口不受影响。", "  This requests no GPU and does not affect open windows."))
 
 
 def menu():
@@ -91,28 +103,30 @@ def menu():
     draft = current.copy()
     while True:
         show(draft)
-        print("\n  [S] Save 保存    [R] Reset 恢复默认    [Q] Quit 放弃修改")
-        choice = input("  选择 / Select > ").strip().lower()
+        print(say("\n  [S] 保存    [R] 恢复默认    [Q] 放弃修改", "\n  [S] Save    [R] Reset    [Q] Quit without saving"))
+        choice = input(say("  选择 > ", "  Select > ")).strip().lower()
         if choice=="q":
             return
         if choice=="r":
             draft = DEFAULTS.copy()
         elif choice=="s":
             if draft["bypass"]=="on" and current["bypass"]!="on":
-                print(WARNING)
-                if input("  Type YOLO to enable / 输入 YOLO 确认 > ").strip()!="YOLO":
-                    print("  未开启 YOLO。")
+                print(warning())
+                if input(say("  输入 YOLO 确认 > ", "  Type YOLO to enable > ")).strip()!="YOLO":
+                    print(say("  未开启 YOLO。", "  YOLO stays off."))
                     draft["bypass"]="off"
                     continue
             save(draft)
-            print("  Saved · 设置已保存，下次打开聊天生效。")
+            print(say("  设置已保存，下次打开聊天生效。", "  Saved. The next chat uses these settings."))
             return
         elif choice=="4":
-            value = input("  Minutes for --wait / 等卡分钟数 [例如 90] > ").strip()
+            value = input(say("  等卡分钟数（例如 90）> ", "  Minutes for --wait, for example 90 > ")).strip()
             if valid_minutes(value):
                 draft["wait"] = value
             elif value:
-                print("  请输入正整数分钟 / Enter 1 to 999999 minutes.")
+                print(say("  请输入 1 到 999999 之间的整数。", "  Enter a whole number from 1 to 999999."))
+        elif choice=="5":
+            words.save("en" if words.language()=="zh" else "zh")
         elif choice in ("1","2","3"):
             key = {"1":"model","2":"context","3":"bypass"}[choice]
             values = OPTIONS[key]
@@ -120,8 +134,8 @@ def menu():
                 values += models.TRIED
             print("  "+("\n  " if key=="model" else "    ").join(f"[{i}] {value}" for i,value in enumerate(values,1)))
             if key=="model":
-                print("  或输入 Hugging Face 的 GGUF 模型 / Or a GGUF model: owner/name")
-            value = input("  选择 / Select > ").strip()
+                print(say("  或输入 Hugging Face 上的 GGUF 模型：作者/模型", "  Or a GGUF model on Hugging Face: OWNER/NAME"))
+            value = input(say("  选择 > ", "  Select > ")).strip()
             if value in {str(i) for i in range(1,len(values)+1)}:
                 value = values[int(value)-1]
             if key=="model" and "/" in value:
@@ -134,14 +148,15 @@ def menu():
             if value in values:
                 draft[key]=value
             elif value:
-                print("  Invalid choice · 无效选项")
+                print(say("  没有这个选项", "  Invalid choice"))
 
 
 def main(args):
     if args==["summary"]:
         data=load()
         label={"atomic": "AtomicChat", "normal": "Qwen4 AWQ (vLLM)"}.get(data["model"], data["model"])
-        print(f"Local default: {label} | context {data['context']} | YOLO {data['bypass']} | wait {data['wait']} min")
+        print(say(f"当前默认：{label} | 上下文 {data['context']} | YOLO {data['bypass']} | 最多等 {data['wait']} 分钟",
+                  f"Local default: {label} | context {data['context']} | YOLO {data['bypass']} | wait {data['wait']} min"))
     elif args==["menu"] and sys.stdin.isatty() and sys.stdout.isatty():
         menu()
     elif args in (["show"],["menu"]):
@@ -149,14 +164,17 @@ def main(args):
     elif args==["reset"]:
         save(DEFAULTS)
         show(DEFAULTS)
+    elif len(args)==3 and args[:2]==["set","language"]:
+        words.save(args[2])
+        show(load())
     elif len(args)==3 and args[0]=="set" and args[1] in DEFAULTS:
         _,key,value=args
         data = load()
         data[key]=models.check(value)["model"] if key=="model" and "/" in value else value.lower()
         validate(data)
         if key=="bypass" and data[key]=="on":
-            print(WARNING,file=sys.stderr)
+            print(warning(),file=sys.stderr)
         save(data)
         show(data)
     else:
-        raise ValueError("Usage: cogpu settings | cogpu config [reset | model normal|atomic|OWNER/NAME | context auto|64k|128k|192k|256k | bypass on|off | wait MINUTES]")
+        raise ValueError(say("用法：", "Usage: ")+"cogpu settings | cogpu config [reset | model normal|atomic|OWNER/NAME | context auto|64k|128k|192k|256k | bypass on|off | wait MINUTES | language zh|en]")

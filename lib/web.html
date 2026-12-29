@@ -9,13 +9,17 @@
 :root {
   color-scheme: dark;
   --wall: #121b24; --panel: #1b2732; --raised: #263542; --line: #344554;
-  --ink: #f3f6f8; --soft: #a9b8c4; --lamp: #ffc233; --lamp-ink: #241a00; --alert: #ff9d85;
+  --ink: #f3f6f8; --soft: #a9b8c4; --edge: #71879a; --lamp: #ffc233; --lamp-ink: #241a00; --alert: #ff9d85;
   --glow: 0;
-  font: 16px/1.55 "Avenir Next", "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", system-ui, sans-serif;
+  font: 100%/1.55 "Avenir Next", "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", system-ui, sans-serif;
 }
 * { box-sizing: border-box; margin: 0; }
 body { min-height: 100vh; background: var(--wall); color: var(--ink); display: grid; place-items: center; padding: 24px; }
 main { width: min(960px, 100%); display: grid; grid-template-columns: 1.05fr 1fr; gap: 16px; }
+header { grid-column: 1 / -1; display: flex; gap: 24px; align-items: flex-start; justify-content: space-between; padding: 0 4px 8px; }
+header p { max-width: 62ch; text-wrap: pretty; }
+#language { flex: none; background: none; color: var(--ink); padding: 6px 14px; border: 1px solid var(--edge); border-radius: 12px; }
+a { color: var(--ink); text-underline-offset: 3px; }
 section { background: var(--panel); border-radius: 24px; padding: 28px; min-width: 0; }
 button { font: inherit; color: inherit; border: 0; cursor: pointer; }
 button:disabled { cursor: default; }
@@ -31,29 +35,30 @@ button:disabled { cursor: default; }
 #arc { fill: none; stroke: var(--lamp); stroke-width: 14; stroke-linecap: round; transform: rotate(-90deg); transform-origin: center; stroke-dasharray: 0 100; transition: stroke-dasharray .6s; }
 .busy #arc { animation: turn 2.4s linear infinite; }
 @keyframes turn { to { transform: rotate(270deg); } }
-#power { width: 188px; height: 188px; border-radius: 50%; background: var(--raised); display: grid; place-content: center; justify-items: center; gap: 10px; font-size: 20px; font-weight: 600; box-shadow: inset 0 2px 0 #ffffff14, 0 14px 30px #0006; transition: background .5s, color .5s, transform .1s; }
-#power:active:not(:disabled) { transform: scale(.97); }
+#power { width: 188px; height: 188px; border-radius: 50%; background: var(--raised); display: grid; place-content: center; justify-items: center; gap: 10px; font-size: 1.25rem; font-weight: 600; border: 1px solid var(--edge); box-shadow: inset 0 2px 0 #ffffff14, 0 14px 30px #0006; transition: background .5s, color .5s, transform .1s; }
+#power:active:not([aria-disabled=true]) { transform: scale(.97); }
 #power svg { position: static; width: 46px; height: 46px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
-.lit #power { background: var(--lamp); color: var(--lamp-ink); }
-#power:disabled { opacity: .65; }
-h1 { font-size: 26px; line-height: 1.3; font-weight: 600; }
-h2 { font-size: 18px; font-weight: 600; }
+.lit #power { background: var(--lamp); color: var(--lamp-ink); border-color: transparent; }
+#power[aria-disabled=true] { opacity: .65; cursor: default; }
+h1 { font-size: 1.625rem; line-height: 1.3; font-weight: 600; }
+h2 { font-size: 1.125rem; font-weight: 600; }
 p { color: var(--soft); }
 #detail { text-wrap: balance; min-height: 3.1em; max-width: 40ch; margin-top: 6px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 #error { color: var(--alert); margin-top: 4px; max-width: 38ch; overflow-wrap: anywhere; }
+#tip { margin-top: 10px; max-width: 40ch; text-wrap: balance; }
 
 #choice { border: 0; padding: 0; margin-top: auto; padding-top: 20px; width: 100%; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
-#choice label { position: relative; background: var(--raised); border-radius: 16px; padding: 12px 10px; cursor: pointer; }
+#choice label { position: relative; background: var(--raised); border: 1px solid var(--edge); border-radius: 16px; padding: 12px 10px; cursor: pointer; }
 #choice input { position: absolute; opacity: 0; }
 #choice b { display: block; font-weight: 600; }
-#choice span { color: var(--soft); font-size: 14px; }
-#choice label:has(:checked) { background: var(--lamp); color: var(--lamp-ink); }
-#choice label:has(:checked) span { color: inherit; }
-#choice label:has(:focus-visible) { outline: 3px solid var(--ink); outline-offset: 3px; }
+#choice span { color: var(--soft); font-size: .875rem; }
+#choice .chosen { background: var(--lamp); color: var(--lamp-ink); border-color: transparent; }
+#choice .chosen span { color: inherit; }
+#choice label:focus-within { outline: 3px solid var(--ink); outline-offset: 3px; }
 
 #talk { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 #folder { color: var(--ink); overflow-wrap: anywhere; }
-#chat { margin-top: auto; width: 100%; padding: 15px 20px; border-radius: 16px; background: var(--ink); color: #14202b; font-weight: 600; font-size: 18px; }
+#chat { margin-top: auto; width: 100%; padding: 15px 20px; border-radius: 16px; background: var(--ink); color: #14202b; font-weight: 600; font-size: 1.125rem; }
 #chat:disabled { background: var(--raised); color: var(--soft); }
 dl { display: grid; grid-template-columns: 1fr auto; margin-top: 10px; }
 dt, dd { padding: 11px 0; border-top: 1px solid var(--line); }
@@ -61,6 +66,10 @@ dt { color: var(--soft); }
 dd { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
 dt:first-of-type, dd:first-of-type { border: 0; }
 #others { color: var(--lamp); margin-top: 8px; }
+#stray { color: var(--lamp); margin-top: 8px; }
+#release { background: none; color: var(--ink); padding: 6px 14px; border: 1px solid var(--edge); border-radius: 12px; }
+#money { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+#money.low { color: var(--lamp); }
 
 dialog { margin: auto; width: min(400px, calc(100% - 48px)); border: 0; border-radius: 24px; padding: 28px; background: var(--raised); color: var(--ink); }
 dialog::backdrop { background: #060b10b3; }
@@ -69,19 +78,23 @@ dialog form { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 dialog button { padding: 13px; border-radius: 14px; background: var(--line); font-weight: 600; }
 dialog button[value=yes] { background: var(--lamp); color: var(--lamp-ink); }
 @media (max-width: 760px) { body { padding: 12px; place-items: start center; } main { grid-template-columns: 1fr; } #machine { grid-row: auto; min-height: 0; } section { padding: 22px; } #chat { margin-top: 12px; } }
-@media (prefers-reduced-motion: reduce) { *, *::before { transition: none !important; } .busy #arc { animation-duration: 12s; } }
+@media (prefers-reduced-motion: reduce) { *, *::before { transition: none !important; } .busy #arc { animation: none; } }
+@media (forced-colors: active) { section, button, dialog { border: 1px solid ButtonBorder; } #choice .chosen { outline: 4px solid Highlight; } .track { stroke: GrayText; } #arc { stroke: Highlight; } }
 </style>
 </head>
 <body>
 <main>
+  <header><p data-t="intro"></p><button id="language" type="button"></button></header>
   <section id="machine" aria-label="GPU">
     <div id="dial">
       <svg viewBox="0 0 264 264" aria-hidden="true"><circle class="track" cx="132" cy="132" r="122"/><circle id="arc" cx="132" cy="132" r="122" pathLength="100"/></svg>
-      <button id="power" type="button" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9M7 6.3a8 8 0 1 0 10 0"/></svg><span id="action"></span></button>
+      <button id="power" type="button" aria-disabled="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9M7 6.3a8 8 0 1 0 10 0"/></svg><span id="action"></span></button>
     </div>
-    <div role="status"><h1 id="title"></h1><p id="detail"></p></div>
+    <h1 id="title" role="status"></h1>
+    <p id="detail"></p>
     <p id="error" role="alert" hidden></p>
-    <fieldset id="choice"></fieldset>
+    <p id="tip" hidden><span id="tipText"></span> <a id="tipLink" target="_blank" rel="noopener noreferrer"></a></p>
+    <fieldset id="choice" aria-label="GPU"></fieldset>
   </section>
   <section id="talk">
     <h2 data-t="talk"></h2>
@@ -94,100 +107,147 @@ dialog button[value=yes] { background: var(--lamp); color: var(--lamp-ink); }
     <h2 data-t="cost"></h2>
     <dl><dt data-t="balance"></dt><dd id="balance"></dd><dt data-t="rate"></dt><dd id="rate"></dd><dt data-t="left"></dt><dd id="left"></dd></dl>
     <p id="others" hidden></p>
+    <p id="stray" hidden><span id="strayText"></span> <button id="release" type="button" data-t="release"></button></p>
+    <p id="money"><span id="moneyText"></span> <a href="https://colab.research.google.com/signup" target="_blank" rel="noopener noreferrer" data-t="buy"></a></p>
   </section>
 </main>
-<dialog id="ask"><h2 data-t="sure"></h2><p data-t="sureText"></p><form method="dialog"><button value="no" data-t="keep"></button><button value="yes" data-t="turnOff"></button></form></dialog>
+<dialog id="ask" aria-labelledby="sure"><h2 id="sure" data-t="sure"></h2><p id="sureText"></p><form method="dialog"><button value="no" data-t="keep"></button><button value="yes" data-t="turnOff"></button></form></dialog>
 <script nonce="NONCE">
-const chinese = navigator.language.startsWith('zh');
-const T = chinese ? {
+const words = {zh: {
+  other: 'English', intro: 'cogpu 从你的 Google Colab 账号租一张显卡，用来运行开源 AI 模型。只有显卡开着时才扣费。',
   turnOn: '开机', turnOff: '关机', cancel: '取消', keep: '继续用', talk: '聊天', chat: '开始聊天', cost: '费用',
   balance: '余额', rate: '现在每小时', left: '照这样还能用', units: n => `${n} 单位`, hours: n => `约 ${n} 小时`, none: '没有在扣费', soon: '正在更新',
   sure: '现在关机？', sureText: '这张卡上正在进行的聊天都会结束。对话记录留在你的电脑上。',
   checking: ['正在查看显卡', '通常几秒钟。'], off: ['显卡已关', '现在没有扣费。选一张显卡，按开机。'],
-  waiting: ['正在等空卡', '拿到显卡前不扣费。'], preparing: ['正在准备模型', '显卡已经开始计费。'],
-  ready: ['可以聊天了', n => `${n} 分钟没有聊天会自动关机。`], kept: ['显卡还开着', '正在计费。可以继续聊天，或关机。'],
-  stopping: ['正在关机', '等 Google 确认后才算关好。'], lost: ['控制页已断开', '终端里的 cogpu web 已停止。请重新运行它。'],
-  resume: '继续使用', about: m => `用 ${m} 在 OpenCode 网页里聊天，可以读写这个文件夹：`,
+  waiting: ['正在等空卡', '拿到显卡前不扣费。'], preparing: ['正在准备模型', '显卡已经开始计费。通常要 10 到 20 分钟。'],
+  drive: ['需要你允许使用云盘', '请在浏览器里点允许，然后回到运行 cogpu web 的终端窗口，按一次回车。显卡正在计费。'],
+  unreachable: ['联系不上 Colab', '请检查网络。如果网络正常，请回到终端按 Ctrl+C，运行 cogpu login，再重新打开 cogpu web。'],
+  ready: ['可以聊天了', n => n < 30 ? `再过 ${n} 分钟没有聊天，就会自动关机。` : '30 分钟没有聊天会自动关机。'], kept: ['显卡还开着', '正在计费。可以继续聊天，或关机。'],
+  stopping: ['正在关机', '等 Google 确认后才算关好。'], lost: ['控制页已断开', '终端里的 cogpu web 已停止。显卡如果开着，会在 15 分钟后自动关机。想继续用，请重新运行 cogpu web。'],
+  strayOff: '账号里还有别的显卡开着，见右边的费用。', stray: card => `账号里有一张不是 cogpu 管理的 ${card}，可能正在计费。`, release: '关掉它',
+  straySure: '如果这张卡是你在 Colab 网页打开的，那里正在运行的内容会丢失。', resume: '继续使用', retry: '再试一次', swap: (old, next) => `正在计费。这张卡上是 ${old}，继续使用会换成 ${next}，要重新下载。`,
+  first: '第一次用 Colab 的账号要先打开 Colab 接受条款，否则会一直等不到。', openColab: '打开 Colab', buy: '购买或查看价格',
+  unit: '“单位”是 Colab 的计算单位，要先在 Colab 购买。', empty: '余额是 0，租不到显卡。', low: n => `余额只够用大约 ${n} 分钟，用完后 Google 会关机。`, about: m => `用 ${m} 在 OpenCode 网页里聊天，可以读写这个文件夹：`,
   asks: '改文件或运行命令前会先问你。', free: '改文件和运行命令前不会问你。', others: n => `另外还有 ${n} 张显卡在计费。在终端运行 cogpu --status 查看。`,
   cards: {A100: '较快，每小时约 9.6 单位', L4: '省钱，每小时约 2.7 单位'}
-} : {
+}, en: {
+  other: '中文', intro: 'cogpu rents a GPU from your Google Colab account and runs an open AI model on it. You pay only while the GPU is on.',
   turnOn: 'Turn on', turnOff: 'Turn off', cancel: 'Cancel', keep: 'Keep it on', talk: 'Chat', chat: 'Start chatting', cost: 'Cost',
   balance: 'Balance', rate: 'Now, per hour', left: 'Lasts at this rate', units: n => `${n} units`, hours: n => `About ${n} hours`, none: 'Nothing is billing', soon: 'Updating',
   sure: 'Turn off now?', sureText: 'Every chat on this GPU ends. Your conversations stay on this computer.',
   checking: ['Looking for your GPU', 'This takes a few seconds.'], off: ['The GPU is off', 'Nothing is billing. Pick a GPU and turn it on.'],
-  waiting: ['Waiting for a free GPU', 'Billing starts once you get one.'], preparing: ['Preparing the model', 'The GPU is billing now.'],
-  ready: ['Ready to chat', n => `Turns off after ${n} minutes without a chat.`], kept: ['The GPU is still on', 'It is billing. Keep chatting or turn it off.'],
-  stopping: ['Turning off', 'Waiting for Google to confirm.'], lost: ['Disconnected', 'cogpu web has stopped in your terminal. Run it again.'],
-  resume: 'Use it again', about: m => `Chat with ${m} in OpenCode. It can read and write this folder:`,
-  asks: 'It asks before it changes files or runs commands.', free: 'It changes files and runs commands without asking.', others: n => `${n} more GPU billing. Run cogpu --status in a terminal.`,
+  waiting: ['Waiting for a free GPU', 'Billing starts once you get one.'], preparing: ['Preparing the model', 'The GPU is billing now. This usually takes 10 to 20 minutes.'],
+  drive: ['Google Drive needs your permission', 'Allow access in the browser. Then go back to the terminal window that runs cogpu web and press Enter once. The GPU is billing.'],
+  unreachable: ['Cannot reach Colab', 'Check your network. If it works, press Ctrl+C in the terminal, run cogpu login, then open cogpu web again.'],
+  ready: ['Ready to chat', n => n < 30 ? `Turns off in ${n} ${n === 1 ? 'minute' : 'minutes'} unless you chat.` : 'Turns off after 30 minutes without a chat.'], kept: ['The GPU is still on', 'It is billing. Keep chatting or turn it off.'],
+  stopping: ['Turning off', 'Waiting for Google to confirm.'], lost: ['Disconnected', 'cogpu web has stopped in your terminal. A GPU that was on turns off within 15 minutes. To keep using it, run cogpu web again.'],
+  strayOff: 'Another GPU on your account is on. See Cost.', stray: card => `Your account has a GPU (${card}) that cogpu does not manage. It may be billing.`, release: 'Turn it off',
+  straySure: 'If you opened this GPU on the Colab website, what runs there is lost.', resume: 'Use it again', retry: 'Try again', swap: (old, next) => `It is billing. It holds ${old}. Using it again downloads ${next} in its place.`,
+  first: 'If this account is new to Colab, open Colab once and accept the terms. Until then you never get a GPU.', openColab: 'Open Colab', buy: 'Buy units or see prices',
+  unit: 'Units are Colab compute units. You buy them from Google.', empty: 'Your balance is 0, so you cannot get a GPU.', low: n => `Your balance lasts about ${n} more minutes. Google then turns the GPU off.`, about: m => `Chat with ${m} in OpenCode. It can read and write this folder:`,
+  asks: 'It asks before it changes files or runs commands.', free: 'It changes files and runs commands without asking.', others: n => `${n} more ${n === 1 ? 'GPU is' : 'GPUs are'} billing. Run cogpu --status in a terminal.`,
   cards: {A100: 'Faster, 9.6 units/hour', L4: 'Cheaper, 2.7 units/hour'}
-};
+}};
 const $ = id => document.getElementById(id);
 const put = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
-document.documentElement.lang = chinese ? 'zh-CN' : 'en';
-for (const node of document.querySelectorAll('[data-t]')) node.textContent = T[node.dataset.t];
-let now = {phase: 'checking', cards: []}, sending = false, misses = 0;
+let now = {phase: 'checking', cards: []}, sending = false, misses = 0, notice = null, moved = -1000, opened = -1500, chinese, T;
+const pick = text => text?.zh === undefined ? text || '' : text[chinese ? 'zh' : 'en'];  // cogpu 0.2.0 sends plain text.
+
+function speak(language) {
+  chinese = language === 'zh'; T = words[language];
+  document.documentElement.lang = chinese ? 'zh-CN' : 'en';
+  for (const node of document.querySelectorAll('[data-t]')) node.textContent = T[node.dataset.t];
+  put('language', T.other); $('language').lang = chinese ? 'en' : 'zh-CN';
+  draw();
+}
 
 function draw() {
-  const {phase} = now, busy = ['waiting', 'preparing', 'stopping', 'checking'].includes(phase);
-  const lit = ['preparing', 'ready', 'kept'].includes(phase);
+  const {phase} = now, busy = ['waiting', 'preparing', 'drive', 'stopping', 'checking'].includes(phase);
+  const lit = ['preparing', 'drive', 'ready', 'kept'].includes(phase), text = pick(now.text), problem = pick(notice || now.error);
   const [title, detail] = T[phase];
   $('machine').className = `${busy && now.percent == null ? 'busy' : ''} ${lit ? 'lit' : ''}`;
   $('machine').style.setProperty('--glow', lit ? 1 : 0);
   $('arc').style.opacity = busy || lit ? 1 : 0;  // A round cap draws a dot even at zero length.
   $('arc').style.strokeDasharray = `${now.percent ?? (busy ? 18 : lit ? 100 : 0)} 100`;
-  put('title', now.card && lit ? (chinese ? `${title}（${now.card}）` : `${title} (${now.card})`) : title);
-  put('detail', phase === 'ready' ? detail(Math.ceil(now.idle / 60)) : chinese && now.text ? `${now.text}。${detail}` : now.percent != null ? `${now.percent}%. ${detail}` : detail);
-  put('error', now.error || ''); $('error').hidden = !now.error;
-  put('action', phase === 'waiting' ? T.cancel : lit || phase === 'stopping' ? T.turnOff : T.turnOn);
-  $('power').disabled = sending || ['checking', 'stopping', 'lost'].includes(phase);
+  const heading = now.card && lit && phase !== 'drive' ? (chinese ? `${title}（${now.card}）` : `${title} (${now.card})`) : title;
+  put('title', heading); document.title = `${heading} · cogpu`;
+  put('detail', phase === 'ready' ? detail(Math.ceil(now.idle / 60)) : phase === 'kept' && now.loaded ? T.swap(now.loaded, now.model) : text ? `${text.replace(/[.…]$/, '')}${chinese ? '。' : '. '}${detail}` : detail);
+  const stray = Object.entries(now.strays || {})[0];
+  if (phase === 'off' && stray) put('detail', T.strayOff);
+  $('stray').hidden = !stray; put('strayText', stray ? T.stray(stray[1]) : ''); $('release').value = stray ? stray[0] : ''; $('release').disabled = sending;
+  if (phase === 'off' && !stray && now.balance === 0) put('detail', T.empty);
+  put('error', problem); $('error').hidden = !problem;
+  const reason = phase === 'waiting' && pick(now.reason);
+  $('tip').hidden = !reason; put('tipText', reason ? `${reason}${chinese ? '' : ' '}${T.first}` : ''); put('tipLink', T.openColab); $('tipLink').href = 'https://colab.research.google.com/';
+  const action = phase === 'waiting' ? 'cancel' : phase === 'unreachable' ? 'retry' : lit || phase === 'stopping' ? 'turnOff' : 'turnOn';
+  if (action !== $('power').value && $('power').ariaDisabled === 'false') moved = performance.now();
+  $('power').value = action; put('action', T[action]);
+  $('power').ariaDisabled = String(sending || ['checking', 'stopping', 'lost'].includes(phase));
   $('choice').hidden = phase !== 'off';
   $('chat').disabled = sending || !['ready', 'kept'].includes(phase);
   put('chat', phase === 'kept' ? T.resume : T.chat);
   if (now.folder) { put('about', T.about(now.model)); put('folder', now.folder); put('asks', now.asks ? T.asks : T.free); }
   put('balance', now.balance == null ? '…' : T.units(now.balance.toFixed(1)));
-  put('rate', now.rate == null ? '…' : now.rate ? T.units(now.rate.toFixed(2)) : lit || phase === 'stopping' ? T.soon : T.none);
-  put('left', now.rate ? T.hours((now.balance / now.rate).toFixed(1)) : '–');
+  put('rate', phase === 'off' && !now.others && !stray ? T.none : now.rate == null ? lit || phase === 'stopping' ? T.soon : '…' : now.rate ? T.units(now.rate.toFixed(2)) : lit || phase === 'stopping' ? T.soon : T.none);
+  put('left', now.rate && phase !== 'off' ? T.hours((now.balance / now.rate).toFixed(1)) : '–');
+  const minutes = now.rate && phase !== 'off' ? Math.round(now.balance / now.rate * 60) : Infinity;
+  $('money').className = now.balance === 0 || minutes < 60 ? 'low' : '';
+  put('moneyText', now.balance === 0 ? T.empty : minutes < 60 ? T.low(minutes) : T.unit);
   $('others').hidden = !(now.others > 0); put('others', now.others > 0 ? T.others(now.others) : '');
   if (!$('choice').children.length && now.cards.length) for (const card of now.cards) {
     const label = document.createElement('label'), input = document.createElement('input'), name = document.createElement('b'), note = document.createElement('span');
     Object.assign(input, {type: 'radio', name: 'gpu', value: card, checked: card === (now.cards.includes(now.chosen) ? now.chosen : now.cards[0])});
-    name.textContent = card; note.textContent = T.cards[card] || '';
+    name.textContent = card; note.dataset.card = card;
     label.append(input, name, note); $('choice').append(label);
   }
+  for (const note of $('choice').querySelectorAll('span')) note.textContent = T.cards[note.dataset.card] || '';
+  for (const input of $('choice').querySelectorAll('input')) input.parentNode.className = input.checked ? 'chosen' : '';
 }
 async function look() {
   try {
     const answer = await fetch('/state');
     if (!answer.ok) throw 0;
     now = await answer.json(); misses = 0;
-  } catch { if (++misses > 2) now = {...now, phase: 'lost', percent: null, text: '', error: ''}; }
+  } catch { if (++misses > 2) now = {...now, phase: 'lost', percent: null, text: null, error: null, rate: null}; }
   draw();
 }
 async function send(path, body = {}) {
-  sending = true; draw();
+  sending = true; notice = null; draw();
   try {
     const answer = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
     const data = await answer.json();
-    if (!answer.ok) throw new Error(data.error);
+    if (!answer.ok) throw data.error;
     return data;
   } finally { sending = false; await look(); }
 }
 const turnOn = () => send('/on', {gpu: document.querySelector('[name=gpu]:checked')?.value}).catch(show);
-const show = error => { now.error = error.message; draw(); };
+const show = error => { if (error.zh || typeof error === 'string') notice = error; draw(); };
 $('power').onclick = () => {
+  // The button can change its meaning under a second click, for example from Turn on to Cancel.
+  if ($('power').ariaDisabled === 'true' || performance.now() - moved < 1000) return;
+  moved = performance.now();
   if (now.phase === 'off') turnOn();
+  else if (now.phase === 'unreachable') send('/retry').catch(show);
   else if (now.phase === 'waiting') send('/off').catch(show);
-  else $('ask').showModal();
+  else ask(T.sureText, '/off');
 };
-$('ask').onclose = () => { if ($('ask').returnValue === 'yes') send('/off').catch(show); $('ask').returnValue = ''; };
+$('release').onclick = () => ask(T.straySure, '/release', {endpoint: $('release').value});
+const ask = (text, path, body) => {
+  put('sureText', text); $('ask').returnValue = ''; $('ask').showModal();
+  $('ask').onclose = () => { if ($('ask').returnValue === 'yes') send(path, body).catch(show); };
+};
+$('choice').onchange = draw;
 $('chat').onclick = async () => {
+  if (performance.now() - opened < 1500) return;
+  opened = performance.now();
   if (now.phase === 'kept') return turnOn();
   const tab = window.open('', '_blank');  // Browsers block a tab that opens after the answer.
   try { const {url} = await send('/chat'); if (tab) { tab.opener = null; tab.location = url; } else location = url; }
   catch (error) { tab?.close(); show(error); }
 };
-draw(); look(); setInterval(look, 2000);
+$('language').onclick = () => { speak(chinese ? 'en' : 'zh'); send('/language', {language: chinese ? 'zh' : 'en'}).catch(show); };
+speak(words['SAVED'] ? 'SAVED' : (navigator.language.startsWith('zh') ? 'zh' : 'en'));
+look(); setInterval(look, 2000);
 </script>
 </body>
 </html>
