@@ -1,9 +1,12 @@
+import ast
 import http.client
 import http.server
 import io
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess as sp
 import sys
 import tempfile
@@ -71,6 +74,33 @@ class WebTests(unittest.TestCase):
                 progress.Progress(stream).show(*shown)
                 self.assertEqual(web.progress(stream.getvalue().strip()), expected)
         self.assertEqual(web.progress(""), ("", None))
+        self.assertEqual(web.progress("上一个请求正在退出，等待完成后重新核对显卡。Ctrl+C 取消等待。"), ("上一个请求正在退出，等待完成后重新核对显卡", None))
+
+    @unittest.skipUnless(shutil.which("node"), "node runs the page's own code")
+    def test_every_problem_has_its_own_english_text(self):
+        lib = Path(web.__file__).parent
+        shown = {"30 分钟没有聊天，已自动关机。", "OpenCode 意外退出。显卡会保留 15 分钟，可以重新开始，或直接关机。"}
+        for module in ("runtimes", "chats", "owner", "web"):
+            for node in ast.walk(ast.parse((lib/(module+".py")).read_text(encoding="utf8"))):
+                if isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call) and node.exc.args:
+                    text = node.exc.args[0]
+                    if isinstance(text, ast.JoinedStr):
+                        text = "".join(part.value if isinstance(part, ast.Constant) else "7" for part in text.values)
+                    elif isinstance(text, ast.Constant):
+                        text = text.value
+                    else:
+                        continue  # Text from the machine. The page points to the terminal.
+                    shown.add(text)
+        self.assertGreater(len(shown), 40)
+        page = (lib/"web.html").read_text(encoding="utf8")
+        code = re.search(r"const problems = .*?\nconst english = .*?\n", page, re.DOTALL)[0]
+        code += "console.log(JSON.stringify(JSON.parse(process.argv[1]).map(english)))"
+        shown = sorted(shown) + ["这一步出了问题：磁盘已满"]
+        replies = json.loads(sp.run(["node", "-e", code, json.dumps(shown)], capture_output=True, text=True, encoding="utf8", check=True).stdout)
+        for text, reply in zip(shown, replies):
+            with self.subTest(text):
+                self.assertNotRegex(reply, r"[\u4e00-\u9fff]|\$\d|undefined")
+                self.assertEqual(reply.startswith("That did not work"), text == shown[-1])
 
     def test_offers_only_cards_that_hold_the_model(self):
         with patch.object(models, "load", return_value={"size": 30e9}):

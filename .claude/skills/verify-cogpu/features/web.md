@@ -31,6 +31,7 @@ Preconditions:
 
 ## Gotchas
 
+- cogpu reports problems in Chinese, and `lib/web.html` holds the English text for each. `tests/test_web.py` fails when a new message has none.
 - These checks do not click. After you change `lib/web.html`, open it in a real browser and click each button. An overlay once covered the switch while every check passed.
 - The stand-in `opencode` copies the routes of 2.3.2. Try the installed OpenCode as well when you change `Control.chat`.
 - The 30 minute timer is covered by `tests/test_web.py`, not here.

@@ -16,6 +16,8 @@
 * { box-sizing: border-box; margin: 0; }
 body { min-height: 100vh; background: var(--wall); color: var(--ink); display: grid; place-items: center; padding: 24px; }
 main { width: min(960px, 100%); display: grid; grid-template-columns: 1.05fr 1fr; gap: 16px; }
+#language { grid-column: 1 / -1; justify-self: end; background: none; color: var(--soft); padding: 6px 12px; border-radius: 10px; }
+#language:hover { color: var(--ink); }
 section { background: var(--panel); border-radius: 24px; padding: 28px; min-width: 0; }
 button { font: inherit; color: inherit; border: 0; cursor: pointer; }
 button:disabled { cursor: default; }
@@ -74,6 +76,7 @@ dialog button[value=yes] { background: var(--lamp); color: var(--lamp-ink); }
 </head>
 <body>
 <main>
+  <button id="language" type="button"></button>
   <section id="machine" aria-label="GPU">
     <div id="dial">
       <svg viewBox="0 0 264 264" aria-hidden="true"><circle class="track" cx="132" cy="132" r="122"/><circle id="arc" cx="132" cy="132" r="122" pathLength="100"/></svg>
@@ -98,8 +101,8 @@ dialog button[value=yes] { background: var(--lamp); color: var(--lamp-ink); }
 </main>
 <dialog id="ask"><h2 data-t="sure"></h2><p data-t="sureText"></p><form method="dialog"><button value="no" data-t="keep"></button><button value="yes" data-t="turnOff"></button></form></dialog>
 <script nonce="NONCE">
-const chinese = navigator.language.startsWith('zh');
-const T = chinese ? {
+const words = {zh: {
+  other: 'English',
   turnOn: '开机', turnOff: '关机', cancel: '取消', keep: '继续用', talk: '聊天', chat: '开始聊天', cost: '费用',
   balance: '余额', rate: '现在每小时', left: '照这样还能用', units: n => `${n} 单位`, hours: n => `约 ${n} 小时`, none: '没有在扣费', soon: '正在更新',
   sure: '现在关机？', sureText: '这张卡上正在进行的聊天都会结束。对话记录留在你的电脑上。',
@@ -110,7 +113,8 @@ const T = chinese ? {
   resume: '继续使用', about: m => `用 ${m} 在 OpenCode 网页里聊天，可以读写这个文件夹：`,
   asks: '改文件或运行命令前会先问你。', free: '改文件和运行命令前不会问你。', others: n => `另外还有 ${n} 张显卡在计费。在终端运行 cogpu --status 查看。`,
   cards: {A100: '较快，每小时约 9.6 单位', L4: '省钱，每小时约 2.7 单位'}
-} : {
+}, en: {
+  other: '中文',
   turnOn: 'Turn on', turnOff: 'Turn off', cancel: 'Cancel', keep: 'Keep it on', talk: 'Chat', chat: 'Start chatting', cost: 'Cost',
   balance: 'Balance', rate: 'Now, per hour', left: 'Lasts at this rate', units: n => `${n} units`, hours: n => `About ${n} hours`, none: 'Nothing is billing', soon: 'Updating',
   sure: 'Turn off now?', sureText: 'Every chat on this GPU ends. Your conversations stay on this computer.',
@@ -121,12 +125,51 @@ const T = chinese ? {
   resume: 'Use it again', about: m => `Chat with ${m} in OpenCode. It can read and write this folder:`,
   asks: 'It asks before it changes files or runs commands.', free: 'It changes files and runs commands without asking.', others: n => `${n} more GPU billing. Run cogpu --status in a terminal.`,
   cards: {A100: 'Faster, 9.6 units/hour', L4: 'Cheaper, 2.7 units/hour'}
-};
+}};
+// cogpu reports problems in Chinese. The first pattern that matches gives the English text.
+const problems = [
+  [/^当前已有 (\S+)，没有申请 (\w+)/, 'Another window already has an $1. Nothing was requested for $2. Try again after that GPU is released.'],
+  [/^其他窗口正在使用 (\S+)。请用 (.+) 加入/, 'Another window is using $1. To join it, run $2 in a terminal.'],
+  [/^原窗口还在选卡/, 'Another cogpu window is still choosing a GPU. Wait until it has one, then try again. Nothing was requested here.'],
+  [/^(上一个窗口仍在断开|旧请求尚未结束)/, 'An earlier request is still ending. Try again in a few seconds.'],
+  [/^无法核对(原窗口的连接|当前模型)/, 'Could not check the other cogpu window. Close it, then try again.'],
+  [/^(连接服务没有正常结束|无法验证共享连接|无法启动共享服务|无效的连接目录|连接验证失败)/, 'The connection to the GPU did not start or end properly. Run cogpu --status in a terminal to see whether a GPU is billing.'],
+  [/^这次没拿到显卡（(.+)）/, 'No GPU was free this time ($1). Try again later.'],
+  [/^账号暂时不能使用所选显卡/, 'Your Colab account cannot use this GPU right now. Check your plan and compute units.'],
+  [/^已到 (\d+) 分钟等待上限/, 'No GPU was free within $1 minutes, so cogpu stopped asking.'],
+  [/^剩余等卡时间不足/, 'The waiting limit is almost reached, so cogpu stopped asking.'],
+  [/^Google (暂时限制申请频率|要求的暂停时间)/, 'Google is limiting GPU requests. Try again later.'],
+  [/^(无法核对|无法联系|无法识别 Colab|Colab 远端操作失败)/, 'Could not check with Colab. Check your network, then run colab usage in a terminal to check your login.'],
+  [/^(无法识别|有多台机器|同型号有多台机器|存在未命名的运行时|同名会话已更换)/, 'Colab lists a GPU that cogpu cannot tell apart. Run colab sessions in a terminal to check it.'],
+  [/^无法确认 \S+ 已关闭/, 'Could not confirm that the GPU is off. It may still be billing. Run cogpu --status in a terminal now.'],
+  [/^(无法确认(旧倒计时|自动关机)|原运行时已不在)/, 'Could not confirm the shutdown timer. Run cogpu --status in a terminal to see whether a GPU is billing.'],
+  [/^不支持的显卡型号 (\S+)，/, 'Colab gave an unsupported GPU ($1).'],
+  [/^(Google 已经收回这台机器|这台机器已经换了)/, 'Google took this machine back. Turn on a GPU again.'],
+  [/^(找不到原来的下载进度|连续 5 次查不到进度)/, 'Lost track of the download. Run cogpu --status in a terminal to see whether a GPU is billing.'],
+  [/^(等了 10 分钟仍没连上云盘|云盘连接失败)/, 'Google Drive did not connect. Allow access when asked, or run cogpu web without --drive.'],
+  [/^模型文件不完整/, 'The model files are incomplete. Run cogpu web without --drive to download them again.'],
+  [/^准备模型超过 40 分钟/, 'Preparing the model took more than 40 minutes, so cogpu stopped.'],
+  [/^(SSH 连接失败|本机暂时连不上这台机器)/, 'Could not connect to the GPU, so no chat was opened.'],
+  [/^已取消/, 'Cancelled.'],
+  [/^请先选一张显卡/, 'Pick a GPU first.'],
+  [/^还没确认关机/, 'The GPU is not confirmed off yet. Turn it off again.'],
+  [/^OpenCode 版本太旧/, 'OpenCode is too old. Run opencode upgrade, then try again.'],
+  [/^OpenCode 意外退出/, 'OpenCode stopped unexpectedly. The GPU stays on for 15 minutes. Start again or turn it off.'],
+  [/^30 分钟没有聊天/, 'Turned off after 30 minutes without a chat.'],
+  [/[\u4e00-\u9fff]/, 'That did not work. The terminal that runs cogpu web may show why.']
+];
+const english = text => { for (const [pattern, reply] of problems) { const found = text.match(pattern); if (found) return reply.replace(/\$(\d)/g, (_, n) => found[n]); } return text; };
 const $ = id => document.getElementById(id);
 const put = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
-document.documentElement.lang = chinese ? 'zh-CN' : 'en';
-for (const node of document.querySelectorAll('[data-t]')) node.textContent = T[node.dataset.t];
-let now = {phase: 'checking', cards: []}, sending = false, misses = 0;
+let now = {phase: 'checking', cards: []}, sending = false, misses = 0, chinese, T;
+
+function speak(language) {
+  chinese = language === 'zh'; T = words[language];
+  document.documentElement.lang = chinese ? 'zh-CN' : 'en';
+  for (const node of document.querySelectorAll('[data-t]')) node.textContent = T[node.dataset.t];
+  put('language', T.other); $('language').lang = chinese ? 'en' : 'zh-CN';
+  draw();
+}
 
 function draw() {
   const {phase} = now, busy = ['waiting', 'preparing', 'stopping', 'checking'].includes(phase);
@@ -138,7 +181,7 @@ function draw() {
   $('arc').style.strokeDasharray = `${now.percent ?? (busy ? 18 : lit ? 100 : 0)} 100`;
   put('title', now.card && lit ? (chinese ? `${title}（${now.card}）` : `${title} (${now.card})`) : title);
   put('detail', phase === 'ready' ? detail(Math.ceil(now.idle / 60)) : chinese && now.text ? `${now.text}。${detail}` : now.percent != null ? `${now.percent}%. ${detail}` : detail);
-  put('error', now.error || ''); $('error').hidden = !now.error;
+  put('error', chinese ? now.error || '' : english(now.error || '')); $('error').hidden = !now.error;
   put('action', phase === 'waiting' ? T.cancel : lit || phase === 'stopping' ? T.turnOff : T.turnOn);
   $('power').disabled = sending || ['checking', 'stopping', 'lost'].includes(phase);
   $('choice').hidden = phase !== 'off';
@@ -152,9 +195,10 @@ function draw() {
   if (!$('choice').children.length && now.cards.length) for (const card of now.cards) {
     const label = document.createElement('label'), input = document.createElement('input'), name = document.createElement('b'), note = document.createElement('span');
     Object.assign(input, {type: 'radio', name: 'gpu', value: card, checked: card === (now.cards.includes(now.chosen) ? now.chosen : now.cards[0])});
-    name.textContent = card; note.textContent = T.cards[card] || '';
+    name.textContent = card; note.dataset.card = card;
     label.append(input, name, note); $('choice').append(label);
   }
+  for (const note of $('choice').querySelectorAll('span')) note.textContent = T.cards[note.dataset.card] || '';
 }
 async function look() {
   try {
@@ -187,7 +231,12 @@ $('chat').onclick = async () => {
   try { const {url} = await send('/chat'); if (tab) { tab.opener = null; tab.location = url; } else location = url; }
   catch (error) { tab?.close(); show(error); }
 };
-draw(); look(); setInterval(look, 2000);
+$('language').onclick = () => {  // A cookie, because the page gets a new port and so a new origin each time.
+  speak(chinese ? 'en' : 'zh');
+  document.cookie = `cogpu-language=${chinese ? 'zh' : 'en'}; Max-Age=31536000; Path=/; SameSite=Strict`;
+};
+speak(document.cookie.match(/(?:^|; )cogpu-language=(zh|en)/)?.[1] ?? (navigator.language.startsWith('zh') ? 'zh' : 'en'));
+look(); setInterval(look, 2000);
 </script>
 </body>
 </html>

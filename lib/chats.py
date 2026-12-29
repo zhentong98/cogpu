@@ -328,6 +328,12 @@ def chat(gpu, wait, drive, model, context, wait_minutes, *args, agent="claude", 
         try:
             with runtimes.routing():
                 cards = runtimes.inventory()
+                if gpu != "auto" and cards.get("cogpu") == "auto":
+                    use("cogpu")
+                    with gate():
+                        other = active()
+                        if other and (other/"closing").exists():  # Cancelled, but Colab has yet to answer.
+                            raise ServiceClosing("上一个窗口仍在断开连接，请几秒后重试。")
                 use(select_session(cards, gpu, wait, model))
                 if gpu=="auto" and SESSION!="cogpu":
                     gpu = cards[SESSION]

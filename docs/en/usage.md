@@ -31,6 +31,8 @@ Pick an A100 or L4 and turn it on. The page waits for a free GPU up to your save
 
 **Turn off** releases the GPU and ends every chat on it. The page also turns the GPU off after 30 minutes in which the model wrote nothing, unless another window is using it. If you press Ctrl+C or close the terminal, the GPU stays on for 15 minutes, as after any other chat. Closing only the browser tab leaves everything running. Use the address in the terminal to open the page again.
 
+The page follows your browser's language. The button at the top right switches between English and Chinese, and the page remembers your choice.
+
 The page is only reachable from this computer and needs the key in that address, so do not share it. `--gpu`, `--model`, `--atomic`, `--wait 90`, `--drive`, `--safe` and `--bypass` work as they do in the terminal.
 
 ## Other models

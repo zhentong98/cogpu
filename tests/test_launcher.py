@@ -139,6 +139,31 @@ class LauncherTests(unittest.TestCase):
                 self.assertEqual(inventory.call_count, 2)
                 sleep.assert_called_once_with(.5)
 
+    def test_waits_for_a_cancelled_window_that_was_still_choosing(self):
+        chats = owner.chats
+        (self.root/"active").write_text(self.folder.name)
+        (self.folder/"pid").write_text(str(os.getpid()))
+        (self.folder/"request").write_text(f"auto yes {models.NORMAL}")
+        def inventory():
+            card = chats.runtimes.pending("cogpu")
+            return {"cogpu": card} if card else {}
+        for cancelled, asked in ((True, "registered A100"), (False, "原窗口还在选卡")):
+            with self.subTest(cancelled=cancelled), patch.object(chats.runtimes, "BASE", self.root), \
+                    patch.object(chats, "HOME", self.root), patch.object(chats, "ACTIVE", self.root/"active"), \
+                    patch.object(chats, "SESSION", "cogpu"), redirect_stderr(StringIO()), \
+                    patch.object(chats.runtimes, "inventory", side_effect=inventory), \
+                    patch.object(chats, "register", side_effect=lambda gpu, *_: (_ for _ in ()).throw(RuntimeError("registered "+gpu))), \
+                    patch.object(chats.time, "sleep", side_effect=lambda _: (self.folder/"done").touch()), \
+                    self.assertRaisesRegex(RuntimeError, asked):
+                if cancelled:
+                    (self.folder/"closing").touch()
+                try:
+                    chats.chat("A100", "yes", "no", models.NORMAL, "auto", "60")
+                finally:
+                    for name in ("closing", "done"):
+                        (self.folder/name).unlink(missing_ok=True)
+                    (self.root/"active").write_text(self.folder.name)
+
     def test_cancel_during_503_never_requests_next_card(self):
         def fake(*args, **kwargs):
             if args[0] == "new":
