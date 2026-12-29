@@ -1,17 +1,23 @@
 """Offline checks of the exact Python worker sent to Colab by bin/cogpu."""
 import ast
+import contextlib
 import functools
 import hashlib
+import http.client
+import http.server
+import io
 import json
 import os
 import hashlib
 import json
 import pathlib
 import re
+import select
 import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -206,6 +212,58 @@ class WorkerTests(unittest.TestCase):
             with patch("urllib.request.urlopen") as models:
                 models.return_value.__enter__.return_value.read.return_value = json.dumps({"data": [listing]})
                 self.assertEqual(ns["sees_images"](), sees)
+
+    @unittest.skipIf(os.name == "nt", "Remote code runs on Linux")
+    def test_a_cancelled_request_leaves_the_model_at_once(self):
+        left = []
+
+        class Model(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if body["started"]:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.end_headers()
+                    self.wfile.write(b"event: content_block_start\ndata: {}\n\n")
+                began = time.monotonic()
+                select.select([self.connection], [], [], 8)  # Still reading the prompt, or between two words
+                left.append(time.monotonic()-began)
+        with patch("socket.getfqdn", return_value="localhost"):  # The lookup can take 35 seconds on a hosted Mac
+            model = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model)
+        threading.Thread(target=model.serve_forever, daemon=True).start()
+        self.addCleanup(model.server_close)
+        self.addCleanup(model.shutdown)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = WORKER.split("\ntry:\n    prepare()")[0].replace("/tmp/cogpu", tmp+"/cogpu").replace("18992", str(model.server_port))
+            ns, reports = {}, []
+            exec(source, ns)
+            ns["report"] = reports.append
+            with patch.dict(os.environ, CC_REUSE="no"), patch.object(sys, "path", [str(REMOTE.parent), *sys.path]), \
+                    patch("socket.getfqdn", return_value="localhost"), contextlib.redirect_stderr(io.StringIO()):
+                gateway = threading.Thread(target=ns["serve_gateway"], args=("m", root/"none", root, lambda body: body))
+                gateway.start()
+                try:
+                    while not reports:
+                        time.sleep(.01)
+                    port, key = reports[0].removeprefix("CC_READY=").split(":")
+                    for started in (False, True):
+                        with self.subTest(started=started):
+                            client = http.client.HTTPConnection("127.0.0.1", int(port), timeout=10)
+                            client.request("POST", "/v1/messages", json.dumps({"started": started}), {"X-CC-Session": key})
+                            if started:
+                                client.getresponse().read1(10)
+                            time.sleep(.3)
+                            client.close()
+                            while not left:
+                                time.sleep(.01)
+                            self.assertLess(left.pop(), 4)
+                finally:
+                    (root/"close").touch()
+                    gateway.join()
 
     def test_pinned_snapshot(self):
         files = extract()["files"]

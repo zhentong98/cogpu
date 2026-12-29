@@ -623,7 +623,7 @@ def prepare():
     serve_gateway(tag, sync, root, low_budget)
 
 def serve_gateway(tag, sync, root, low_budget):
-    import http.client, http.server, secrets, threading
+    import http.client, http.server, secrets, select, socket, threading
     from urllib.parse import urlsplit
     from metrics import sample
     key = secrets.token_hex(32)
@@ -634,6 +634,14 @@ def serve_gateway(tag, sync, root, low_budget):
             name = name[1].decode() if name else "" if block.startswith(b"data:") else None
             if name not in (None,"message_start","response.created","response.in_progress"):
                 return name
+    class Upstream(socket.socket):
+        # The model works on a request until its connection closes, and on an L4 the next message waits for that.
+        # So while waiting for output, also notice that the client left.
+        def recv_into(self, *args):
+            ready = select.select([self,self.client],[],[],900)[0]
+            if self not in ready and not (ready and self.client.recv(1,socket.MSG_PEEK)):
+                raise ConnectionAbortedError
+            return super().recv_into(*args)
     class Gateway(http.server.BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
@@ -677,8 +685,11 @@ def serve_gateway(tag, sync, root, low_budget):
             # A model can open its answer in a format that llama.cpp rejects, as gpt-oss often does.
             # The client has seen nothing yet, so ask again instead of ending its chat.
             for attempt in range(5):
-                upstream = http.client.HTTPConnection("127.0.0.1",18992,timeout=900)
+                upstream = http.client.HTTPConnection("127.0.0.1",18992)
                 try:
+                    upstream.connect()
+                    upstream.sock = Upstream(fileno=upstream.sock.detach())
+                    upstream.sock.client = self.connection
                     upstream.request(self.command,route,body=body,headers=headers)
                     response = upstream.getresponse()
                     head = b""
