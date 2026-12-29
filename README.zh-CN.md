@@ -34,7 +34,7 @@ cogpu web
 
 1. `cogpu setup` 安装缺少的工具，每一步都会先问你，最后登录 Google。
 2. `cogpu web` 在浏览器打开控制网页。请在要处理的文件夹里运行它，并保持终端窗口打开。
-3. 选 A100 或 L4，按**开机**。准备好后按**开始聊天**。
+3. 选一张显卡，按**开机**。A100 和 L4 能跑大一些的模型，但经常没有空位。T4 通常容易拿到，跑的是较小的 gpt-oss 20B。准备好后按**开始聊天**。
 4. 用完按**关机**。
 
 这些命令都不会租显卡，只有按**开机**才会。安装失败或找不到命令时，见[安装指南](docs/zh-CN/getting-started.md)。
@@ -44,7 +44,7 @@ cogpu web
 ## 费用
 
 > [!WARNING]
-> **拿到显卡就开始计费。** 安装、下载和空闲时间也算。我们实测 A100 每小时约 9.6 单位，L4 约 2.7 单位。
+> **拿到显卡就开始计费。** 安装、下载和空闲时间也算。我们实测 A100 每小时约 9.6 单位，L4 约 2.7 单位，T4 约 1.3 单位。
 
 网页会显示余额、每小时费用，以及照这样还能用多久。30 分钟没有聊天会自动关机。如果直接关掉终端，显卡会再开 15 分钟，正在存到 Google 云盘时最多 40 分钟。
 
@@ -54,7 +54,7 @@ cogpu web
 
 ## 在终端里用
 
-只输入 `cogpu` 会用 [Claude Code](https://code.claude.com/docs/en/setup) 聊天。有开着的显卡就继续用，没有就先申请 A100，再申请 L4。
+只输入 `cogpu` 会用 [Claude Code](https://code.claude.com/docs/en/setup) 聊天。有开着的显卡就继续用，没有就先申请 A100，再申请 L4，不会自动改用 T4。
 
 ```sh
 cogpu --wait
@@ -65,8 +65,9 @@ cogpu --wait
 | 命令 | 作用 |
 | --- | --- |
 | `cogpu opencode`、`cogpu codex` | 改用 [OpenCode](https://opencode.ai/docs) 或 [Codex](https://developers.openai.com/codex/cli) 聊天 |
-| `cogpu --wait` | 等 A100，默认最多 60 分钟 |
-| `cogpu --gpu L4 --wait` | 等 L4。已经开着的 A100 会保留，两张分别计费 |
+| `cogpu --wait` | 等 A100 或 L4，谁先有就用谁，默认最多 60 分钟 |
+| `cogpu --gpu T4` | 大卡没有空位时，用 T4 跑 gpt-oss 20B |
+| `cogpu --gpu L4 --wait` | 只等 L4。已经开着的 A100 会保留，两张分别计费 |
 | `cogpu --resume` | 在同一个文件夹继续以前的对话 |
 | `cogpu status` | 查看开着的显卡和账号用量 |
 | `cogpu --monitor` | 查看负载和速度 |
@@ -91,7 +92,7 @@ cogpu --wait
 | `cogpu --model ggml-org/gpt-oss-20b-GGUF` | gpt-oss 20B，llama.cpp | 12.1 GB |
 | `cogpu --model 作者/模型` | Hugging Face 上其他公开的 GGUF 模型，llama.cpp，未测试 | 用 `cogpu check` 查看 |
 
-**其他模型** · 先运行 `cogpu check unsloth/Qwen3.8-27B-GGUF`，免费查看下载大小，以及 A100、L4 装不装得下。它不会申请显卡，也不能保证模型能正常聊天或改文件。详见[其他模型](docs/zh-CN/usage.md#其他模型)。
+**其他模型** · 先运行 `cogpu check unsloth/Qwen3.8-27B-GGUF`，免费查看下载大小，以及 A100、L4、T4 装不装得下。它不会申请显卡，也不能保证模型能正常聊天或改文件。详见[其他模型](docs/zh-CN/usage.md#其他模型)。
 
 **图片识别** · 用 `cogpu --atomic` 发送截图，默认 vLLM 仅启用文字。图片会随请求传至云端。
 
@@ -101,9 +102,9 @@ cogpu --wait
 
 ## 测试情况
 
-A100 和 L4 已在 macOS 上完成 Claude Code 对话。OpenCode、Codex 和控制网页已在 A100 上配合 Qwen4 实测。表中另外三个模型已在 L4 上用三种聊天工具实测。在同一张卡上连换两次模型也已在 L4 上测过。Linux 和 Windows 用模拟的 Google 和显卡测试。G4、H100、真实多卡并行和跨机器云盘恢复仍待验证。自动测试只用本地模拟环境，不申请 Colab 显卡。
+A100 和 L4 已在 macOS 上完成 Claude Code 对话。OpenCode、Codex 和控制网页已在 A100 上配合 Qwen4 实测。表中另外三个模型已在 L4 上用三种聊天工具实测。gpt-oss 20B 也已在 T4 上用三种工具实测。在同一张卡上连换两次模型也已在 L4 上测过。Linux 和 Windows 用模拟的 Google 和显卡测试。G4、H100、真实多卡并行和跨机器云盘恢复仍待验证。自动测试只用本地模拟环境，不申请 Colab 显卡。
 
-请把 `cogpu`、`cogpu-a100`、`cogpu-g4`、`cogpu-h100` 和 `cogpu-l4` 这些会话名留给本工具。它会管理使用这些名称的会话，也可能把它们关掉。
+请把 `cogpu`、`cogpu-a100`、`cogpu-g4`、`cogpu-h100`、`cogpu-l4` 和 `cogpu-t4` 这些会话名留给本工具。它会管理使用这些名称的会话，也可能把它们关掉。
 
 ## 文档导航
 

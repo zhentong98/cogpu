@@ -45,13 +45,14 @@ h2 { font-size: 1.125rem; font-weight: 600; }
 p { color: var(--soft); }
 #detail { text-wrap: balance; min-height: 3.1em; max-width: 40ch; margin-top: 6px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 #error { color: var(--alert); margin-top: 4px; max-width: 38ch; overflow-wrap: anywhere; }
-#tip { margin-top: 10px; max-width: 40ch; text-wrap: balance; }
+#tip, #sooner { margin-top: 10px; max-width: 40ch; text-wrap: balance; }
 
-#choice { border: 0; padding: 0; margin-top: auto; padding-top: 20px; width: 100%; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+#choice { border: 0; padding: 0; margin-top: auto; padding-top: 20px; width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 #choice label { position: relative; background: var(--raised); border: 1px solid var(--edge); border-radius: 16px; padding: 12px 10px; cursor: pointer; }
 #choice input { position: absolute; opacity: 0; }
 #choice b { display: block; font-weight: 600; }
-#choice span { color: var(--soft); font-size: .875rem; }
+#choice span { display: block; color: var(--soft); font-size: .875rem; text-wrap: balance; word-break: keep-all; }
+#switch { display: block; margin: 8px auto 0; }
 #choice .chosen { background: var(--lamp); color: var(--lamp-ink); border-color: transparent; }
 #choice .chosen span { color: inherit; }
 #choice label:focus-within { outline: 3px solid var(--ink); outline-offset: 3px; }
@@ -67,7 +68,7 @@ dd { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
 dt:first-of-type, dd:first-of-type { border: 0; }
 #others { color: var(--lamp); margin-top: 8px; }
 #stray { color: var(--lamp); margin-top: 8px; }
-#release { background: none; color: var(--ink); padding: 6px 14px; border: 1px solid var(--edge); border-radius: 12px; }
+#release, #switch { background: none; color: var(--ink); padding: 6px 14px; border: 1px solid var(--edge); border-radius: 12px; }
 #money { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 #money.low { color: var(--lamp); }
 
@@ -93,6 +94,7 @@ dialog button[value=yes] { background: var(--lamp); color: var(--lamp-ink); }
     <h1 id="title" role="status"></h1>
     <p id="detail"></p>
     <p id="error" role="alert" hidden></p>
+    <p id="sooner" hidden><span data-t="sooner"></span> <button id="switch" type="button" data-t="swapCard"></button></p>
     <p id="tip" hidden><span id="tipText"></span> <a id="tipLink" target="_blank" rel="noopener noreferrer"></a></p>
     <fieldset id="choice" aria-label="GPU"></fieldset>
   </section>
@@ -129,7 +131,8 @@ const words = {zh: {
   first: '第一次用 Colab 的账号要先打开 Colab 接受条款，否则会一直等不到。', openColab: '打开 Colab', buy: '购买或查看价格',
   unit: '“单位”是 Colab 的计算单位，要先在 Colab 购买。', empty: '余额是 0，租不到显卡。', low: n => `余额只够用大约 ${n} 分钟，用完后 Google 会关机。`, about: m => `用 ${m} 在 OpenCode 网页里聊天，可以读写这个文件夹：`,
   asks: '改文件或运行命令前会先问你。', free: '改文件和运行命令前不会问你。', others: n => `另外还有 ${n} 张显卡在计费。在终端运行 cogpu --status 查看。`,
-  cards: {A100: '较快，每小时约 9.6 单位', L4: '省钱，每小时约 2.7 单位'}
+  either: 'A100 或 L4', sooner: '不想等？T4 通常容易拿到，模型较小。', swapCard: '改用 T4',
+  cards: {auto: '谁先有就用谁', A100: '最快，每小时约 9.6 单位', L4: '省钱，每小时约 2.7 单位', T4: '容易拿到，模型较小，每小时约 1.3 单位'}
 }, en: {
   other: '中文', intro: 'cogpu rents a GPU from your Google Colab account and runs an open AI model on it. You pay only while the GPU is on.',
   turnOn: 'Turn on', turnOff: 'Turn off', cancel: 'Cancel', keep: 'Keep it on', talk: 'Chat', chat: 'Start chatting', cost: 'Cost',
@@ -146,11 +149,12 @@ const words = {zh: {
   first: 'If this account is new to Colab, open Colab once and accept the terms. Until then you never get a GPU.', openColab: 'Open Colab', buy: 'Buy units or see prices',
   unit: 'Units are Colab compute units. You buy them from Google.', empty: 'Your balance is 0, so you cannot get a GPU.', low: n => `Your balance lasts about ${n} more minutes. Google then turns the GPU off.`, about: m => `Chat with ${m} in OpenCode. It can read and write this folder:`,
   asks: 'It asks before it changes files or runs commands.', free: 'It changes files and runs commands without asking.', others: n => `${n} more ${n === 1 ? 'GPU is' : 'GPUs are'} billing. Run cogpu --status in a terminal.`,
-  cards: {A100: 'Faster, 9.6 units/hour', L4: 'Cheaper, 2.7 units/hour'}
+  either: 'A100 or L4', sooner: 'In a hurry? A T4 is usually easy to get and runs a smaller model.', swapCard: 'Use a T4 instead',
+  cards: {auto: 'Whichever is free first', A100: 'Fastest, 9.6 units/hour', L4: 'Cheaper, 2.7 units/hour', T4: 'Easy to get, smaller model, 1.3 units/hour'}
 }};
 const $ = id => document.getElementById(id);
 const put = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
-let now = {phase: 'checking', cards: []}, sending = false, misses = 0, notice = null, moved = -1000, opened = -1500, chinese, T;
+let now = {phase: 'checking', cards: []}, sending = false, misses = 0, notice = null, moved = -1000, switching = false, opened = -1500, chinese, T;
 const pick = text => text?.zh === undefined ? text || '' : text[chinese ? 'zh' : 'en'];  // cogpu 0.2.0 sends plain text.
 
 function speak(language) {
@@ -171,13 +175,15 @@ function draw() {
   $('arc').style.strokeDasharray = `${now.percent ?? (busy ? 18 : lit ? 100 : 0)} 100`;
   const heading = now.card && lit && phase !== 'drive' ? (chinese ? `${title}（${now.card}）` : `${title} (${now.card})`) : title;
   put('title', heading); document.title = `${heading} · cogpu`;
-  put('detail', phase === 'ready' ? detail(Math.ceil(now.idle / 60)) : phase === 'kept' && now.loaded ? T.swap(now.loaded, now.model) : text ? `${text.replace(/[.…]$/, '')}${chinese ? '。' : '. '}${detail}` : detail);
+  put('detail', phase === 'ready' ? detail(Math.ceil(now.idle / 60)) : phase === 'kept' && now.loaded ? T.swap(now.loaded, now.card === 'T4' && now.small || now.model) : text ? `${text.replace(/[.…]$/, '')}${chinese ? '。' : '. '}${detail}` : detail);
   const stray = Object.entries(now.strays || {})[0];
   if (phase === 'off' && stray) put('detail', T.strayOff);
   $('stray').hidden = !stray; put('strayText', stray ? T.stray(stray[1]) : ''); $('release').value = stray ? stray[0] : ''; $('release').disabled = sending;
   if (phase === 'off' && !stray && now.balance === 0) put('detail', T.empty);
   put('error', problem); $('error').hidden = !problem;
   const reason = phase === 'waiting' && pick(now.reason);
+  $('sooner').hidden = !reason || now.chosen === 'T4' || !now.cards.includes('T4');
+  $('switch').disabled = sending || switching;
   $('tip').hidden = !reason; put('tipText', reason ? `${reason}${chinese ? '' : ' '}${T.first}` : ''); put('tipLink', T.openColab); $('tipLink').href = 'https://colab.research.google.com/';
   const action = phase === 'waiting' ? 'cancel' : phase === 'unreachable' ? 'retry' : lit || phase === 'stopping' ? 'turnOff' : 'turnOn';
   if (action !== $('power').value && $('power').ariaDisabled === 'false') moved = performance.now();
@@ -186,7 +192,8 @@ function draw() {
   $('choice').hidden = phase !== 'off';
   $('chat').disabled = sending || !['ready', 'kept'].includes(phase);
   put('chat', phase === 'kept' ? T.resume : T.chat);
-  if (now.folder) { put('about', T.about(now.model)); put('folder', now.folder); put('asks', now.asks ? T.asks : T.free); }
+  const card = now.card || (phase === 'off' && $('choice').querySelector('input:checked')?.value) || now.chosen;
+  if (now.folder) { put('about', T.about(card === 'T4' && now.small || now.model)); put('folder', now.folder); put('asks', now.asks ? T.asks : T.free); }
   put('balance', now.balance == null ? '…' : T.units(now.balance.toFixed(1)));
   put('rate', phase === 'off' && !now.others && !stray ? T.none : now.rate == null ? lit || phase === 'stopping' ? T.soon : '…' : now.rate ? T.units(now.rate.toFixed(2)) : lit || phase === 'stopping' ? T.soon : T.none);
   put('left', now.rate && phase !== 'off' ? T.hours((now.balance / now.rate).toFixed(1)) : '–');
@@ -197,10 +204,13 @@ function draw() {
   if (!$('choice').children.length && now.cards.length) for (const card of now.cards) {
     const label = document.createElement('label'), input = document.createElement('input'), name = document.createElement('b'), note = document.createElement('span');
     Object.assign(input, {type: 'radio', name: 'gpu', value: card, checked: card === (now.cards.includes(now.chosen) ? now.chosen : now.cards[0])});
-    name.textContent = card; note.dataset.card = card;
+    note.dataset.card = card;
     label.append(input, name, note); $('choice').append(label);
   }
-  for (const note of $('choice').querySelectorAll('span')) note.textContent = T.cards[note.dataset.card] || '';
+  for (const note of $('choice').querySelectorAll('span')) {
+    note.textContent = T.cards[note.dataset.card] || '';
+    note.previousSibling.textContent = note.dataset.card === 'auto' ? T.either : note.dataset.card;
+  }
   for (const input of $('choice').querySelectorAll('input')) input.parentNode.className = input.checked ? 'chosen' : '';
 }
 async function look() {
@@ -210,6 +220,9 @@ async function look() {
     now = await answer.json(); misses = 0;
   } catch { if (++misses > 2) now = {...now, phase: 'lost', percent: null, text: null, error: null, rate: null}; }
   draw();
+  if (!switching || ['waiting', 'stopping', 'checking'].includes(now.phase)) return;
+  switching = false;
+  if (now.phase === 'off' && !pick(now.error)) turnOn();
 }
 async function send(path, body = {}) {
   sending = true; notice = null; draw();
@@ -237,6 +250,10 @@ const ask = (text, path, body) => {
   $('ask').onclose = () => { if ($('ask').returnValue === 'yes') send(path, body).catch(show); };
 };
 $('choice').onchange = draw;
+$('switch').onclick = () => {  // The wait must end first. look() then asks for the T4.
+  document.querySelector('[name=gpu][value=T4]').checked = switching = true;
+  send('/off').catch(error => { switching = false; show(error); });
+};
 $('chat').onclick = async () => {
   if (performance.now() - opened < 1500) return;
   opened = performance.now();

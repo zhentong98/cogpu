@@ -154,7 +154,7 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("--gpu L4", result.stdout)
         for args in [("--context",), ("--context=512k",), ("--context","192k","--normal"),
-                     ("--atomic","--gpu","L4","--context","256K"), ("--atomic","--normal"), ("--drive","--no-drive"), ("--no-drive","--drive"), ("--gpu", "T4"), ("--model", "other"), ("--backend", "other"), ("--normal","--model","qwen4-atomic")]:
+                     ("--atomic","--gpu","L4","--context","256K"), ("--atomic","--normal"), ("--drive","--no-drive"), ("--no-drive","--drive"), ("--gpu", "T4", "--atomic"), ("--model", "other"), ("--backend", "other"), ("--normal","--model","qwen4-atomic")]:
             self.assertNotEqual(self.invoke(*args).returncode, 0)
         self.assertFalse(self.log.exists())
 
@@ -425,8 +425,8 @@ echo OK
         result = self.invoke("--wait","90")
         self.assertEqual(result.returncode,0,result.stderr)
         lines=self.log.read_text().splitlines()
-        self.assertEqual([l for l in lines if l.startswith("pause ")],["pause 60"]*2)
-        self.assertEqual([l.split()[-1] for l in lines if l.startswith("new ")],["A100"]*3)
+        self.assertEqual([l for l in lines if l.startswith("pause ")],["pause 60"])
+        self.assertEqual([l.split()[-1] for l in lines if l.startswith("new ")],["A100","L4","A100"])
 
     def test_short_deadline_does_not_retry_or_stop(self):
         self.simulate_allocations(["HTTP 429 Retry-After: 300"])

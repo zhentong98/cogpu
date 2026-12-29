@@ -21,7 +21,7 @@
 | L4 | L4 | Ada Lovelace | 24 GB GDDR6 | 300 GB/s | 用量较低，`cogpu --gpu L4`。Qwen4 已用 Claude Code 实测，最多借用 5 GiB 系统内存。另外[三个模型](usage.md#其他模型)已用三种工具实测 |
 | G4 | RTX PRO 6000 Server Edition | Blackwell | 96 GB GDDR7 | 1,597 GB/s | 显存较大，`cogpu --gpu G4 --wait`。尚无本项目推理结果 |
 | H100 | H100 80 GB | Hopper | 80 GB HBM3 | 3,350 GB/s | `cogpu --gpu H100`。若网页灰显，检查账号权益和可选型号 |
-| T4 | Tesla T4 | Turing | 16 GB GDDR6 | 320 GB/s | 原版 Qwen4 推理组件需要 BF16。FP16 启动测试失败，已从候选中移除 |
+| T4 | Tesla T4 | Turing | 16 GB GDDR6 | 320 GB/s | 通常容易拿到，`cogpu --gpu T4`。gpt-oss 20B 已用三种工具实测。装不下 Qwen4，原版推理组件也需要它没有的 BF16 |
 
 单卡显存决定有多少数据能同时留在显卡上。实际可用容量还受驱动和运行环境影响，`nvidia-smi` 常以 MiB 显示。可选 AtomicChat 文件约 36.3 GB。以下实测指原版，模型文件约 45.5 GB，并非所有数据都常驻显存，因此 A100 40 GB 可以运行；L4 的配置还会把部分模型参数放到系统内存。带宽数字不能直接换算成回复速度。
 

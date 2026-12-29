@@ -54,7 +54,7 @@ elif op == "status":
 elif op == "new":
     log(op=op, name=option("-s"), gpu=option("--gpu"))
     time.sleep(float(os.environ.get("COGPU_FAKE_SLOW", 0)))
-    broken = fault("new")
+    broken = None if option("--gpu") == "T4" else fault("new")  # A T4 is always free.
     if broken == "lost reply":
         # The GPU was assigned, but the answer never reached the computer.
         (root / ("card-" + option("-s"))).write_text(option("--gpu"))
@@ -90,7 +90,7 @@ elif op == "stop":
     (root / ("card-" + option("-s").removeprefix("fake-"))).unlink(missing_ok=True)
 elif op == "usage":
     cards = [card.read_text() for card in root.glob("card-*")]
-    rate = sum({"A100": 9.59, "L4": 2.73}.get(card, 5) for card in cards)
+    rate = sum({"A100": 9.59, "L4": 2.73, "T4": 1.32}.get(card, 5) for card in cards)
     balance = root / "balance"
     print(f"Current balance: {balance.read_text() if balance.exists() else 100}\nUsage rate: {rate}\nActive assignments: {len(cards)}")
 else:

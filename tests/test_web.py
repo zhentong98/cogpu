@@ -106,8 +106,19 @@ class WebTests(unittest.TestCase):
 
     def test_offers_only_cards_that_hold_the_model(self):
         with patch.object(models, "load", return_value={"size": 30e9}):
-            self.assertEqual(web.Control(options(model="big/model")).fitting, ["A100"])
-        self.assertEqual(web.Control(options(gpu="H100")).fitting, ["A100", "L4", "H100"])
+            self.assertEqual(web.Control(options(model="big/model")).fitting, ["A100", "T4"])
+        self.assertEqual(web.Control(options(gpu="H100")).fitting, ["auto", "A100", "L4", "H100", "T4"])
+
+    def test_a_t4_runs_a_model_that_fits_it(self):
+        for model, size, small in ((models.NORMAL, 0, models.SMALL), ("org/big", 20e9, models.SMALL), ("org/tiny", 5e9, "org/tiny")):
+            with patch.object(models, "load", return_value={"size": size}):
+                control = web.Control(options(model=model, context="131072"))
+                self.assertEqual((control.model("A100"), control.model("T4")), (model, small))
+                for card, context in (("A100", "131072"), ("T4", "131072" if small == model else "auto")):
+                    control.opt.gpu = card
+                    with patch.object(web.chats, "chat") as chat, patch.object(web.signal, "signal"):
+                        control.run()
+                    self.assertEqual(chat.call_args.args[3:5], (control.model(card), context))
 
     def test_releases_the_gpu_after_half_an_hour_without_a_token(self):
         for name, readings, windows, ended in (

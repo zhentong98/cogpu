@@ -31,6 +31,7 @@ class Walk:
         self.log = box.root/"page.log"
         with self.log.open("w") as stream:
             self.page = sp.Popen(["cogpu", "web"], env=box.env, cwd=box.home, stdin=sp.DEVNULL, stdout=stream, stderr=stream)
+        verify.small_model(box)
         verify.wait(lambda: "key=" in self.log.read_text())
         self.browser = record.Browser(work/f"chrome-{language}", language)
         self.browser.call("Page.navigate", url=re.search(r"http://\S+", self.log.read_text())[0])
@@ -92,14 +93,26 @@ class Walk:
         self.look("off-high-contrast")
         self.browser.call("Emulation.setEmulatedMedia", features=[])
 
-        box.fault("new", *["HTTP 503 Service Unavailable"]*20)
+        box.fault("new", *["HTTP 503 Service Unavailable"]*60)
         self.power()
         self.click("#power")
         waiting = self.reach("now.phase === 'waiting' && now.reason.zh")
         self.check("double click", waiting, self.js("now.phase"))
-        self.look("waiting", say("正在等空卡", "Waiting for a free GPU"), say("接受条款", "accept the terms"), widths=wide)
+        self.look("waiting", say("正在等空卡", "Waiting for a free GPU"), say("接受条款", "accept the terms"), say("改用 T4", "Use a T4 instead"), widths=wide)
         self.power()
         self.check("cancel", self.reach("now.phase === 'off'") and not self.js("now.error.zh") and not box.cards())
+
+        self.power()
+        self.reach("now.phase === 'waiting' && now.reason.zh")
+        self.click("#switch")
+        self.check("switch to a T4", self.reach("now.phase === 'ready' && now.rate > 0", 60) and box.cards() == ["cogpu-t4"], box.cards())
+        self.look("ready-t4", "T4", "gpt-oss 20B")
+        self.power()
+        self.click("dialog button[value=yes]")
+        self.check("T4 off", self.reach("now.phase === 'off'") and not box.cards())
+        self.look("off-t4", "gpt-oss 20B")
+        self.click("#choice label")
+        self.check("either GPU", self.js("document.querySelector('[name=gpu]:checked').value === 'auto' && !document.querySelector('#about').innerText.includes('gpt-oss')"))
 
         box.fault("new", "[colab] Allocation request for A100 timed out.", *["HTTP 503 Service Unavailable"]*5)
         self.power()

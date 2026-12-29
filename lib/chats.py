@@ -108,11 +108,9 @@ def hold(folder, tmp, gpu, model, connected=lambda: True):
     return 0
 
 
-def check_gpu(gpu, wait, actual):
-    target = gpu if gpu != "auto" else "A100"
-    if (gpu != "auto" and gpu != actual) or (
-            gpu == "auto" and wait == "yes" and actual not in ("G4", "A100")):
-        raise RuntimeError(f"当前已有 {actual}，没有申请 {target}。原窗口不受影响。"
+def check_gpu(gpu, actual):
+    if gpu not in ("auto", actual):
+        raise RuntimeError(f"当前已有 {actual}，没有申请 {gpu}。原窗口不受影响。"
                            "请等原会话释放后再试。")
 
 
@@ -151,16 +149,14 @@ def context_limit(model, port, header):
     return 65536
 
 
-def check_join(folder, gpu, wait, model):
-    request = (folder/"request").read_text()
-    planned, selected = runtimes.wanted(request), request.split()[2]
+def check_join(folder, gpu, model):
+    planned, _, selected = (folder/"request").read_text().split()
     if (folder/"hardware").exists():
-        check_gpu(gpu, wait, (folder/"hardware").read_text().strip())
+        check_gpu(gpu, (folder/"hardware").read_text().strip())
     elif planned != "auto":
-        check_gpu(gpu, wait, planned)
-    elif gpu != "auto" or wait == "yes":
-        target = gpu if gpu != "auto" else "A100"
-        raise RuntimeError(f"原窗口还在选卡，无法保证拿到 {target}。没有另开申请，请查看原窗口。")
+        check_gpu(gpu, planned)
+    elif gpu != "auto":
+        raise RuntimeError(f"原窗口还在选卡，无法保证拿到 {gpu}。没有另开申请，请查看原窗口。")
     if selected != model:
         raise RuntimeError(f"其他窗口正在使用 {selected}。请加上 {models.flag(selected)} 再运行一次来加入，原窗口不受影响。")
 
@@ -199,7 +195,7 @@ def register(gpu, wait, drive, model, context="auto", wait_minutes="60"):
             (folder/"pid").write_text(str(proc.pid))
             ACTIVE.write_text(folder.name)
         else:
-            check_join(folder, gpu, wait, model)
+            check_join(folder, gpu, model)
             (folder/f"client-{os.getpid()}").touch()
     return folder, proc
 
@@ -310,13 +306,13 @@ def run_client(tmp, model, args, context="auto", agent="claude", mode=None, laun
                 return child.returncode
 
 
-def select_session(cards, gpu, wait, model):
-    fallback, = runtimes.select(cards, gpu, wait=wait)
-    if gpu != "auto" or len(cards)<2:
+def select_session(cards, gpu, model):
+    fallback, = runtimes.select(cards, gpu)
+    if gpu != "auto":
         return fallback
     waiting = None
     for name in runtimes.NAMES:
-        if name not in cards or (wait=="yes" and cards[name] not in ("G4","A100","auto")):
+        if name not in cards:
             continue
         base = runtimes.directory(name)
         try:
@@ -350,11 +346,11 @@ def chat(gpu, wait, drive, model, context, wait_minutes, *args, agent="claude", 
                         other = active()
                         if other and (other/"closing").exists():  # Cancelled, but Colab has yet to answer.
                             raise ServiceClosing("上一个窗口仍在断开连接，请几秒后重试。")
-                use(select_session(cards, gpu, wait, model))
+                use(select_session(cards, gpu, model))
                 if gpu=="auto" and SESSION!="cogpu":
                     gpu = cards[SESSION]
                 if SESSION not in cards and cards:
-                    print(f"保留已有显卡，单独申请 {gpu}。多台机器会分别计费。",file=sys.stderr)
+                    print(f"保留已有显卡，单独申请 {gpu if gpu != 'auto' else runtimes.EITHER}。多台机器会分别计费。",file=sys.stderr)
                 folder, proc = register(gpu, wait, drive, model, context, wait_minutes)
             break
         except ServiceClosing:
@@ -373,14 +369,15 @@ def chat(gpu, wait, drive, model, context, wait_minutes, *args, agent="claude", 
     seen, again = [0], ""
     try:
         if proc is None and not (folder/"ready").exists():
-            print(f"正在和另一个窗口一起等 {cards.get(SESSION,gpu)} · {model}，不会重复申请。", file=sys.stderr)
+            card = cards.get(SESSION, gpu)
+            print(f"正在和另一个窗口一起等 {card if card != 'auto' else runtimes.EITHER} · {model}，不会重复申请。", file=sys.stderr)
         if proc is None:
             seen[0] = (folder/"startup").stat().st_size
         follow(folder/"startup", folder/"ready", proc, seen)
         if not (folder/"ready").exists() or (folder/"done").exists():
             raise RuntimeError("无法启动共享服务。")
         tmp, actual, selected = ready_info(folder)
-        check_gpu(gpu, wait, actual)
+        check_gpu(gpu, actual)
         if selected != model:
             raise RuntimeError("无法核对当前模型，请检查原窗口。")
         print(f"已连接 {actual}，正在打开 {agents.AGENTS[agent].title}。",file=sys.stderr)

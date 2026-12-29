@@ -149,7 +149,7 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual((args.gpu, args.context), ("A100", "131072"))
         self.assertEqual((args.mode, args.args), ("off", ["-p", "a & b"]))
         for args in (["--context", "128k"], ["--stop", "--all", "--gpu", "L4"],
-                     ["--safe", "--bypass"], ["--wait", "0"], ["--gpu", "T4"]):
+                     ["--safe", "--bypass"], ["--wait", "0"], ["--gpu", "T4", "--normal"]):
             with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
                 cli.options(args)
 
