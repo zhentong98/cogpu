@@ -2,9 +2,10 @@
 set -eu
 main="$(cd "$(dirname "$0")" && pwd -P)/bin/cogpu"
 test -x "$main" || { echo "找不到可执行文件 $main" >&2; exit 1; }
-for module in cli owner chats doctor drive metrics monitor preferences progress runtimes ssh_bridge ssh_recovery; do
+for module in agents cli owner chats doctor drive metrics models monitor preferences progress runtimes ssh_bridge ssh_recovery web; do
   test -r "$(dirname "$main")/../lib/$module.py" || { echo "缺少 lib/$module.py，请使用完整仓库" >&2; exit 1; }
 done
+test -r "$(dirname "$main")/../lib/web.html" || { echo "缺少 lib/web.html，请使用完整仓库" >&2; exit 1; }
 for rpc in launch poll resume idle; do
   test -r "$(dirname "$main")/../lib/remote/$rpc.py" || { echo "Missing remote script: $rpc" >&2; exit 1; }
 done
