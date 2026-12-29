@@ -70,7 +70,7 @@ def options(argv, agent="claude"):
     opt.args = extra + argv[split+1:]
     opt.gpu = opt.gpu if opt.gpu == "auto" else opt.gpu.upper()
     if opt.gpu not in ("auto", *runtimes.CARDS):
-        parser.error("暂未开放 T4。请改用 --gpu L4 或 --wait。" if opt.gpu == "T4" else f"不支持的 GPU {opt.gpu}")
+        parser.error(f"不支持的 GPU {opt.gpu}")
     if opt.backend is not None:
         parser.error("默认使用 vLLM，AtomicChat 请用 --atomic")
     if opt.all and (opt.action != "stop" or opt.gpu != "auto"):
@@ -89,6 +89,10 @@ def options(argv, agent="claude"):
             parser.error("请勿同时使用管理命令和聊天选项")
         return opt
     saved = preferences.load()
+    if opt.gpu == "T4":
+        if opt.model and not models.custom(opt.model):
+            parser.error("T4 装不下 Qwen4。去掉模型选项会用 gpt-oss 20B，也可以用 --model 选一个更小的模型。")
+        opt.model = opt.model or models.SMALL
     opt.model = opt.model or {"normal": models.NORMAL, "atomic": models.ATOMIC}.get(saved["model"], saved["model"])
     opt.minutes = saved["wait"] if opt.wait in (None, "default") else opt.wait
     if not preferences.valid_minutes(opt.minutes):

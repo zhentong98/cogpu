@@ -13,6 +13,7 @@ ATOMIC = "qwen4-atomic"
 # Each fixed a small program on a Colab L4 with Claude Code, OpenCode and Codex.
 TRIED = ("unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M", "google/gemma-4-26B-A4B-it-qat-q4_0-gguf:Q4_0",
          "ggml-org/gpt-oss-20b-GGUF:MXFP4")
+SMALL = TRIED[2]  # The one for a T4, which cannot hold Qwen4.
 FOLDER = Path.home()/".local/share/cogpu/models"
 NAME = re.compile(r"[\w.-]+/[\w.-]+(:[\w.-]+)?", re.ASCII)
 QUANT = re.compile(r"(?:UD-)?(?:I?Q\d(?:_[A-Z0-9]+)*|MXFP4|BF16|F16|F32)(?![A-Z0-9])", re.IGNORECASE)
@@ -20,7 +21,7 @@ SHARD = re.compile(r"-(\d{5})-of-\d{5}$")
 EXTRAS = ("mmproj", "imatrix", "mtp-", "eagle", "draft", "lora")
 PREFERRED = ("q4_k_m", "ud-q4_k_m", "q4_k_s", "ud-q4_k_s", "q4_0", "mxfp4")
 PUBLISHERS = ("unsloth", "ggml-org", "lmstudio-community", "bartowski")
-MEMORY = {"A100": 42.9e9, "L4": 24.1e9, "G4": 102e9, "H100": 85e9}
+MEMORY = {"A100": 42.9e9, "L4": 24.1e9, "G4": 102e9, "H100": 85e9, "T4": 16.1e9}
 ROOM = 6e9  # A rough allowance for 64K of context and buffers.
 CONTEXT = 65536
 

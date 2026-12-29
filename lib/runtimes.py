@@ -8,7 +8,7 @@ import re
 import subprocess as sp
 
 BASE = Path.home()/".local/share/cogpu"
-CARDS = ("A100", "L4", "G4", "H100")
+CARDS = ("A100", "L4", "G4", "H100", "T4")
 TESTED = CARDS[:2]  # Only these are requested without --gpu.
 NAMES = ("cogpu", *("cogpu-"+card.lower() for card in CARDS))
 NOTHING = "没有 cogpu 的显卡在运行。"
