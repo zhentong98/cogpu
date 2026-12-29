@@ -222,7 +222,7 @@ async function look() {
   draw();
   if (!switching || ['waiting', 'stopping', 'checking'].includes(now.phase)) return;
   switching = false;
-  if (now.phase === 'off' && !pick(now.error) && !Object.keys(now.strays).length) turnOn();  // A GPU without a name may be the one that this page waited for.
+  if (now.phase === 'off' && !pick(now.error)) turnOn(true);
 }
 async function send(path, body = {}) {
   sending = true; notice = null; draw();
@@ -233,7 +233,7 @@ async function send(path, body = {}) {
     return data;
   } finally { sending = false; await look(); }
 }
-const turnOn = () => send('/on', {gpu: document.querySelector('[name=gpu]:checked')?.value}).catch(show);
+const turnOn = alone => send('/on', {alone, gpu: document.querySelector('[name=gpu]:checked')?.value}).catch(show);
 const show = error => { if (error.zh || typeof error === 'string') notice = error; draw(); };
 $('power').onclick = () => {
   // The button can change its meaning under a second click, for example from Turn on to Cancel.

@@ -109,6 +109,19 @@ class WebTests(unittest.TestCase):
             self.assertEqual(web.Control(options(model="big/model")).fitting, ["A100", "T4"])
         self.assertEqual(web.Control(options(gpu="H100")).fitting, ["auto", "A100", "L4", "H100", "T4"])
 
+    def test_a_switch_to_a_t4_asks_colab_what_is_on(self):
+        for listed, started in (("No active sessions found on server.", True), ("[?] left | Hardware: A100 | Status: IDLE", False),
+                                ("[cogpu-l4] ep | Hardware: L4 | Status: IDLE", False)):
+            control = web.Control(options())
+            control.cards = {}  # What the page still shows
+            with self.subTest(listed), patch.object(web.runtimes, "listing", return_value=listed):
+                if started:
+                    control.on("T4", True)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "没有申请 T4"):
+                        control.on("T4", True)
+                self.assertEqual((control.busy, control.wanted.is_set()), (started, started))
+
     def test_a_t4_runs_a_model_that_fits_it(self):
         for model, size, small in ((models.NORMAL, 0, models.SMALL), ("org/big", 20e9, models.SMALL), ("org/tiny", 5e9, "org/tiny")):
             with patch.object(models, "load", return_value={"size": size}):

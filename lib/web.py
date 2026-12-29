@@ -292,7 +292,13 @@ class Control:
                     idle=max(0, int(IDLE-(self.seen-self.used))) if ready else None,
                     chosen=self.opt.gpu, model=NAMES.get(self.opt.model, self.opt.model), small=NAMES.get(self.small, self.small), folder=str(Path.cwd()), asks=self.opt.mode != "on")
 
-    def on(self, gpu):
+    def on(self, gpu, alone=False):
+        if alone:  # The wait that just ended may have left a GPU that the page has not seen yet.
+            listed = runtimes.listing()
+            self.strays = runtimes.unnamed(listed)
+            if self.strays or runtimes.inventory(False, listed):
+                self.look.set()
+                raise RuntimeError(f"没有申请 {gpu}，因为还有别的显卡开着。")
         with self.lock:
             if self.busy or self.stopping:
                 return
@@ -418,7 +424,7 @@ def handler(control, key):
                 length = int(self.headers.get("Content-Length", 0))
                 given = json.loads(self.rfile.read(min(length, 1000)) or "{}")
                 if self.path == "/on":
-                    control.on(given.get("gpu"))
+                    control.on(given.get("gpu"), given.get("alone"))
                 elif self.path == "/off":
                     if not given.get("waiting") or control.state()["phase"] == "waiting":  # Else a GPU came just before the click.
                         threading.Thread(target=control.off).start()

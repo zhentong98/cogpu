@@ -328,7 +328,7 @@ def select_session(cards, gpu, model):
                 waiting = name
         except (OSError, ValueError, RuntimeError, IndexError):
             continue
-    if not waiting and cards.get("cogpu-t4"):  # Left on by an earlier chat with this model
+    if not waiting and cards.get("cogpu-t4") and not runtimes.pending("cogpu-t4"):  # Left on by an earlier chat with this model
         with contextlib.suppress(OSError):
             if (runtimes.directory("cogpu-t4")/"last-model").read_text().strip() == model:
                 return "cogpu-t4"

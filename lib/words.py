@@ -317,6 +317,7 @@ MESSAGES = (
     ('A100 或 L4', 'A100 or L4'),
     ('等 A100 或 L4，谁先有就用谁', 'Waiting for an A100 or L4, whichever is free first'),
     ('只等 {}', 'Waiting only for {0}'),
+    ('没有申请 {}，因为还有别的显卡开着。', 'cogpu did not request a {0}, because another GPU is on.'),
     ('Google 给的是 T4，不是 A100 或 L4，{}', 'Google handed out a T4, not an A100 or L4. {0}'),
     ('剩余等卡时间不足 {} 秒，已停止申请（上限 {} 分钟）。',
      'Less than {0} seconds of waiting time were left, so cogpu stopped asking (limit: {1} minutes).'),

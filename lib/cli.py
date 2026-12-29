@@ -175,7 +175,8 @@ def manage(opt):
         print(runtimes.NOTHING)
         return 0
     if not names:
-        print(f"没有 {opt.gpu} 在运行。开着的是 {'、'.join(cards.values())}。" if cards else "off  "+runtimes.NOTHING)
+        on = [card for card in cards.values() if card != "auto"]
+        print(f"没有 {opt.gpu} 在运行。开着的是 {'、'.join(on)}。" if on else "off  "+runtimes.NOTHING)
     for endpoint, card in runtimes.unnamed(listed).items():
         print(f"账号里还有一张不是 cogpu 管理的 {card}，可能正在计费。要关掉它请运行 colab stop -s {endpoint}。")
     failed = 0
