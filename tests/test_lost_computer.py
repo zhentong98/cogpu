@@ -123,6 +123,61 @@ class ContactTests(unittest.TestCase):
                     (root/"close").touch()
                     gateway.join()
 
+    @unittest.skipIf(os.name == "nt", "Remote code runs on Linux")
+    def test_asks_again_when_the_model_breaks_the_format(self):
+        start = 'event: message_start\ndata: {"type":"message_start"}\n\n'
+        error = ('event: error\ndata: {"code":500,"message":"The model produced output that does not match the '
+                 'expected peg-native format","type":"server_error"}\n\n')  # Sent by llama.cpp for gpt-oss on Colab
+        text = 'event: content_block_start\ndata: {"type":"content_block_start"}\n\n'
+        created = 'event: response.created\ndata: {}\n\nevent: response.in_progress\ndata: {}\n\n'
+        plain = 'data: {"choices":[]}\n\n'
+        cases = (("no error", "/v1/messages", [start+text], start+text, 1),
+                 ("two errors", "/v1/messages", [start+error, start+error, start+text], start+text, 3),
+                 ("codex", "/v1/responses", [created+error, created+text], created+text, 2),
+                 ("answer already started", "/v1/messages", [start+text+error, start+text], start+text+error, 1),
+                 ("never recovers", "/v1/messages", [start+error]*9, start+error, 5),
+                 ("unnamed events", "/v1/messages", [plain], plain, 1))
+        replies, bodies = [], []
+
+        class Model(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                bodies.append(self.rfile.read(int(self.headers["Content-Length"])))
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                for part in replies.pop(0).splitlines(keepends=True):  # Events can arrive in pieces
+                    self.wfile.write(part.encode())
+        model = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model)
+        threading.Thread(target=model.serve_forever, daemon=True).start()
+        self.addCleanup(model.server_close)
+        self.addCleanup(model.shutdown)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            worker = LAUNCH.split('worker = r"""', 1)[1].split('"""', 1)[0].split("\ntry:\n    prepare()")[0]
+            space, reports = {}, []
+            exec(worker.replace("/tmp/cogpu", f"{root}/cogpu").replace("18992", str(model.server_port)), space)
+            space["report"] = reports.append
+            with patch.dict(os.environ, CC_REUSE="no"), patch.object(sys, "path", [str(LIB), *sys.path]):
+                gateway = threading.Thread(target=space["serve_gateway"], args=("m", root/"none", root, lambda body: body))
+                gateway.start()
+                try:
+                    self.assertTrue(until(lambda: reports))
+                    port, key = reports[0].removeprefix("CC_READY=").split(":")
+                    for name, route, sent, expected, asked in cases:
+                        with self.subTest(name):
+                            replies[:], bodies[:] = sent, []
+                            client = http.client.HTTPConnection("127.0.0.1", int(port), timeout=10)
+                            client.request("POST", route, b'{"stream":true}', {"X-CC-Session": key})
+                            self.assertEqual(client.getresponse().read().decode(), expected)
+                            client.close()
+                            self.assertEqual((len(bodies), len(set(bodies))), (asked, 1))
+                finally:
+                    (root/"close").touch()
+                    gateway.join()
+
     def test_an_idle_chat_keeps_reporting(self):
         seen = []
 

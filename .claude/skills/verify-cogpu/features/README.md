@@ -33,6 +33,7 @@ Each file has an H1, one paragraph, then four H2 sections in this order: `Sub-fe
 - [First run](./first-run.md) covers help, missing tools, doctor and mistyped commands.
 - [Chat](./chat.md) covers opening, reconnecting, sharing and leaving a chat.
 - [Wait](./wait.md) covers waiting for a GPU, cancelling and lost connections.
+- [Web page](./web.md) covers the local control page, its chat button and leaving it.
 - [Settings](./settings.md) covers the menu, saved defaults and the YOLO confirmation.
 - [Stop](./stop.md) covers status and releasing GPUs.
 - [Machine](./machine.md) covers SSH, the remote code and both shutdown timers, with a container as the Colab machine.

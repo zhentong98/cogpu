@@ -1,7 +1,7 @@
 {
   "name": "@chentong98/cogpu",
   "version": "0.1.0",
-  "description": "Run Qwen4 on Google Colab GPUs from Claude Code on macOS, Linux or Windows over SSH",
+  "description": "Run Qwen4 on Google Colab GPUs from Claude Code, OpenCode or Codex over SSH",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -24,6 +24,9 @@
     "bin/gpu.txt",
     "lib/chats.py",
     "lib/metrics.py",
+    "lib/models.py",
+    "lib/web.py",
+    "lib/web.html",
     "lib/preferences.py",
     "lib/monitor.py",
     "lib/runtimes.py",
@@ -35,6 +38,7 @@
     "docs/en/*.md",
     "docs/zh-CN/*.md",
     "lib/cli.py",
+    "lib/agents.py",
     "lib/owner.py",
     "lib/doctor.py",
     "lib/drive.py",

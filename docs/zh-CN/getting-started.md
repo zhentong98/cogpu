@@ -53,7 +53,7 @@ claude --version
 colab usage
 ```
 
-每个命令应该都有对应路径。Colab CLI 需要 Python 3.12 以上版本，cogpu 自身只需 3.10。确认 SSH 子命令列出了 `--proxy-mode` 和 `--identity`。无需预先创建个人 SSH 密钥。缺什么就先按 [Google Colab CLI](https://github.com/googlecolab/google-colab-cli) 或 [Claude Code 安装说明](https://code.claude.com/docs/en/setup) 安装。实测组合为 Colab CLI 0.8.1、Claude Code 2.1.322。新版 CLI 若改了输出格式，先核对 `colab status -s cogpu`。
+每个命令应该都有对应路径。Colab CLI 需要 Python 3.12 以上版本，cogpu 自身只需 3.10。确认 SSH 子命令列出了 `--proxy-mode` 和 `--identity`。无需预先创建个人 SSH 密钥。缺什么就先按 [Google Colab CLI](https://github.com/googlecolab/google-colab-cli) 和聊天工具的说明安装。聊天工具可选 [Claude Code](https://code.claude.com/docs/en/setup)、[OpenCode](https://opencode.ai/docs) 或 [Codex](https://developers.openai.com/codex/cli)，装一个就行。实测组合为 Colab CLI 0.8.1、Claude Code 2.1.322。新版 CLI 若改了输出格式，先核对 `colab status -s cogpu`。
 
 Colab CLI 0.8.1 通过 `colab usage` 触发登录，凭据由系统钥匙串管理。看到授权提示时按 CLI 指引操作。确认账号、余额和当前用量。不要把验证码、授权链接或密钥发给他人。
 
@@ -69,7 +69,7 @@ cogpu --version
 cogpu --help
 ```
 
-也可改用 `npm install -g github:zhentong98/cogpu` 安装 GitHub 上的开发版。两种方式都会安装启动器和配套的 Python 模块。仍需自行安装 Colab CLI、Claude Code 和 Python 3.12 以上版本。安装过程不申请显卡。已经用源码安装的用户可用 `type -a cogpu` 检查终端优先使用哪个版本。
+也可改用 `npm install -g github:zhentong98/cogpu` 安装 GitHub 上的开发版。两种方式都会安装启动器和配套的 Python 模块。仍需自行安装 Colab CLI、聊天工具和 Python 3.12 以上版本。安装过程不申请显卡。已经用源码安装的用户可用 `type -a cogpu` 检查终端优先使用哪个版本。
 
 ### 从源码安装
 

@@ -13,10 +13,12 @@ import tempfile
 import time
 
 if __package__:
-    from . import runtimes
+    from . import agents, models, runtimes
     from .drive import mount
     from .progress import live_console
 else:
+    import agents
+    import models
     import runtimes
     from drive import mount
     from progress import live_console
@@ -62,7 +64,7 @@ def active():
     if ACTIVE.exists():
         folder = HOME/ACTIVE.read_text().strip()
         if (folder.parent == HOME and folder.is_dir() and not (folder/"done").exists()
-                and alive((folder/"pid").read_text())):
+                and runtimes.owner_alive(folder)):
             return folder
         ACTIVE.unlink(missing_ok=True)
     return None
@@ -132,7 +134,7 @@ def model_info(port, header):
 
 def context_limit(model, port, header):
     # n_ctx is per slot. n_ctx_train is the architecture limit, not runtime capacity.
-    if model == "qwen4-atomic":
+    if model == models.ATOMIC:
         info = model_info(port, header)
         meta = info.get("meta")
         if info.get("id")==model and isinstance(meta,dict):
@@ -152,8 +154,7 @@ def check_join(folder, gpu, wait, model):
         target = gpu if gpu != "auto" else "A100"
         raise RuntimeError(f"原窗口还在选卡，无法保证拿到 {target}。没有另开申请，请查看原窗口。")
     if selected != model:
-        hint = "cogpu --atomic" if selected == "qwen4-atomic" else "cogpu --normal"
-        raise RuntimeError(f"其他窗口正在使用 {selected}。请用 {hint} 加入，原窗口不受影响。")
+        raise RuntimeError(f"其他窗口正在使用 {selected}。请用 cogpu {models.flag(selected)} 加入，原窗口不受影响。")
 
 
 class ServiceClosing(RuntimeError):
@@ -169,7 +170,7 @@ def register(gpu, wait, drive, model, context="auto", wait_minutes="60"):
         proc = None
         if owner:
             for old in HOME.glob("hub-*"):  # A killed owner leaves its SSH key behind.
-                if not (old/"pid").exists() or not alive((old/"pid").read_text()):
+                if not (old/"pid").exists() or not runtimes.owner_alive(old):
                     shutil.rmtree(old/"tunnel", ignore_errors=True)
                     with contextlib.suppress(OSError):
                         old.rmdir()
@@ -220,7 +221,7 @@ def follow(file, done, proc, seen):
                     print("这次没连上，正在检查云盘。", file=sys.stderr)
             finally:
                 (file.parent/"mount").unlink(missing_ok=True)
-        if not alive((file.parent/"pid").read_text()):
+        if not runtimes.owner_alive(file.parent):
             return
         time.sleep(.2)
 
@@ -247,19 +248,24 @@ def leave(folder, proc, seen):
     follow(folder/"result", folder/"done", proc, [0])
     if proc is not None:
         proc.wait()
+    with runtimes.exclusive(folder/"alive"):
+        pass  # Windows cannot delete this file while the owner still holds it.
     with gate():
         if ACTIVE.exists() and ACTIVE.read_text()==folder.name:
             ACTIVE.unlink()
         status = int((folder/"done").read_text() or "1") if (folder/"done").exists() else 1
-        for name in ("ready","request","hardware","startup","done","closing","pid","result","stopping","mount"):
+        explained = (folder/"result").exists()
+        for name in ("ready","request","hardware","startup","done","closing","pid","alive","result","stopping","mount"):
             (folder/name).unlink(missing_ok=True)
         with contextlib.suppress(OSError):
             folder.rmdir()
     if status and not isinstance(sys.exc_info()[1], KeyboardInterrupt):
+        if explained:  # The owner already said what went wrong.
+            sys.exit(1)
         raise RuntimeError("连接服务没有正常结束，请用 cogpu --status 检查。")
 
 
-def run_client(tmp, model, args, context="auto"):
+def run_client(tmp, model, args, context="auto", agent="claude", mode=None, launch=None):
     port = int((Path(tmp)/"port").read_text())
     header = (Path(tmp)/"header").read_text().strip()
     if not 1 <= port <= 65535 or not re.fullmatch(r"X-CC-Session: [0-9a-f]{64}",header):
@@ -270,15 +276,13 @@ def run_client(tmp, model, args, context="auto"):
         print(f"请求 {int(context)//1024}K，当前服务可用 {capacity//1024}K。本窗口按实际容量运行。"
               "如需扩容，请先正常退出这张卡的所有聊天，再在保留期内用相同命令重连。",file=sys.stderr)
     print(f"当前聊天上下文 {limit:,} token，单次输出上限 8,192。",file=sys.stderr)
-    env = dict(os.environ, ANTHROPIC_BASE_URL=f"http://127.0.0.1:{port}",
-               CLAUDE_CODE_MAX_CONTEXT_TOKENS=str(limit),
-               CLAUDE_CODE_MAX_OUTPUT_TOKENS="8192",
-               ANTHROPIC_AUTH_TOKEN="vllm", ANTHROPIC_API_KEY="", ANTHROPIC_CUSTOM_HEADERS=header)
+    args, extra = agents.command(agent, f"http://127.0.0.1:{port}", header.split(": ")[1], model, limit, mode, args)
+    env = dict(os.environ, **extra)
     env.setdefault("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE","75")
     for key in ["NO_PROXY","no_proxy"]:
         env[key]="127.0.0.1,localhost,"+env.get(key,"")
     start=time.monotonic()
-    child = sp.Popen(["claude","--model",model,*args],env=env)
+    child = (launch or sp.Popen)([agents.WINDOWS and agents.find(agent) or agent, *args],env=env)
     while True:
         try:
             rc = child.wait()
@@ -303,7 +307,7 @@ def select_session(cards, gpu, wait, model):
             hub = base/(base/"active").read_text().strip()
             if hub.parent != base or (hub/"closing").exists() or (hub/"done").exists():
                 continue
-            if not alive((hub/"pid").read_text()):
+            if not runtimes.owner_alive(hub):
                 continue
             if (hub/"ready").exists():
                 if ready_info(hub)[2] == model:
@@ -315,7 +319,7 @@ def select_session(cards, gpu, wait, model):
     return waiting or fallback
 
 
-def chat(gpu, wait, drive, model, context, wait_minutes, *args):
+def chat(gpu, wait, drive, model, context, wait_minutes, *args, agent="claude", mode=None, launch=None):
     print("正在核对现有显卡…",file=sys.stderr)
     requested = gpu
     deadline = time.monotonic() + min(130, int(wait_minutes)*60)
@@ -355,7 +359,7 @@ def chat(gpu, wait, drive, model, context, wait_minutes, *args):
         check_gpu(gpu, wait, actual)
         if selected != model:
             raise RuntimeError("无法核对当前模型，请检查原窗口。")
-        print(f"已连接 {actual}，正在打开 Claude Code。",file=sys.stderr)
-        return run_client(tmp, model, args, context if actual == "A100" else "auto")
+        print(f"已连接 {actual}，正在打开 {agents.AGENTS[agent].title}。",file=sys.stderr)
+        return run_client(tmp, model, args, context if actual == "A100" else "auto", agent, mode, launch)
     finally:
         leave(folder, proc, seen)

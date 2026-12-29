@@ -42,24 +42,47 @@ def process_alive(pid):
         return False
 
 
+def lock(file, wait=True):
+    """Lock an open file until it closes or its process ends. Return False if another holder has it."""
+    if os.name != "nt":
+        import fcntl
+        try:
+            fcntl.flock(file, fcntl.LOCK_EX if wait else fcntl.LOCK_SH | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            return False
+    import msvcrt
+    file.seek(0)
+    while True:
+        try:
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+            return True
+        except OSError as exc:
+            if exc.errno != errno.EACCES:
+                raise
+            if not wait:
+                return False
+            time.sleep(.05)
+
+
 @contextmanager
 def exclusive(path):
-    with path.open("a+b") as lock:
-        if os.name == "nt":
-            import msvcrt
-            lock.seek(0)
-            while True:
-                try:
-                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-                    break
-                except OSError as exc:
-                    if exc.errno != errno.EACCES:
-                        raise
-                    time.sleep(.05)
-        else:
-            import fcntl
-            fcntl.flock(lock, fcntl.LOCK_EX)
-        yield  # closing the handle releases either lock
+    with path.open("a+b") as file:
+        lock(file)
+        yield
+
+
+def owner_alive(hub):
+    """Check the lock, because a process number can go to another program after a crash."""
+    try:
+        with (hub/"alive").open("r+b") as file:
+            return not lock(file, wait=False)
+    except FileNotFoundError:
+        # The owner is still starting, or comes from 0.1.0 or earlier.
+        try:
+            return process_alive(int((hub/"pid").read_text()))
+        except ValueError:  # Power loss can leave the file empty.
+            return False
 
 
 @contextmanager
@@ -76,7 +99,7 @@ def pending(name):
         hub = root/(root/"active").read_text().strip()
         if hub.parent != root or (hub/"done").exists():
             return None
-        if not process_alive(int((hub/"pid").read_text())):
+        if not owner_alive(hub):
             return None
         if (hub/"hardware").exists():
             return (hub/"hardware").read_text().strip()

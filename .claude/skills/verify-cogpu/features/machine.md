@@ -11,11 +11,13 @@ A user's messages cross an SSH tunnel to a rented machine. That machine must shu
 - `lost-computer` ends the machine 30 minutes after every local process is killed.
 - `no-orphan-ssh` ends SSH when the owner is killed.
 - `host-key` saves the machine's key, and `ssh-reconnect` restores a dropped connection on the same port.
+- `change-model`, `change-removes-old` and `change-same-machine` replace the model of a parked machine without a second GPU. `change-refused` keeps a model that a window uses, and `change-timer` still ends the machine.
 - `monitor`, `ssh-status` and `stop` work against the running machine.
 
 ## How to get to it (user POV)
 
 - Run `cogpu`, leave it, and run it again within 15 minutes.
+- Run it within 15 minutes with `--model` and another model.
 - Close the laptop or lose power during a chat.
 - Lose the network for a moment during a chat.
 
@@ -27,6 +29,7 @@ Preconditions:
 - The user's home has spaces and a `%` in its path.
 
 - **Leave and return.** Run `verify_colab.py timer`. The timer runs 45 times faster. `timer-events.jsonl` has two `proxy` entries, one per SSH connection, and no `stop`.
+- **Change the model.** Run `verify_colab.py change-model`. vLLM and its helper process end, the stand-in for llama.cpp is installed and answers through a new tunnel. `change-model-events.jsonl` has one `new` and no `stop`.
 - **Lose power.** Run `verify_colab.py lost-computer`. The watchdog runs 90 times faster. The client and the owner get SIGKILL. SSH ends at once and the container ends 30 minutes later.
 - **Lose the connection.** Run `verify_colab.py reconnect`. Only SSH gets SIGKILL. `reconnect-02-status.txt` shows the connection again.
 - **Proof.** Keep `report.json`, the event logs and the `-window.log` transcripts.
@@ -34,5 +37,5 @@ Preconditions:
 ## Gotchas
 
 - `runtime.unassign()` ends the container. Google's own call and billing are not covered.
-- The model is already on the machine. Installing vLLM and downloading the model are not covered.
+- The model is already on the machine. Installing vLLM and a real download are not covered. `change-model` uses a 4-byte model and skips the archive digests of llama.cpp.
 - The user side runs on this computer only.

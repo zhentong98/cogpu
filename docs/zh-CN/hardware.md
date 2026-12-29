@@ -34,7 +34,7 @@
 
 来源为 Google 的 [TPU 对照表](https://docs.cloud.google.com/docs/compute-area/tpus)、[v5e 规格](https://docs.cloud.google.com/tpu/docs/v5e) 和 [v6e 规格](https://docs.cloud.google.com/tpu/docs/v6e)。TFLOPS 衡量理论峰值运算能力，不能替代模型在具体软件环境里的实测。这里的 `-1` 表示单芯片。
 
-Google 官方 [Colab CLI](https://github.com/googlecolab/google-colab-cli) 提供独立的 `--tpu` 参数。cogpu 使用 NVIDIA 的显卡检测、CUDA 软件包和特定量化权重，无法通过简单替换设备名来使用 TPU。不要把 `--tpu` 传给 cogpu，未识别选项可能被转交给 Claude。
+Google 官方 [Colab CLI](https://github.com/googlecolab/google-colab-cli) 提供独立的 `--tpu` 参数。cogpu 使用 NVIDIA 的显卡检测、CUDA 软件包和特定量化权重，无法通过简单替换设备名来使用 TPU。不要把 `--tpu` 传给 cogpu，未识别选项可能被转交给聊天工具。
 
 ## 怎么确认实际拿到什么？
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Drive cogpu against a container that plays the Colab machine. No Google account and no GPU.
 
-  verify_colab.py [CASE ...]    timer, lost-computer and reconnect, all by default
+  verify_colab.py [CASE ...]    timer, lost-computer, reconnect and change-model, all by default
 Options: --evidence DIR
 
 The SSH client and server, cogpu's remote code, its gateway and both shutdown timers are real. The timers
@@ -9,6 +9,7 @@ run faster. Needs Docker.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import http.client
 import json
 import os
@@ -40,9 +41,16 @@ class Machine(Box):
     def running(self):
         return bool(sp.run([DOCKER, "ps", "-q", "--filter", "label=" + self.label], capture_output=True, text=True, check=True).stdout)
 
+    def machine(self, script):
+        """What a shell command prints on the running machine."""
+        name = sp.run([DOCKER, "ps", "-q", "--filter", "label=" + self.label], capture_output=True, text=True, check=True).stdout.strip()
+        return sp.run([DOCKER, "exec", name, "sh", "-c", script], capture_output=True, text=True).stdout
+
     def open(self, window, *args):
         client = self.start("--gpu", "A100", *args, COGPU_FAKE_WINDOW=window)
-        return client, wait((self.fake / f"open-{window}").exists, 60)
+        opened = self.fake / f"open-{window}"
+        wait(lambda: opened.exists() or client.poll() is not None, 60)
+        return client, opened.exists()
 
     def leave(self, window, client):
         (self.fake / f"close-{window}").touch()
@@ -130,6 +138,7 @@ def reconnect(user):
     down = user.ask() is None
     back = wait(lambda: user.ask() == "pong", 45)
     yield "ssh-reconnect", bool(opened and dropped and down and back) and port == (user.tunnel() / "port").read_text(), "a dropped connection comes back on the same port"
+    wait(lambda: "SSH 已连接" in (user.tunnel() / "ssh-state").read_text(), 5)  # Written up to 2.5 s after the port works
     _, shown, _ = user.cogpu("--status", label="status")
     yield "ssh-status", "SSH 已连接" in shown, "--status shows the connection"
     code, _, _ = user.cogpu("--stop", label="stop")
@@ -137,7 +146,39 @@ def reconnect(user):
     user.leave("one", client)
 
 
-CASES = {"timer": (timer, 45), "lost-computer": (lost_computer, 90), "reconnect": (reconnect, 30)}
+def change_model(user):
+    name = "org/Small-GGUF:Q4_K_M"
+    spec = {"model": name, "repo": "org/Small-GGUF", "revision": "rev", "size": 4, "weights": "w.gguf", "projector": None,
+            "files": {"w.gguf": [4, hashlib.sha256(b"data").hexdigest()]}}
+    saved = user.home / ".local/share/cogpu/models"
+    saved.mkdir(parents=True)
+    (saved / "org--small-gguf--q4_k_m.json").write_text(json.dumps(spec))  # What cogpu check leaves behind
+    first, opened = user.open("one")
+    opened = opened and user.leave("one", first)
+    traces = "ls -d /tmp/cogpu-vllm; pgrep -x 'vllm|sleep'"
+    before = user.machine(traces).split()
+    busy, joined = user.open("two")
+    code, _, text = user.cogpu("--gpu", "A100", "--model", name, label="while-in-use")
+    yield "change-refused", opened and joined and code == 1 and "其他窗口正在使用" in text and user.ask() == "pong", "a model that a window still uses is kept"
+    user.leave("two", busy)
+    second, opened = user.open("three", "--model", name)
+    if not opened:
+        yield "change-model", False, "the chat did not open. See the -window.log transcript"
+        return
+    port, header = ((user.tunnel() / name).read_text() for name in ("port", "header"))
+    client = http.client.HTTPConnection("127.0.0.1", int(port), timeout=5)
+    client.request("GET", "/v1/models", headers=dict([header.strip().split(": ")]))
+    running = json.load(client.getresponse())["data"][0]["id"]
+    client.close()
+    left = user.machine(traces)
+    yield "change-model", running == name and user.ask() == "pong", "a parked machine answers with the new model"
+    yield "change-removes-old", len(before) == 3 and not left, f"the old files, server and helper are gone (before {before}, after {left.split()})"
+    yield "change-same-machine", len(user.events("new")) == 1 and not user.events("stop"), "no second GPU was requested"
+    began = time.monotonic()
+    yield "change-timer", user.leave("three", second) and user.running() and wait(lambda: not user.running(), 60), f"the timer still ends the machine ({(time.monotonic() - began) * 45 / 60:.0f} minutes at 45x speed)"
+
+
+CASES = {"change-model": (change_model, 45), "timer": (timer, 45), "lost-computer": (lost_computer, 90), "reconnect": (reconnect, 30)}
 
 
 def main():

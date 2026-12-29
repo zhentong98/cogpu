@@ -9,7 +9,8 @@
 | `lib/cli.py` | 三个系统共用的命令和参数。`bin/cogpu` 只负责启动它 |
 | `lib/owner.py`、`lib/remote/launch.py` | 显卡分配、关机和远端模型加载流程 |
 | `lib/progress.py` | 进度显示和云盘保存提示 |
-| `lib/chats.py` | 多个 Claude Code 窗口的登记、共享连接与退出 |
+| `lib/agents.py` | Claude Code、OpenCode 和 Codex 的启动参数 |
+| `lib/chats.py` | 多个聊天窗口的登记、共享连接与退出 |
 | `lib/ssh_bridge.py` | 临时 SSH 身份、回环端口和重连 |
 | `lib/metrics.py`、`lib/monitor.py` | 远端采样、本机监控和已有会话回退 |
 | `tests/test_monitor.py` | 采样计算、复用连接、无实例和退出保护 |

@@ -98,7 +98,7 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(package["name"], "@chentong98/cogpu")
         files = {entry["path"] for entry in package["files"]}
         self.assertEqual({f for f in files if f.startswith("lib/") and f.count("/")==1},
-                         {f"lib/{module}.py" for module in ("chats","metrics","monitor","preferences","runtimes","ssh_bridge","ssh_recovery","cli","owner","doctor","progress","drive")})
+                         {f"lib/{module}.py" for module in ("agents","chats","metrics","models","web","monitor","preferences","runtimes","ssh_bridge","ssh_recovery","cli","owner","doctor","progress","drive")} | {"lib/web.html"})
         self.assertTrue({"bin/cogpu", "bin/cli.cjs", "bin/help.txt", "bin/gpu.txt", "LICENSE", "package.json"} <= files)
         self.assertFalse(any(f.startswith(("tests/",".github/")) for f in files))
         npm("install", "-g", "--prefix", str(prefix), str(self.home/package["filename"]))
@@ -420,6 +420,8 @@ echo OK
         result = self.invoke("--wait","2")
         self.assertNotEqual(result.returncode,0)
         self.assertIn("上限 2 分钟",result.stderr)
+        self.assertNotIn("没有正常结束",result.stderr)
+        self.assertNotIn("无法启动共享服务",result.stderr)
         lines=self.log.read_text().splitlines()
         self.assertEqual(sum(l.startswith("new ") for l in lines),1)
         self.assertFalse(any(l.startswith(("stop ","pause ")) for l in lines))
@@ -565,10 +567,17 @@ echo OK
         client.kill()
         client.wait()
         self.assertTrue((tunnel/"header").exists())
+        # The system can give the owner's process number to another program.
+        other = subprocess.Popen(["sleep","60"], start_new_session=True)
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        (tunnel.parent/"pid").write_text(str(other.pid))
         (self.home/"open").unlink()
         self.start("--gpu","A100")
         self.assertTrue(self.eventually((self.home/"open").exists))
         self.assertFalse(tunnel.exists())
+        self.assertIsNone(other.poll())
+        (tunnel.parent/"pid").unlink()
 
     def test_cancel_does_not_wait_for_a_progress_check(self):
         self.fake_runtime()

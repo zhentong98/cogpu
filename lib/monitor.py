@@ -23,12 +23,14 @@ SESSION = "cogpu"
 NOTHING = "当前没有 cogpu 会话。监控不会申请显卡。"
 
 
+def field(text, key):
+    found = re.search(key + r":\s*([0-9,.]+)", text)
+    return found[1] if found else "—"
+
+
 def account(text):
-    def field(key):
-        m = re.search(key + r":\s*([0-9,.]+)", text)
-        return m[1] if m else "—"
     return "账号余额 {} 单位    合计 {}/小时    活动实例 {}".format(
-        field("Current balance"), field("Usage rate"), field("Active assignments"))
+        *(field(text, key) for key in ("Current balance", "Usage rate", "Active assignments")))
 
 
 def usage_loop(info, done):

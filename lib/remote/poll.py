@@ -14,7 +14,7 @@ def read_job():
         print("CC_STATS="+(root/"stats").read_text())
     status = root/"status"
     value = status.read_text() if status.exists() else "正在做准备"
-    if value.startswith(("CC_READY=", "CC_ERROR=", "CC_MOUNT")):
+    if value.startswith(("CC_READY=", "CC_ERROR=", "CC_MOUNT", "CC_SWAP=")):
         return value
     pid = root/"pid"
     if not pid.exists() or not pathlib.Path("/proc",pid.read_text()).exists():

@@ -5,10 +5,14 @@ import hashlib
 import json
 import pathlib
 import re
+import subprocess
+import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 REMOTE = Path(__file__).resolve().parents[1] / "lib/remote"
@@ -17,10 +21,10 @@ WORKER = SCRIPT.split('worker = r"""', 1)[1].split('"""', 1)[0]
 
 
 def extract():
-    namespace = dict(atomic=False, pathlib=pathlib, re=re, json=json,
+    namespace = dict(atomic=False, llama=False, spec=None, pathlib=pathlib, re=re, json=json,
                      record=lambda _: None, report=lambda _: None)
     for node in ast.walk(ast.parse(WORKER)):
-        if isinstance(node, ast.FunctionDef) and node.name in {"low_budget", "file_hash", "mirror", "cache_plan", "execution_args"}:
+        if isinstance(node, ast.FunctionDef) and node.name in {"low_budget", "one_system", "file_hash", "mirror", "cache_plan", "execution_args"}:
             exec(textwrap.dedent(ast.get_source_segment(WORKER, node)), namespace)
         if isinstance(node, ast.Assign) and any(
             isinstance(target, ast.Name) and target.id == "files" for target in node.targets
@@ -68,10 +72,38 @@ class WorkerTests(unittest.TestCase):
             self.assertNotIn("thinking", short)
             self.assertFalse(short["chat_template_kwargs"]["enable_thinking"])
 
+    def test_codex_effort_never_reaches_the_template(self):
+        ns = extract()
+        for atomic in (False, True):
+            ns["llama"] = atomic
+            payload = ns["low_budget"]({"input": "hi", "reasoning": {"effort": "medium"}, "tools": [1]})
+            self.assertNotIn("reasoning", payload)
+            self.assertEqual((payload["input"], payload["tools"]), ("hi", [1]))
+
+    def test_named_model_gets_one_system_message(self):
+        ns = extract()
+        ns["llama"] = True
+        def rule(text, kind="input_text"):
+            return {"role": "developer", "content": [{"type": kind, "text": text}]}
+        user = {"role": "user", "content": "hi"}
+        call = {"type": "function_call", "name": "shell", "arguments": "{}"}
+        for spec in (None, {"model": "a/b"}):
+            ns["spec"] = spec
+            payload = {"instructions": "one", "input": [rule("two"), rule("three"), user, call, rule("four")]}
+            expected = {"instructions": "one\n\ntwo\n\nthree", "input": [user, call, dict(rule("four"), role="user")]}
+            self.assertEqual(ns["low_budget"](json.loads(json.dumps(payload))), expected if spec else payload)
+        system = [{"type": "text", "text": "one", "cache_control": {"type": "ephemeral"}}]
+        later = {"role": "system", "content": "two"}
+        self.assertEqual(ns["low_budget"]({"system": system, "messages": [user, later]}),
+                         {"system": system, "messages": [user, dict(later, role="user")]})
+        self.assertEqual(ns["low_budget"]({"system": system, "messages": [later, user]}),
+                         {"system": "one\n\ntwo", "messages": [user]})
+        self.assertEqual(ns["low_budget"]({"input": "hi"}), {"input": "hi"})
+
     def test_atomic_snapshot_and_request(self):
         ns = extract()
         self.assertEqual(sum(size for size, _ in ns["gguf"].values()), 36333509568)
-        ns["atomic"] = True
+        ns["llama"] = True
         payload = ns["low_budget"](dict(thinking={}, chat_template_kwargs={}, tools=[1],
                                         output_config={"effort":"high"}))
         self.assertEqual(payload, {"tools":[1]})
@@ -94,7 +126,7 @@ class WorkerTests(unittest.TestCase):
             dict(role="user",content="follow-up")])
         for extra in ({},{"stream":True,"max_tokens":1024},{"stream":False,"max_tokens":8192}):
             source = json.loads(json.dumps(dict(payload,**extra)))
-            ns["atomic"] = True
+            ns["llama"] = True
             result = ns["low_budget"](source)
             expected = json.loads(json.dumps(dict(payload,**extra)))
             parts = expected["messages"][1]["content"]
@@ -102,10 +134,10 @@ class WorkerTests(unittest.TestCase):
             parts[1] = text
             self.assertEqual(result,expected)
             self.assertEqual(ns["low_budget"](result),expected)
-        ns["atomic"] = False
+        ns["llama"] = False
         normal = ns["low_budget"](json.loads(json.dumps(payload)))
         self.assertEqual(normal["messages"],payload["messages"])
-        ns["atomic"] = True
+        ns["llama"] = True
         with self.assertRaises(ValueError):
             ns["low_budget"]({"messages":[{"content":[{"type":"tool_reference"}]}]})
 
@@ -226,6 +258,105 @@ class WorkerTests(unittest.TestCase):
                 self.assertEqual([c[c.index("-c")+1] for c in commands],["524288","262144"])
                 self.assertEqual((engine/"server.pid").read_text(),"1234")
                 self.assertEqual((base/"cogpu.idle").read_text(),"owner")
+
+    @unittest.skipIf(os.name == "nt", "Remote code runs on Linux")
+    def test_two_threads_can_report_progress_at_once(self):
+        script = WORKER.split("\nimport os, re")[0] + """
+from concurrent.futures import ThreadPoolExecutor
+with ThreadPoolExecutor(2) as pool:
+    for job in [pool.submit(lambda: [report("step") for _ in range(2000)]) for _ in range(2)]:
+        job.result()
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            done = subprocess.run([sys.executable, "-c", script], cwd=tmp, capture_output=True, text=True)
+            self.assertEqual((done.returncode, done.stderr[-300:]), (0, ""))
+            self.assertEqual([path.name for path in Path(tmp).iterdir()], ["status"])
+
+    @unittest.skipUnless(sys.platform == "linux", "Remote code runs on Linux")
+    def test_changing_the_model_of_a_parked_machine(self):
+        source = WORKER.split("\ntry:\n    prepare()")[0].replace("        configure_llama()", "        raise RuntimeError('install')")
+        script = "import subprocess, time; subprocess.Popen(['sleep', '60']); print(flush=True); time.sleep(60)"
+        for case, error in (("parked", "install"), ("in use", "--normal"), ("unknown process", "--normal"),
+                            ("no answer", "没有等到电脑确认")):
+            with self.subTest(case), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                job, old, idle, sync = base/"cogpu.job", base/"cogpu-vllm", base/"cogpu.idle", base/"cogpu.save"
+                job.mkdir()
+                (old/"model").mkdir(parents=True)
+                sync.write_text("DONE")
+                if case != "in use":
+                    idle.write_text("owner")
+                server = subprocess.Popen([sys.executable, "-c", script], cwd=tmp if case == "unknown process" else job,
+                                          start_new_session=True, stdout=subprocess.PIPE)
+                self.addCleanup(server.stdout.close)
+                self.addCleanup(server.wait)
+                self.addCleanup(lambda pid=server.pid: subprocess.run(["pkill", "-9", "-s", str(pid)]))
+                server.stdout.readline()
+                (old/"server.pid").write_text(str(server.pid))
+                asked = []
+
+                def report(message):
+                    if message.startswith("CC_SWAP="):
+                        asked.append((message, server.poll(), old.exists()))
+                        if case == "parked":
+                            (job/"joined").touch()
+                ns = {}
+                exec(source.replace("/tmp/cogpu", tmp+"/cogpu"), ns)
+                ns["report"] = report
+                with patch.dict(os.environ, CC_MODEL="qwen4-atomic", CC_REUSE="yes", CC_CONTEXT="auto"), \
+                        patch("pathlib.Path.cwd", return_value=job), patch("os.sysconf", return_value=2**20), \
+                        patch("subprocess.check_output", return_value="NVIDIA A100"), \
+                        patch("urllib.request.urlopen") as models, \
+                        patch.object(time, "sleep", side_effect=lambda _, wait=time.sleep: wait(.01)), \
+                        self.assertRaisesRegex(RuntimeError, error):
+                    models.return_value.__enter__.return_value.read.return_value = b'{"data":[{"id":"qwen4:35b-a3b"}]}'
+                    ns["prepare"]()
+                left = subprocess.run(["pgrep", "-s", str(server.pid), "sleep"], capture_output=True).stdout
+                gone = case == "parked"
+                self.assertEqual((old.exists(), sync.exists(), bool(left)), (not gone,)*3)
+                # The old model is still running while the machine waits for the computer
+                self.assertEqual(asked, [("CC_SWAP=qwen4:35b-a3b", None, True)] if case in ("parked", "no answer") else [])
+
+    def test_named_model_launch(self):
+        import os
+        from unittest.mock import patch, Mock
+        name = "org/Some-GGUF:Q4_K_M"
+        spec = dict(model=name, repo="org/Some-GGUF", revision="rev", weights="a/w.gguf", projector=None,
+                    files={"a/w.gguf": [4, hashlib.sha256(b"data").hexdigest()]})
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/"model/a").mkdir(parents=True)
+            (root/"model/a/w.gguf").write_bytes(b"data")
+            (root/"llama-server").touch()
+            source = WORKER.split("\ntry:\n    prepare()")[0]
+            source = source.replace("/tmp/cogpu-atomic",root.as_posix()).replace("root = pathlib.Path.cwd()",f"root = pathlib.Path({tmp!r})")
+            ns = {}
+            exec(source.replace("        configure_llama()","        pass"), ns)
+            ns.update(report=Mock(),serve_gateway=Mock())
+            env = dict(CC_MODEL=name, CC_SPEC=json.dumps(spec), CC_CONTEXT="auto", CC_REUSE="no", CC_DRIVE="no", CC_STATS="0")
+            with patch.dict(os.environ,env), patch("subprocess.check_output",return_value="NVIDIA A100, 40960 MiB"), \
+                    patch("os.sysconf",return_value=2**20,create=True), patch("time.sleep"), \
+                    patch("subprocess.Popen") as launch, patch("urllib.request.urlopen") as request:
+                launch.return_value.poll.side_effect = [0, None]
+                launch.return_value.returncode = 0
+                request.return_value.__enter__.return_value.read.return_value = json.dumps({"data": [{"id": name}]}).encode()
+                ns["prepare"]()
+                download, serve = (call.args[0] for call in launch.call_args_list)
+                self.assertIn("repo_id='org/Some-GGUF',revision='rev'", download[-1])
+                self.assertEqual((root/"model/complete.txt").read_text(), "rev")
+                self.assertEqual(serve[serve.index("-m")+1], str(root/"model/a/w.gguf"))
+                self.assertEqual((serve[serve.index("-c")+1], serve[serve.index("--fit")+1]), ("131072", "on"))
+                self.assertNotIn("--mmproj", serve)
+                self.assertNotIn("--lora", serve)
+                (root/"model/a/w.gguf").write_bytes(b"evil")
+                (root/"model/complete.txt").unlink()
+                launch.return_value.poll.side_effect = [0]
+                with self.assertRaisesRegex(RuntimeError, "校验失败"):
+                    ns["prepare"]()
+                launch.return_value.poll.side_effect = [0, 1]
+                (root/"model/a/w.gguf").write_bytes(b"data")
+                with self.assertRaisesRegex(RuntimeError, "打不开这个模型"):
+                    ns["prepare"]()
 
     def test_atomic_launch_and_wrong_model_reconnect(self):
         import os

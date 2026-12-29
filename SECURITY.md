@@ -6,7 +6,7 @@ Use [private vulnerability reporting](https://github.com/zhentong98/cogpu/securi
 
 ## Local permissions
 
-The launcher leaves Claude Code permissions unchanged on a fresh install. Enabling YOLO can allow local command execution and file writes without most prompts across future projects. Use `cogpu --safe` for one manual session or `cogpu config bypass off` to disable the saved preference. Keep your settings file private.
+The launcher leaves each chat tool's permissions unchanged on a fresh install. OpenCode runs commands without asking by default. Enabling YOLO can allow local command execution and file writes without most prompts across future projects. Use `cogpu --safe` for one manual session or `cogpu config bypass off` to disable the saved preference. Keep your settings file private.
 
 ## Trust boundaries
 
@@ -14,9 +14,9 @@ The launcher leaves Claude Code permissions unchanged on a fresh install. Enabli
 | --- | --- |
 | Local checkout | Updates run directly from your checkout. Review diffs and installer changes |
 | SSH | A temporary identity and session header protect the loopback gateway. The first connection trusts the runtime host key |
-| Remote VM | Claude Code can include system prompts, tools, project instructions and file contents even in a short request |
+| Remote VM | The chat tool can include system prompts, tools, project instructions and file contents even in a short request |
 | Google Drive | Optional mounting may grant the runtime access to unrelated files. Check the account and requested permissions |
-| Logs | CLI history, terminal scrollback, Claude sessions and VM output may outlive the launcher |
+| Logs | CLI history, terminal scrollback, chat sessions and VM output may outlive the launcher |
 
 ## Incident response
 

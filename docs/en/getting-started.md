@@ -43,7 +43,7 @@ Settings and sessions live in the selected Linux user account. Keep using the sa
 
 ## macOS and Linux · Check dependencies
 
-Install Git, OpenSSH, Python 3.12 or later, [Claude Code](https://code.claude.com/docs/en/setup) and the [Google Colab CLI](https://github.com/googlecolab/google-colab-cli). The Colab CLI sets the Python version. cogpu itself needs only 3.10. The source installer sets up PATH for zsh and Bash. Run these checks before spending compute units.
+Install Git, OpenSSH, Python 3.12 or later, the [Google Colab CLI](https://github.com/googlecolab/google-colab-cli) and one of [Claude Code](https://code.claude.com/docs/en/setup), [OpenCode](https://opencode.ai/docs) or [Codex](https://developers.openai.com/codex/cli). The Colab CLI sets the Python version. cogpu itself needs only 3.10. The source installer sets up PATH for zsh and Bash. Run these checks before spending compute units.
 
 ```sh
 command -v git bash ssh ssh-keygen python3 colab claude
@@ -68,7 +68,7 @@ cogpu --version
 cogpu --help
 ```
 
-To install the development version directly from GitHub instead, use `npm install -g github:zhentong98/cogpu`. Both methods install the launcher and its Python modules. You still need the Colab CLI, Claude Code and Python 3.12+. No GPU is requested at install time. If you already installed from source, use `type -a cogpu` to check which copy your shell finds first.
+To install the development version directly from GitHub instead, use `npm install -g github:zhentong98/cogpu`. Both methods install the launcher and its Python modules. You still need the Colab CLI, a chat tool and Python 3.12+. No GPU is requested at install time. If you already installed from source, use `type -a cogpu` to check which copy your shell finds first.
 
 ### Install from source
 
