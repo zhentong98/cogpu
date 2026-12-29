@@ -14,7 +14,7 @@ def report(message):
         pending.write_text(str(message))
         pending.replace("status")
 
-import os, re, functools, subprocess as sp, time, json, urllib.request, pathlib, shutil
+import os, re, contextlib, functools, subprocess as sp, time, json, urllib.request, pathlib, shutil
 def prepare():
     model = os.environ["CC_MODEL"]
     atomic = model == "qwen4-atomic"
@@ -190,15 +190,38 @@ def prepare():
         import sys
         total = sum(size for size, _ in selection.values())
         report("正在补下载视觉组件" if len(selection)==1 else "正在下载 "+model)
-        code = ("from huggingface_hub import snapshot_download; "
-                f"snapshot_download(repo_id={repo_id!r},"
-                f"revision={revision!r},local_dir={str(models)!r},allow_patterns={list(selection)!r},"
-                "token=False,max_workers=3)")
+        # Hugging Face writes a file in steps of hundreds of MB, so its size says little. Of its two progress bars
+        # one counts bytes from the network, which can be compressed, and one counts bytes written. Use the higher.
+        code = f'''
+from pathlib import Path
+from huggingface_hub import snapshot_download
+from tqdm.auto import tqdm
+class Arrived(tqdm):
+    most = 0
+    def update(self, n=1):
+        with self.get_lock():
+            super().update(n)
+            if self.unit == "B" and self.n > Arrived.most:
+                Arrived.most = self.n
+                Path("arrived").write_text(str(self.n))
+    def display(self, *args, **options):
+        pass
+snapshot_download(repo_id={repo_id!r},revision={revision!r},local_dir={str(models)!r},allow_patterns={list(selection)!r},
+                  token=False,max_workers=3,tqdm_class=Arrived)
+'''
         download = start("download.log",[sys.executable,"-c",code],
                          HF_HUB_DISABLE_IMPLICIT_TOKEN="1",HF_HUB_DISABLE_TELEMETRY="1")
+        completed, began = 0, time.monotonic()
+        moved = began
         while download.poll() is None:
-            completed = sum((models/f).stat().st_size for f in selection if (models/f).is_file())
-            report(f"正在下载模型|{completed*100//total}% {completed/1e9:.1f}/{total/1e9:.1f} GB")
+            with contextlib.suppress(OSError,ValueError):  # Not written yet, or being written
+                arrived = min(total,int((root/"arrived").read_text()))
+                if arrived > completed:
+                    completed, moved = arrived, time.monotonic()
+            silent = time.monotonic()-moved
+            speed = (f"已有 {silent:.0f} 秒没有收到数据" if silent >= 30 and completed < total else
+                     f"平均 {completed/1e6/max(1,time.monotonic()-began):.1f} MB/s")
+            report(f"正在下载模型|{completed*100//total}% {completed/1e9:.1f}/{total/1e9:.1f} GB · {speed}")
             time.sleep(3)
         if download.returncode:
             raise RuntimeError("Hugging Face 下载失败，请稍后重试")

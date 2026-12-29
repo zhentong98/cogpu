@@ -265,6 +265,59 @@ class WorkerTests(unittest.TestCase):
                     (root/"close").touch()
                     gateway.join()
 
+    def fetch(self, hub, seen=lambda _: None):
+        """Run the real download step with a stand-in for Hugging Face."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/"model").mkdir()
+            (root/"tqdm").mkdir()
+            (root/"tqdm/auto.py").write_text(textwrap.dedent("""
+                import threading
+                class tqdm:
+                    lock = threading.RLock()
+                    def __init__(self, unit="it"):
+                        self.unit, self.n = unit, 0
+                    def update(self, n=1):
+                        self.n += n
+                    def get_lock(self):
+                        return self.lock
+                """))
+            (root/"huggingface_hub.py").write_text("import pathlib, time\ndef snapshot_download(local_dir, tqdm_class, **_):\n"
+                                                   + textwrap.indent(textwrap.dedent(hub), "    "))
+            ns = {}
+            exec(WORKER.split("\ntry:\n    prepare()")[0], ns)
+
+            def report(message):
+                seen(message)
+                if "40%" in message and "没有收到数据" in message:
+                    (root/"go").touch()
+
+            def start(name, command, **env):
+                with (root/name).open("w") as log:
+                    return subprocess.Popen(command, cwd=root, stdout=log, stderr=log, env=dict(os.environ, PYTHONPATH=tmp, **env))
+            ns.update(root=root, models=root/"model", manifest="complete.txt", model="a/b", repo_id="a/b", revision="rev",
+                      start=start, report=report, no_room="磁盘放不下")
+            for node in ast.walk(ast.parse(WORKER)):
+                if isinstance(node, ast.FunctionDef) and node.name in ("fetch_model", "file_hash"):
+                    exec(textwrap.dedent(ast.get_source_segment(WORKER, node)).replace("silent >= 30", "silent >= .4"), ns)
+            with patch.object(time, "sleep", side_effect=lambda _, wait=time.sleep: wait(.05)):
+                ns["fetch_model"]({"w.gguf": [2000000000, "0"*64]})
+
+    def test_download_counts_bytes_as_they_arrive(self):
+        seen = []
+        with self.assertRaises(FileNotFoundError):  # The stand-in delivers no file to check
+            self.fetch("""
+                network, files, count = tqdm_class(unit="B"), tqdm_class(unit="B"), tqdm_class()
+                network.update(800000000)
+                files.update(100000000)
+                count.update(1)
+                while not pathlib.Path("go").exists():
+                    time.sleep(.01)
+                """, seen.append)
+        arrived = [message for message in seen if message.startswith("正在下载模型|40% 0.8/2.0 GB · ")]
+        self.assertRegex(arrived[0], r"平均 [\d.]+ MB/s$")
+        self.assertRegex(arrived[-1], r"已有 \d+ 秒没有收到数据$")
+
     def test_pinned_snapshot(self):
         files = extract()["files"]
         self.assertEqual(len(files), 28)
