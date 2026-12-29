@@ -3,6 +3,7 @@ import argparse
 import difflib
 import json
 from pathlib import Path
+import re
 import subprocess as sp
 import sys
 
@@ -14,6 +15,7 @@ import monitor
 import owner
 import preferences
 import runtimes
+import words
 
 ROOT = Path(__file__).resolve().parents[1]
 FAILURES = (RuntimeError, ValueError, OSError, sp.SubprocessError)
@@ -36,7 +38,13 @@ def refuse_typos(extra, known):
 
 def options(argv, agent="claude"):
     parser = argparse.ArgumentParser(prog="cogpu", allow_abbrev=False, add_help=False)
-    parser.error = lambda message: sys.exit("cogpu: " + message)
+
+    def refuse(message):
+        for pattern, reply in ((r"argument (\S+?)(?:/\S+)?: expected one argument", r"\1 后面要跟一个值"),
+                               (r"argument (\S+?)(?:/\S+)?: not allowed with argument ([^\s/]+)(?:/\S+)?", r"\1 不能和 \2 一起用")):
+            message = re.sub(pattern, reply, message)
+        sys.exit("cogpu: " + message)
+    parser.error = refuse
     action = parser.add_mutually_exclusive_group()
     for name in ("stop", "status", "monitor"):
         action.add_argument("--"+name, dest="action", action="store_const", const=name)
@@ -105,7 +113,7 @@ def options(argv, agent="claude"):
     if not native and opt.mode is None and saved["bypass"] == "on":
         opt.mode = "on"
     if opt.mode == "on":
-        print(preferences.WARNING, file=sys.stderr)
+        print(preferences.warning(), file=sys.stderr)
     return opt
 
 
@@ -119,8 +127,9 @@ def use_model(opt):
         raise RuntimeError(f"{opt.model} 有 {spec['size']/1e9:.1f} GB，{'、'.join(cards)} 装不下。请换一个更小的版本。")
     if opt.gpu == "auto" and len(usable) < len(cards):
         opt.gpu, = usable
-    warning = "未经测试，可能无法正常聊天或改文件。" if models.untested(opt.model) else ""
-    print(f"{opt.model} {warning}下载 {spec['size']/1e9:.1f} GB。", file=sys.stderr)
+    size = f"{spec['size']/1e9:.1f}"
+    print(f"{opt.model} 未经测试，可能无法正常聊天或改文件。下载 {size} GB。" if models.untested(opt.model) else
+          f"{opt.model} 下载 {size} GB。", file=sys.stderr)
 
 
 def show_status(name, current):
@@ -186,7 +195,7 @@ def manage(opt):
     if opt.action == "status":
         sys.stdout.flush()
         if sp.call(["colab", "usage"], stdin=sp.DEVNULL):
-            raise RuntimeError("查询计算单位失败。请检查网络和登录，运行 colab usage 自行授权。")
+            raise RuntimeError("查询计算单位失败。请检查网络，运行 cogpu login 核对登录。")
     return failed
 
 
@@ -200,11 +209,11 @@ def settings(command, args):
     try:
         return preferences.main(args)
     except (EOFError, KeyboardInterrupt):
-        sys.exit("Cancelled · 已取消，未保存。")
+        sys.exit("已取消，未保存。")
 
 
 def show_help():
-    print((ROOT/"bin/help.txt").read_text(encoding="utf8"), end="")
+    print((ROOT/"bin"/words.say("help.zh-CN.txt", "help.txt")).read_text(encoding="utf8"), end="")
     try:
         preferences.main(["summary"])
     except (ValueError, OSError) as exc:
@@ -242,7 +251,7 @@ def main(argv):
     if command in ("status", "monitor", "stop", "help", "version"):
         argv = ["--" + command, *argv[1:]]
     elif command and (not command.startswith("-") or command in ("-status", "--stats", "--stat", "--stauts")):
-        raise ValueError("Unknown command / 未知命令。请用 cogpu status 查看状态，或用 cogpu --help 查看帮助。"
+        raise ValueError("未知命令。请用 cogpu status 查看状态，或用 cogpu --help 查看帮助。"
                          "传入提示词请用 cogpu -- 提示词（可能计费）。")
     flags = argv[:argv.index("--")] if "--" in argv else argv
     for flag, value in zip(flags, [*flags[1:], "-"]):
@@ -252,7 +261,7 @@ def main(argv):
             print("cogpu " + json.loads((ROOT/"package.json").read_text(encoding="utf8"))["version"])
             return 0
         if flag == "--gpu=" or (flag == "--gpu" and (not value or value.startswith("-"))):
-            print((ROOT/"bin/gpu.txt").read_text(encoding="utf8"), end="")
+            print((ROOT/"bin"/words.say("gpu.zh-CN.txt", "gpu.txt")).read_text(encoding="utf8"), end="")
             return 0
         if flag in ("--settings", "--config"):
             raise ValueError("请单独运行 cogpu settings 或 cogpu config")
@@ -267,9 +276,10 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main(sys.argv[1:]))
-    except FAILURES as exc:
-        sys.exit(f"cogpu: {exc}")
-    except KeyboardInterrupt:
-        sys.exit(130)
+    with words.spoken():
+        try:
+            sys.exit(main(sys.argv[1:]))
+        except FAILURES as exc:
+            sys.exit(f"cogpu: {runtimes.reason(exc)}")
+        except KeyboardInterrupt:
+            sys.exit(130)

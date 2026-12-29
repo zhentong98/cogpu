@@ -171,10 +171,11 @@ function draw() {
   $('arc').style.strokeDasharray = `${now.percent ?? (busy ? 18 : lit ? 100 : 0)} 100`;
   const heading = now.card && lit && phase !== 'drive' ? (chinese ? `${title}（${now.card}）` : `${title} (${now.card})`) : title;
   put('title', heading); document.title = `${heading} · cogpu`;
-  put('detail', phase === 'ready' ? detail(Math.ceil(now.idle / 60)) : phase === 'kept' && now.loaded ? T.swap(now.loaded, now.model) : text ? `${text}${chinese ? '。' : '. '}${detail}` : detail);
+  put('detail', phase === 'ready' ? detail(Math.ceil(now.idle / 60)) : phase === 'kept' && now.loaded ? T.swap(now.loaded, now.model) : text ? `${text.replace(/[.…]$/, '')}${chinese ? '。' : '. '}${detail}` : detail);
   const stray = Object.entries(now.strays || {})[0];
   if (phase === 'off' && stray) put('detail', T.strayOff);
   $('stray').hidden = !stray; put('strayText', stray ? T.stray(stray[1]) : ''); $('release').value = stray ? stray[0] : ''; $('release').disabled = sending;
+  if (phase === 'off' && !stray && now.balance === 0) put('detail', T.empty);
   put('error', problem); $('error').hidden = !problem;
   const reason = phase === 'waiting' && pick(now.reason);
   $('tip').hidden = !reason; put('tipText', reason ? `${reason}${chinese ? '' : ' '}${T.first}` : ''); put('tipLink', T.openColab); $('tipLink').href = 'https://colab.research.google.com/';

@@ -110,7 +110,12 @@ class AgentTests(unittest.TestCase):
         with patch.object(doctor.agents, "find", side_effect=lambda name: name in have and "/bin/"+name):
             self.assertEqual(doctor.installed(), ["codex"])
             doctor.check(["codex"])
-            with self.assertRaisesRegex(RuntimeError, "opencode: https"):
+            # setup would find Codex and install nothing, so it must not be the advice.
+            with patch.object(doctor, "say", side_effect=lambda zh, en: en), self.assertRaises(RuntimeError) as refused:
+                doctor.check(["opencode"])
+            self.assertIn("npm install -g @opencode/cli", str(refused.exception).replace("npm.cmd", "npm"))
+            self.assertNotIn("cogpu setup", str(refused.exception))
+            with self.assertRaisesRegex(RuntimeError, "opencode: npm"):
                 doctor.check(["opencode"])
 
 

@@ -46,7 +46,7 @@ class Screen(io.RawIOBase):
         *lines, self.rest = (self.rest+bytes(data)).split(b"\n")
         for line in filter(None, (line.decode("utf8", "replace").strip() for line in lines)):
             try:
-                print(line if (words.saved() or words.system()) == "zh" else words.english(line), file=self.terminal, flush=True)
+                print(words.english(line) if words.chosen() == "en" else line, file=self.terminal, flush=True)
             except OSError:
                 pass  # The terminal is closed, but the GPU still needs an orderly end.
             self.line = line
@@ -157,6 +157,8 @@ class Control:
             problem = self.screen.problem or ("" if isinstance(exc, SystemExit) else runtimes.reason(exc)) or "没有成功，请再试一次。"
             if not self.ended or "无法确认" in problem:
                 self.error = re.sub(r"[ ，]*请用 cogpu (--)?status.*$", "", problem).rstrip("。")+"。"
+                if "没有名字" in self.error:  # The page has a button for this.
+                    self.error = "Google 没有及时回应，但可能已经开了一张显卡。请看费用一栏。"
         finally:
             sys.stderr.detach()
             sys.stderr = terminal
@@ -272,7 +274,7 @@ class Control:
             phase = "stopping"
         ready = phase == "ready"
         return dict(phase=phase, card=card, others=others, error=words.both(self.error), **self.usage, cards=self.fitting, strays=self.strays,
-                    text=words.both(text if phase in ("waiting", "preparing") else ""),
+                    text=words.both(text if phase in ("waiting", "preparing") else "", ""),
                     reason=words.both(self.screen.reason if phase == "waiting" else ""),
                     loaded=NAMES.get(loaded, loaded) if loaded not in (None, self.opt.model) else None, percent=percent if phase == "preparing" else None,
                     idle=max(0, int(IDLE-(self.seen-self.used))) if ready else None,

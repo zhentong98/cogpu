@@ -22,6 +22,8 @@
     "bin/cli.cjs",
     "bin/help.txt",
     "bin/gpu.txt",
+    "bin/help.zh-CN.txt",
+    "bin/gpu.zh-CN.txt",
     "lib/chats.py",
     "lib/metrics.py",
     "lib/models.py",

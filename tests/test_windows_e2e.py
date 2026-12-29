@@ -83,7 +83,7 @@ class WindowsEndToEnd(unittest.TestCase):
     def test_installed_cli_with_empty_profile(self):
         profile = self.base/"new user"
         profile.mkdir()
-        env = dict(os.environ, USERPROFILE=str(profile), HOME=str(profile),
+        env = dict(os.environ, COGPU_LANGUAGE="zh", USERPROFILE=str(profile), HOME=str(profile),
                    LOCALAPPDATA=str(profile/"AppData/Local"), APPDATA=str(profile/"AppData/Roaming"),
                    COGPU_WINDOWS_BACKEND="native", COGPU_PYTHON=str(profile/"missing.exe"),
                    PATH=os.pathsep.join([str(Path(self.node).parent), str(Path(os.environ["SystemRoot"])/"System32")]))

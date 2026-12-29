@@ -1,0 +1,12 @@
+可选的显卡（能不能拿到取决于你的账号和 Google 的空位）
+  auto   继续用已开的显卡，没有就先申请 A100，再申请 L4
+  A100   用 Claude Code、OpenCode 和 Codex 测过
+  L4     用 Claude Code、OpenCode 和 Codex 测过，较慢
+  G4     还没有测过
+  H100   还没有测过
+
+  cogpu --gpu L4
+  cogpu --gpu A100 --wait
+  cogpu --gpu A100 --wait --drive
+
+另外申请一张不同的显卡会分别计费。不支持 T4。

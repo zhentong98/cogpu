@@ -66,7 +66,7 @@ class LauncherTests(unittest.TestCase):
         shutil.copytree(ROOT / "bin", self.project / "bin")
         shutil.copytree(ROOT / "lib", self.project / "lib")
         shutil.copy2(ROOT / "install.sh", self.project)
-        self.env = dict(HOME=str(self.home), PATH=f"{self.home}/bin:/usr/bin:/bin")
+        self.env = dict(HOME=str(self.home), PATH=f"{self.home}/bin:/usr/bin:/bin", COGPU_LANGUAGE="zh")
         self.log = self.home / "events"
         self.install()
 
@@ -99,7 +99,7 @@ class LauncherTests(unittest.TestCase):
         files = {entry["path"] for entry in package["files"]}
         self.assertEqual({f for f in files if f.startswith("lib/") and f.count("/")==1},
                          {f"lib/{module}.py" for module in ("agents","chats","metrics","models","web","words","monitor","preferences","runtimes","ssh_bridge","ssh_recovery","cli","owner","doctor","progress","drive")} | {"lib/web.html"})
-        self.assertTrue({"bin/cogpu", "bin/cli.cjs", "bin/help.txt", "bin/gpu.txt", "LICENSE", "package.json"} <= files)
+        self.assertTrue({"bin/cogpu", "bin/cli.cjs", "bin/help.txt", "bin/gpu.txt", "bin/help.zh-CN.txt", "bin/gpu.zh-CN.txt", "LICENSE", "package.json"} <= files)
         self.assertFalse(any(f.startswith(("tests/",".github/")) for f in files))
         npm("install", "-g", "--prefix", str(prefix), str(self.home/package["filename"]))
         self.env["PATH"] = os.pathsep.join([str(prefix/"bin"), self.env["PATH"], str(Path(shutil.which("node")).parent)])
@@ -342,7 +342,7 @@ echo OK
         self.assertFalse(self.log.exists())
         pref.write_text("atomic\n")
         self.install()
-        self.assertIn("Local default: AtomicChat", self.invoke("--help").stdout)
+        self.assertIn("当前默认：AtomicChat", self.invoke("--help").stdout)
         result = self.invoke("--resume","old-id")
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(result.stdout.strip(),"--model qwen4-atomic --resume old-id")
@@ -369,7 +369,7 @@ echo OK
         path = self.home/".local/share/cogpu/settings.json"
         old = {"model":"atomic","context":"128k","bypass":"on"}
         path.write_text(json.dumps(old))
-        self.assertIn("60 min",self.invoke("config").stdout)
+        self.assertIn("60 分钟",self.invoke("config").stdout)
         self.assertEqual(json.loads(path.read_text()),old)
         self.assertEqual(self.invoke("config","wait","95").returncode,0)
         self.assertEqual(json.loads(path.read_text()),dict(old,wait="95"))
@@ -379,7 +379,7 @@ echo OK
             self.assertEqual(result.returncode,0,result.stderr)
             self.assertIn(f"最多等 {minutes} 分钟",result.stderr)
             self.assertEqual(result.stdout.strip(),"--model qwen4-atomic --dangerously-skip-permissions -p a b")
-            self.assertIn("95 min",self.invoke("config").stdout)
+            self.assertIn("95 分钟",self.invoke("config").stdout)
         result = self.invoke("--gpu","A100","--","--wait","70")
         self.assertNotIn("最多等",result.stderr)
         self.assertIn("--wait 70",result.stdout)

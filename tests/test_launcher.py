@@ -281,7 +281,7 @@ class LauncherTests(unittest.TestCase):
     def test_failed_usage_query_says_how_to_log_in(self):
         with patch.object(cli.doctor, "check"), patch.object(cli.runtimes, "inventory", return_value={}), \
                 patch.object(cli.runtimes, "listing", return_value=""), patch.object(cli.sp, "call", return_value=7), redirect_stdout(StringIO()), \
-                self.assertRaisesRegex(RuntimeError, "colab usage"):
+                self.assertRaisesRegex(RuntimeError, "cogpu login"):
             cli.main(["--status"])
 
     def test_rate_limit_retry_after_and_reuse(self):
@@ -343,7 +343,7 @@ class LauncherTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt" or sys.platform == "darwin", "Desktop notifications")
     def test_failed_notification_is_nonfatal(self):
-        with patch.object(owner.sp, "run", side_effect=sp.TimeoutExpired("notify", 5)) as notify:
+        with patch.object(owner.sp, "run", side_effect=sp.TimeoutExpired("notify", 5)) as notify, patch.object(owner.words, "chosen", return_value="zh"):
             owner.notify_gpu("invalid")
             notify.assert_not_called()
             owner.notify_gpu("A100")

@@ -10,6 +10,11 @@ import threading
 import time
 import unicodedata
 
+if __package__:
+    from . import words
+else:
+    import words
+
 
 def clock(seconds):
     minutes, seconds = divmod(max(0, int(seconds)), 60)
@@ -133,7 +138,7 @@ class Progress:
             self.drawn = False
 
     def draw(self):
-        rows = self.lines()
+        rows = [words.tell(row) for row in self.lines()]
         if not self.live:
             print("  ".join(rows), file=self.stream, flush=True)
             return

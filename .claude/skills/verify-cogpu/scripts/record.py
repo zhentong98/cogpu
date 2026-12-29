@@ -205,6 +205,16 @@ def record(language, out, work, prefix):
     print(f"{target}  {target.stat().st_size/1e6:.2f} MB, {sum(seconds for _, seconds in browser.frames):.1f} s")
 
 
+def install(work):
+    """Install this checkout in a disposable folder, as npm would."""
+    source, prefix = work/"source", work/"prefix"
+    verify.copy_repo(source)
+    setup = verify.Box("setup", "package", work, work/"evidence", prefix)
+    setup.run("npm", "pack", "--silent", "--ignore-scripts", "--pack-destination", str(work), cwd=source)
+    setup.run("npm", "install", "-g", "--offline", "--no-audit", "--no-fund", str(next(work.glob("*.tgz"))))
+    return prefix
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--language", choices=("en", "zh"))
@@ -216,11 +226,7 @@ def main():
     opt.out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="cogpu-record-") as folder:
         work = Path(folder).resolve()
-        source, prefix = work/"source", work/"prefix"
-        verify.copy_repo(source)
-        setup = verify.Box("setup", "package", work, work/"evidence", prefix)
-        setup.run("npm", "pack", "--silent", "--ignore-scripts", "--pack-destination", str(work), cwd=source)
-        setup.run("npm", "install", "-g", "--offline", "--no-audit", "--no-fund", str(next(work.glob("*.tgz"))))
+        prefix = install(work)
         for language in [opt.language] if opt.language else ("en", "zh"):
             record(language, opt.out, work, prefix)
 

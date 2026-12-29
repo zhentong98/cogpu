@@ -28,6 +28,11 @@ def options(**changes):
 
 
 class WebTests(unittest.TestCase):
+    def setUp(self):
+        language = patch.dict(os.environ, COGPU_LANGUAGE="zh")  # The page sets it for the process that owns the GPU.
+        language.start()
+        self.addCleanup(language.stop)
+
     def ask(self, method, path, **headers):
         client = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
         try:

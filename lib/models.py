@@ -86,8 +86,8 @@ def choose(repo, wanted, options):
             return names[key]
     if not wanted and len(options) == 1:
         return next(iter(options))
-    raise RuntimeError(f"{'没有 '+wanted+' 这个版本' if wanted else '请选一个版本'}，可选："
-                       f"{'、'.join(options)}。写法：{repo}:{next(iter(options))}")
+    shown, form = "、".join(options), f"{repo}:{next(iter(options))}"
+    raise RuntimeError(f"没有 {wanted} 这个版本，可选：{shown}。写法：{form}" if wanted else f"请选一个版本，可选：{shown}。写法：{form}")
 
 
 def check(name):

@@ -13,6 +13,7 @@ cogpu 0.2.0   Run Qwen4 and other open models on Colab from Claude Code, OpenCod
   cogpu config model VALUE  normal, atomic or OWNER/NAME
   cogpu config context SIZE auto, 64k, 128k, 192k or 256k
   cogpu config bypass MODE  off (default) or on. YOLO can change local files
+  cogpu config language en  zh or en. The control page uses the same language
   cogpu --bypass            Skip most permission prompts for one chat (--yolo)
   cogpu --safe              Require manual permissions for one chat (--no-bypass)
   cogpu --normal            Use Qwen4 AWQ with vLLM

@@ -35,6 +35,8 @@
 !/.gitattributes
 !/bin/cli.cjs
 !/bin/help.txt
+!/bin/help.zh-CN.txt
+!/bin/gpu.zh-CN.txt
 !/bin/gpu.txt
 !/tests/windows.test.cjs
 !/lib/cli.py

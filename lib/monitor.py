@@ -102,7 +102,7 @@ def session():
         return None
     match = re.search(rf"^\[{re.escape(SESSION)}\] (\S+) ", result.stdout, re.M)
     if result.returncode or not match:
-        raise RuntimeError("无法确认会话，请检查网络和 colab usage。")
+        raise RuntimeError("无法确认会话，请检查网络，运行 cogpu login 核对登录。")
     return match[1]
 
 

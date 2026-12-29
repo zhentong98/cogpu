@@ -18,6 +18,7 @@ FIX = {
     "ssh": "Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0  (PowerShell, administrator)" if WINDOWS else "sudo apt install openssh-client",
 }
 FIX["ssh-keygen"] = FIX["ssh"]
+FIX["opencode"] = "npm.cmd install -g @opencode/cli" if WINDOWS else "npm install -g @opencode/cli"
 
 
 def installed():
@@ -38,9 +39,12 @@ def check(chat=(), verbose=False):
         elif verbose:
             print(f"[OK] {name}: {path}")
     if missing:
-        raise RuntimeError(say("缺少这些工具：", "Missing tools:")+"\n  " + "\n  ".join(missing) + "\n" + say(
+        helps = not agents.find("colab") or not installed()  # setup installs these two and nothing else.
+        raise RuntimeError(say("缺少这些工具：", "Missing tools:")+"\n  " + "\n  ".join(missing) + "\n" + (say(
             "请运行 cogpu setup，它会逐个询问后帮你安装。没有申请显卡。",
-            "Run cogpu setup. It asks before it installs each one. No GPU requested."))
+            "Run cogpu setup. It asks before it installs each one. No GPU requested.") if helps else say(
+            "请按上面的方法安装，再试一次。没有申请显卡。",
+            "Install them as shown above, then try again. No GPU requested.")))
 
 
 def old_opencode():

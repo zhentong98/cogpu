@@ -1,0 +1,41 @@
+cogpu 0.2.0   在 Colab 上运行 Qwen4 等开源模型，用 Claude Code、OpenCode 或 Codex 聊天
+
+  cogpu                     用你的默认模型聊天（一开始是 Qwen4 AWQ）
+  cogpu opencode            用 OpenCode 聊天，不用 Claude Code
+  cogpu codex               用 Codex 聊天，不用 Claude Code
+  cogpu web                 打开网页，可以开关显卡、看费用，并在 OpenCode 里聊天
+  cogpu setup               安装缺少的工具并登录 Google，每一步都会先问
+  cogpu login               登录 Google，或检查是否已登录
+  cogpu doctor              检查本机工具，不申请显卡
+  cogpu settings            修改本机默认设置，不申请显卡
+  cogpu config              显示默认设置，用 cogpu config reset 恢复
+  cogpu check 作者/模型     检查 Hugging Face 上的 GGUF 模型，不申请显卡
+  cogpu config model 模型   normal、atomic 或 作者/模型
+  cogpu config context 大小 auto、64k、128k、192k 或 256k
+  cogpu config bypass 模式  off（默认）或 on。YOLO 可以直接改本机文件
+  cogpu config language zh  zh 或 en，网页也用这个语言
+  cogpu --bypass            这次聊天跳过大部分权限确认（--yolo）
+  cogpu --safe              这次聊天每一步都要确认（--no-bypass）
+  cogpu --normal            用 Qwen4 AWQ 和 vLLM
+  cogpu --context 大小      auto、64k、128k、192k 或 256k。超过 64k 会选 A100，且只支持 AtomicChat
+  cogpu --atomic            用 AtomicChat GGUF，可以看图
+  cogpu --model 作者/模型   用其他 GGUF 模型。加上 :Q4_K_M 可以指定版本
+  cogpu --gpu A100 --wait   只等 A100
+  cogpu --wait              等 A100（默认最多 60 分钟）
+  cogpu --wait 90           这次最多等 90 分钟
+  cogpu config wait 90      保存等待上限，不会自动开始等
+  cogpu --gpu               列出可选的显卡，不申请
+  cogpu --drive             在新机器上使用 Google 云盘缓存
+  cogpu --no-drive          直接下载（默认，45.5 GB 或 36.3 GB）
+  cogpu --resume            继续以前的对话。OpenCode 会继续最近一次
+  cogpu --monitor [--once]  查看负载，不启动机器
+  cogpu status, --status    查看 cogpu 的显卡和账号用量，不申请显卡
+  cogpu --stop --gpu G4     只关 G4，没存完的上传也会中断
+  cogpu --stop              关掉唯一一张 cogpu 的显卡
+  cogpu --stop --all        关掉所有 cogpu 的显卡
+  cogpu --version           显示版本
+  cogpu --help              显示这份帮助
+  cogpu -- 参数             申请显卡，并把后面的参数传给 Claude Code、OpenCode 或 Codex
+
+每张显卡分别计费。最后一个聊天退出后，显卡会再开 15 分钟（正在上传时最多 40 分钟）。
+在这段时间内用另一个模型启动，可以换模型而不用重新等卡。请用 cogpu --status 确认已关机。

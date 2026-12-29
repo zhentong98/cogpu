@@ -16,6 +16,7 @@ import models
 from progress import Progress, clock, track_save
 import runtimes
 import ssh_bridge
+import words
 
 LIB = Path(__file__).resolve().parent
 RELEASE = 300  # Seconds to keep trying. Nothing else ends a GPU whose model has not started.
@@ -54,13 +55,13 @@ def state(name):
     for line in result.stdout.splitlines():
         if not result.returncode and line.startswith(f"[{name}] ") and " | Hardware: " in line:
             return line.split()[1], line.split(" | Hardware: ")[1].split()[0], line
-    raise RuntimeError(f"无法核对 {name}。请检查网络，运行 colab usage 核对登录。")
+    raise RuntimeError(f"无法核对 {name}。请检查网络，运行 cogpu login 核对登录。")
 
 
 def sessions():
     result = colab("sessions")
     if result.returncode:
-        raise RuntimeError("无法核对分配结果，停止换卡。请检查网络，运行 colab usage 核对登录。")
+        raise RuntimeError("无法核对分配结果，停止换卡。请检查网络，运行 cogpu login 核对登录。")
     return result.stdout
 
 
@@ -382,6 +383,7 @@ def notify_gpu(card):
     if card not in runtimes.CARDS or (os.name != "nt" and sys.platform != "darwin"):
         return
     text = f"已拿到 {card}，正在准备模型。请留意终端提示。"
+    text = words.english(text) if words.chosen() == "en" else text
     if sys.platform == "darwin":
         run_quietly(["/usr/bin/osascript", "-e", f'display notification "{text}" with title "cogpu"'])
         return
@@ -488,7 +490,7 @@ def run_service(folder, gpu, wait, drive, model, context, minutes, ui):
             raise RuntimeError("无法确认自动关机任务已启动，改为立即关闭。")
         ours.clear()
         ui.end()
-        (folder/"result").write_text("已断开连接。显卡保留 15 分钟，若云盘还没存完则最多保留 40 分钟，期间计费。\n")
+        (folder/"result").write_text(words.tell("已断开连接。显卡保留 15 分钟，若云盘还没存完则最多保留 40 分钟，期间计费。")+"\n", encoding="utf8")
     except RuntimeError as exc:
         exc.settled = bool(ours) or not reuse  # Released below, or never assigned. A failed release raises its own error.
         raise
@@ -519,8 +521,8 @@ def main(args):
         status = 0
     except (OSError, RuntimeError, ValueError, sp.SubprocessError) as exc:
         known = getattr(exc, "settled", False) or "cogpu status" in str(exc)
-        message = f"cogpu: {runtimes.reason(exc)}"+("" if known else " 请用 cogpu status 核对是否有显卡正在计费。")+"\n"
-        (folder/"result").write_text(message)
+        message = f"cogpu: {runtimes.reason(exc)}"+("" if known else " 请用 cogpu status 核对是否有显卡正在计费。")
+        (folder/"result").write_text(words.tell(message)+"\n", encoding="utf8")
     finally:
         (folder/"done.new").write_text(str(status))
         (folder/"done.new").replace(folder/"done")
@@ -528,4 +530,5 @@ def main(args):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    with words.spoken():
+        sys.exit(main(sys.argv[1:]))
