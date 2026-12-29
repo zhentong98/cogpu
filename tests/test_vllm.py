@@ -8,8 +8,6 @@ import http.server
 import io
 import json
 import os
-import hashlib
-import json
 import pathlib
 import re
 import select
@@ -318,6 +316,23 @@ class WorkerTests(unittest.TestCase):
         self.assertRegex(arrived[0], r"平均 [\d.]+ MB/s$")
         self.assertRegex(arrived[-1], r"已有 \d+ 秒没有收到数据$")
 
+    def test_a_full_disk_is_not_a_network_failure(self):
+        with self.assertRaisesRegex(RuntimeError, "^磁盘放不下$"):
+            self.fetch('raise OSError(28, "No space left on device")')
+        with self.assertRaisesRegex(RuntimeError, "Hugging Face 下载失败"):
+            self.fetch('raise ConnectionError("huggingface.co unreachable")')
+
+    @unittest.skipIf(os.name == "nt", "Remote code runs on Linux")
+    def test_errors_name_the_step_without_its_progress(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            step = 'report("正在下载模型|43% 7.8/18.2 GB")'
+            for ending, reply in ((f"{step}; raise RuntimeError('坏了')", "CC_ERROR=正在下载模型 / 坏了"),
+                                  (f"{step}; os._exit(1)", "CC_ERROR=后台进程已退出，最后进度 正在下载模型")):
+                subprocess.run([sys.executable, "-c", WORKER.replace("\n    prepare()\n", f"\n    {ending}\n")], cwd=tmp, capture_output=True)
+                poll = (REMOTE/"poll.py").read_text().replace("/tmp", tmp)
+                shown = subprocess.run([sys.executable, "-c", poll], env=dict(os.environ, CC_JOB=""), capture_output=True, text=True).stdout
+                self.assertEqual(shown.strip(), reply)
+
     def test_pinned_snapshot(self):
         files = extract()["files"]
         self.assertEqual(len(files), 28)
@@ -430,13 +445,14 @@ with ThreadPoolExecutor(2) as pool:
         source = WORKER.split("\ntry:\n    prepare()")[0].replace("        configure_llama()", "        raise RuntimeError('install')")
         script = "import subprocess, time; subprocess.Popen(['sleep', '60']); print(flush=True); time.sleep(60)"
         for case, error in (("parked", "install"), ("in use", "--normal"), ("unknown process", "--normal"),
-                            ("no answer", "没有等到电脑确认")):
+                            ("no answer", "没有等到电脑确认"), ("drive left connected", "没能断开 Google 云盘"),
+                            ("drive left while saving", "没能断开 Google 云盘")):
             with self.subTest(case), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
                 job, old, idle, sync = base/"cogpu.job", base/"cogpu-vllm", base/"cogpu.idle", base/"cogpu.save"
                 job.mkdir()
                 (old/"model").mkdir(parents=True)
-                sync.write_text("DONE")
+                sync.write_text("BUSY 10%" if case == "drive left while saving" else "DONE")
                 if case != "in use":
                     idle.write_text("owner")
                 server = subprocess.Popen([sys.executable, "-c", script], cwd=tmp if case == "unknown process" else job,
@@ -451,15 +467,17 @@ with ThreadPoolExecutor(2) as pool:
                 def report(message):
                     if message.startswith("CC_SWAP="):
                         asked.append((message, server.poll(), old.exists()))
-                        if case == "parked":
+                        if case != "no answer":
                             (job/"joined").touch()
+                    elif message.startswith("正在等上一个模型存好"):
+                        sync.write_text("ERROR")
                 ns = {}
                 exec(source.replace("/tmp/cogpu", tmp+"/cogpu"), ns)
                 ns["report"] = report
                 with patch.dict(os.environ, CC_MODEL="qwen4-atomic", CC_REUSE="yes", CC_CONTEXT="auto"), \
                         patch("pathlib.Path.cwd", return_value=job), patch("os.sysconf", return_value=2**20), \
                         patch("subprocess.check_output", return_value="NVIDIA A100"), \
-                        patch("urllib.request.urlopen") as models, \
+                        patch("urllib.request.urlopen") as models, patch("pathlib.Path.is_mount", return_value="drive" in case), \
                         patch.object(time, "sleep", side_effect=lambda _, wait=time.sleep: wait(.01)), \
                         self.assertRaisesRegex(RuntimeError, error):
                     models.return_value.__enter__.return_value.read.return_value = b'{"data":[{"id":"qwen4:35b-a3b"}]}'
@@ -468,7 +486,8 @@ with ThreadPoolExecutor(2) as pool:
                 gone = case == "parked"
                 self.assertEqual((old.exists(), sync.exists(), bool(left)), (not gone,)*3)
                 # The old model is still running while the machine waits for the computer
-                self.assertEqual(asked, [("CC_SWAP=qwen4:35b-a3b", None, True)] if case in ("parked", "no answer") else [])
+                self.assertEqual(asked, [("CC_SWAP=qwen4:35b-a3b", None, True)] if case in (
+                    "parked", "no answer", "drive left while saving") else [])
 
     def test_named_model_launch(self):
         import os
@@ -510,6 +529,11 @@ with ThreadPoolExecutor(2) as pool:
                 (root/"model/a/w.gguf").write_bytes(b"data")
                 with self.assertRaisesRegex(RuntimeError, "打不开这个模型"):
                     ns["prepare"]()
+                (root/"model/complete.txt").unlink()
+                launch.reset_mock()
+                with patch("shutil.disk_usage", return_value=Mock(free=3)), self.assertRaisesRegex(RuntimeError, "磁盘放不下"):
+                    ns["prepare"]()
+                launch.assert_not_called()
 
     def test_atomic_launch_and_wrong_model_reconnect(self):
         import os
@@ -554,6 +578,13 @@ with ThreadPoolExecutor(2) as pool:
                 install.reset_mock()
                 with self.assertRaisesRegex(RuntimeError,"cogpu --normal"):
                     ns["prepare"]()
+                request.side_effect = OSError
+                with self.assertRaisesRegex(RuntimeError, "已停止运行.*cogpu --stop"):
+                    ns["prepare"]()
+                (root/"server.pid").unlink()
+                with self.assertRaisesRegex(RuntimeError, "没有回应.*cogpu --stop"):
+                    ns["prepare"]()
+                request.side_effect = None
                 install.assert_not_called()
                 launch.assert_called_once()
                 os.environ["CC_REUSE"] = "no"
