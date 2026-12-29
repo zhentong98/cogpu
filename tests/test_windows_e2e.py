@@ -102,7 +102,7 @@ class WindowsEndToEnd(unittest.TestCase):
         self.assertIn("Normal", run("config"))
         self.assertFalse((profile/".local/share/cogpu/settings.json").exists())
         missing = run("doctor", expected=1)
-        for tool in ("colab:", "claude:", "No GPU requested"):
+        for tool in ("colab:", "opencode:", "cogpu setup", "没有申请显卡"):
             self.assertIn(tool, missing)
         run("config", "model", "atomic")
         self.assertIn("AtomicChat", run("config"))
@@ -129,7 +129,8 @@ def fake_supervisor(directory, session, endpoint, local, remote, active):
 app.ssh_bridge.supervise = fake_supervisor
 app.chats.model_info = lambda *a: {"id": app.models.NORMAL}
 if __name__ == "__main__":
-    sys.exit(app.main(sys.argv[1:]))
+    with app.words.spoken():
+        sys.exit(app.main(sys.argv[1:]))
 globals().update(vars(app))
 """, encoding="utf8")
             src = root/"src"
@@ -140,7 +141,7 @@ globals().update(vars(app))
                 (src/name).write_text("#!python\n"+body, encoding="utf8")
                 maker.make(name)
                 self.assertTrue((root/(name+".exe")).exists())
-            env = dict(os.environ, USERPROFILE=directory, PATH=directory, COGPU_PYTHON=sys.executable,
+            env = dict(os.environ, COGPU_LANGUAGE="zh", USERPROFILE=directory, PATH=directory, COGPU_PYTHON=sys.executable,
                        COGPU_WINDOWS_BACKEND="native", PYTHONUTF8="1")
             env.pop("COGPU_RUNTIME", None)
 
