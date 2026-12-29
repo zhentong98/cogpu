@@ -14,7 +14,7 @@ def report(message):
         pending.write_text(str(message))
         pending.replace("status")
 
-import os, re, subprocess as sp, time, json, urllib.request, pathlib, shutil
+import os, re, functools, subprocess as sp, time, json, urllib.request, pathlib, shutil
 def prepare():
     model = os.environ["CC_MODEL"]
     atomic = model == "qwen4-atomic"
@@ -339,6 +339,23 @@ def prepare():
                 j[field] = "\n\n".join(text for text in texts if text)
             j[key] = items
 
+    @functools.cache
+    def sees_images():
+        # llama.cpp lists what it can read. vLLM runs with --language-model-only and lists nothing.
+        with urllib.request.urlopen("http://127.0.0.1:18992/v1/models",timeout=30) as r:
+            return "image" in json.load(r)["data"][0].get("architecture",{}).get("input_modalities",[])
+
+    def hide_images(parts):
+        # A model without vision rejects an image, and then every later message of a chat that contains one.
+        for index,part in enumerate(parts if isinstance(parts,list) else []):
+            if not isinstance(part,dict):
+                continue
+            if part.get("type") in ("image","input_image"):
+                parts[index] = {"type":part["type"].replace("image","text"),
+                                "text":"[An image was removed here. This model cannot see images.]"}
+            for field in ("content","output"):
+                hide_images(part.get(field))
+
     def low_budget(j):
         # Match the tested Anthropic endpoint. Small requests must reserve
         # room for the answer; token counting has no generation budget.
@@ -348,6 +365,9 @@ def prepare():
             j["output_config"].pop("effort",None)
             if not j["output_config"]:
                 j.pop("output_config")
+        if not sees_images():
+            hide_images(j.get("messages"))
+            hide_images(j.get("input"))
         if llama:
             # llama.cpp lacks Anthropic's reference expansion. Keep tool schemas
             # in tools and render only message content references as text.

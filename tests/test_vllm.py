@@ -1,5 +1,8 @@
 """Offline checks of the exact Python worker sent to Colab by bin/cogpu."""
 import ast
+import functools
+import hashlib
+import json
 import os
 import hashlib
 import json
@@ -22,9 +25,9 @@ WORKER = SCRIPT.split('worker = r"""', 1)[1].split('"""', 1)[0]
 
 def extract():
     namespace = dict(atomic=False, llama=False, spec=None, pathlib=pathlib, re=re, json=json,
-                     record=lambda _: None, report=lambda _: None)
+                     record=lambda _: None, report=lambda _: None, sees_images=lambda: True)
     for node in ast.walk(ast.parse(WORKER)):
-        if isinstance(node, ast.FunctionDef) and node.name in {"low_budget", "one_system", "file_hash", "mirror", "cache_plan", "execution_args"}:
+        if isinstance(node, ast.FunctionDef) and node.name in {"low_budget", "hide_images", "one_system", "file_hash", "mirror", "cache_plan", "execution_args"}:
             exec(textwrap.dedent(ast.get_source_segment(WORKER, node)), namespace)
         if isinstance(node, ast.Assign) and any(
             isinstance(target, ast.Name) and target.id == "files" for target in node.targets
@@ -164,6 +167,45 @@ class WorkerTests(unittest.TestCase):
             (drive/vision).write_text("damaged")
             with self.assertRaises(RuntimeError):
                 ns["mirror"](drive,Path(tmp)/"new","恢复")
+
+    def test_a_model_without_vision_gets_text_for_every_image(self):
+        ns = extract()
+        note = "[An image was removed here. This model cannot see images.]"
+        claude = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "fixture"}}
+        codex = {"type": "input_image", "image_url": "data:image/png;base64,fixture"}
+        call = {"type": "tool_use", "id": "1", "name": "Draw", "input": {"content": [claude]}}
+
+        def messages(image):
+            return {"messages": [{"role": "user", "content": [image, {"type": "text", "text": "Color?"}]},
+                                 {"role": "assistant", "content": [call]},
+                                 {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "1", "content": [image]}]},
+                                 {"role": "user", "content": "thanks"}]}
+
+        def responses(image):
+            return {"input": [{"type": "message", "role": "user", "content": [image, {"type": "input_text", "text": "Color?"}]},
+                              {"type": "function_call_output", "call_id": "1", "output": [image]},
+                              {"type": "function_call_output", "call_id": "2", "output": "plain"}]}
+        for llama, spec in ((False, None), (True, None), (True, {"model": "a/b"})):
+            for body, image, kind in ((messages, claude, "text"), (responses, codex, "input_text")):
+                for sees in (True, False):
+                    with self.subTest(llama=llama, spec=spec, kind=kind, sees=sees):
+                        ns.update(llama=llama, spec=spec, sees_images=lambda: sees)
+                        sent = ns["low_budget"](json.loads(json.dumps(body(image))))
+                        key = "input" if kind == "input_text" else "messages"
+                        self.assertEqual(sent[key], body(image if sees else {"type": kind, "text": note})[key])
+            ns["sees_images"] = lambda: False
+            self.assertEqual(ns["low_budget"]({"input": "hi"})["input"], "hi")
+
+    def test_the_running_engine_says_whether_it_sees_images(self):
+        ns = dict(json=json, urllib=__import__("urllib.request"), functools=functools)
+        source = WORKER.split("    @functools.cache\n", 1)[1].split("\n    def hide_images", 1)[0]
+        for listing, sees in (({"architecture": {"input_modalities": ["text", "image"]}}, True),  # llama.cpp b13171
+                              ({"architecture": {"input_modalities": ["text"]}}, False),
+                              ({"id": "qwen4:35b-a3b", "owned_by": "vllm"}, False)):
+            exec(textwrap.dedent(source), ns)
+            with patch("urllib.request.urlopen") as models:
+                models.return_value.__enter__.return_value.read.return_value = json.dumps({"data": [listing]})
+                self.assertEqual(ns["sees_images"](), sees)
 
     def test_pinned_snapshot(self):
         files = extract()["files"]
