@@ -22,7 +22,7 @@ cogpu 从你自己的 Google Colab 账号租一张显卡，在上面运行开源
 
 - **付费的 Colab 方案和计算单位。** [购买或查看价格](https://colab.research.google.com/signup)。Google 对[免费版](https://research.google.com/colaboratory/faq.html)的远程控制有限制。
 - **从没用过 Colab 的账号**，请先打开一次 [colab.research.google.com](https://colab.research.google.com) 并接受条款，否则会一直等不到显卡。
-- **[Node.js](https://nodejs.org) 和 [Python](https://www.python.org/downloads/)** 3.10 以上版本。Windows 需要 Python 3.13。
+- **[Node.js](https://nodejs.org) 和 [Python](https://www.python.org/downloads/)** 3.9 以上版本。Windows 需要 Python 3.13。
 
 ## 快速开始
 

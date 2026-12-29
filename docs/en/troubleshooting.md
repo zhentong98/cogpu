@@ -55,9 +55,9 @@ The clock includes allocation, download, integrity checks and runtime initializa
 
 Open `cogpu --monitor --gpu A100` in another terminal. Reading a long prompt can produce zero output tokens per second. A model loaded in GPU memory may also be idle.
 
-## Image input is not supported
+## The model says it cannot see an image
 
-Use `cogpu --atomic` on a fresh runtime. The launcher verifies and loads the matching F16 vision projector (899 MB). A legacy Drive cache can reuse both model shards and download just the missing projector. Restarting a client alone will not upgrade a running text-only service. Check other chats and uploads before shutting down a GPU.
+The default Qwen4 and some other models read text only. cogpu replaces the image with a short note, so the chat goes on. To send screenshots, leave every chat on that GPU and start `cogpu --atomic`. The first start also downloads an image component of about 899 MB. `cogpu check` shows whether a model can see images.
 
 ## Input exceeds the context window
 

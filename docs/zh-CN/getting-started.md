@@ -49,7 +49,7 @@ cogpu.cmd --status
 
 ### 用 npm 安装
 
-需要 [Node.js](https://nodejs.org) 和 Python 3.10 以上版本。
+需要 [Node.js](https://nodejs.org) 和 Python 3.9 以上版本。
 
 ```sh
 npm install -g @chentong98/cogpu

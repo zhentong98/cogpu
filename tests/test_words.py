@@ -16,7 +16,7 @@ import words
 
 # Not shown on their own: parts of other messages, patterns and what the model is asked.
 QUIET = {"主机密钥", "挂载超时", "校验失败", "云盘", "没有名字", "无法确认", "只回复你好", "保存", "恢复", " 这个版本", "没有 ", "请选一个版本",
-         "退出时云盘还在保存：", "。保存期间显卡继续计费。", "请从终端里 cogpu web 显示的完整网址打开。 Open the full address shown by cogpu web."}
+         "退出时云盘还在保存：", "。保存期间显卡继续计费。"}
 
 
 def messages():
@@ -74,6 +74,7 @@ class WordTests(unittest.TestCase):
                 ("这一步出了问题：显存不足，请改用 cogpu --gpu A100 --wait。",
                  "Something went wrong on the GPU: Not enough GPU memory. Use cogpu --gpu A100 --wait."),
                 ("cogpu: 这次没拿到显卡（A100、L4），请稍后再试。", "cogpu: No GPU was free this time (A100, L4). Try again later."),
+                ("正在下载模型，20.5 / 45.5 GB，已有 42 秒没有收到数据", "Downloading the model, 20.5 / 45.5 GB, no data for 42 seconds"),
                 ("Balance 100", "Balance 100"), ("新的消息", "新的消息")):
             self.assertEqual(words.english(chinese), english)
 

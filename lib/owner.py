@@ -332,7 +332,7 @@ def prepare(folder, name, job, ui, endpoint, ours, **params):
                     raise RuntimeError("等了 10 分钟仍没连上云盘。请重新运行 cogpu 并按提示授权。")
                 if "校验失败" in reply:
                     raise RuntimeError("云盘里的模型文件已损坏。请删除云盘中 cogpu 文件夹里的这个模型，或不用 --drive 重新下载。"
-                                       if params["CC_DRIVE"] == "yes" else "下载的模型文件不完整，请再试一次。")
+                                       if params["CC_DRIVE"] == "yes" and "正在检查模型文件" not in reply else "下载的模型文件不完整，请再试一次。")
                 raise RuntimeError("这一步出了问题：" + reply[9:].replace("|", " "))
             if reply.startswith("CC_SWAP=") and not ours:
                 ui.end()

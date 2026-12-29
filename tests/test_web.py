@@ -74,7 +74,8 @@ class WebTests(unittest.TestCase):
     def test_progress_lines_for_the_page(self):
         for shown, expected in ((("正在申请 L4（第 1/1 张）",), ("正在申请 L4（第 1/1 张）", None)),
                                 (("正在下载模型", "0% 0.1/45.5 GB"), ("正在下载模型，0.1 / 45.5 GB", 0)),
-                                (("正在下载模型", "45% 20.5/45.5 GB"), ("正在下载模型，20.5 / 45.5 GB", 45))):
+                                (("正在下载模型", "45% 20.5/45.5 GB"), ("正在下载模型，20.5 / 45.5 GB", 45)),
+                                (("正在下载模型", "45% 20.5/45.5 GB · 已有 42 秒没有收到数据"), ("正在下载模型，20.5 / 45.5 GB，已有 42 秒没有收到数据", 45))):
             with self.subTest(shown=shown):
                 stream = io.StringIO()
                 progress.Progress(stream).show(*shown)

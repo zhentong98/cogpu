@@ -22,7 +22,7 @@ cogpu rents a GPU from your own Google Colab account, starts an open model on it
 
 - **A paid Colab plan with compute units.** [Buy units or see prices](https://colab.research.google.com/signup). Google restricts remote control on [free runtimes](https://research.google.com/colaboratory/faq.html).
 - **If you have never used Colab**, open [colab.research.google.com](https://colab.research.google.com) once and accept its terms. Until then Google never gives you a GPU.
-- **[Node.js](https://nodejs.org) and [Python](https://www.python.org/downloads/)** 3.10 or later. Windows needs Python 3.13.
+- **[Node.js](https://nodejs.org) and [Python](https://www.python.org/downloads/)** 3.9 or later. Windows needs Python 3.13.
 
 ## Quick start
 

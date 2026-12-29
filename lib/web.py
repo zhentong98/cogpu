@@ -63,7 +63,8 @@ def progress(line):
     line = re.sub(r"^共 [\d:]+  ·  (?:这一步 [\d:]+  ·  )?| · Ctrl\+C 取消$|Ctrl\+C 取消等待。$", "", line).rstrip("。…")
     found = re.search(r"  [█░]+  (\d+)%  \S+  ([^ ]+ / [^ ]+ GB)", line)
     if found:
-        return line[:found.start()]+"，"+found[2], int(found[1])
+        silent = re.search(r"已有 \d+ 秒没有收到数据", line)
+        return line[:found.start()]+"，"+found[2]+("，"+silent[0] if silent else ""), int(found[1])
     return line.replace("  ", "，"), None
 
 
@@ -386,7 +387,7 @@ def handler(control, key):
             if url.path == "/" and secrets.compare_digest(given.encode(), key.encode()):
                 return self.reply(303, Location="/", Set_Cookie=f"cogpu-{port}={key}; HttpOnly; SameSite=Strict; Path=/")
             if not self.allowed():
-                return self.reply(403, "请从终端里 cogpu web 显示的完整网址打开。 Open the full address shown by cogpu web.".encode(), "text/plain")
+                return self.reply(403, words.both("请从终端里 cogpu web 显示的完整网址打开。")[words.chosen()].encode(), "text/plain")
             if url.path == "/state":
                 return self.reply(200, json.dumps(control.state(), ensure_ascii=False).encode())
             if url.path != "/":

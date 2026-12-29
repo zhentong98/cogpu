@@ -49,7 +49,7 @@ Settings and sessions live in the selected Linux user account. Keep using the sa
 
 ### Install with npm
 
-You need [Node.js](https://nodejs.org) and Python 3.10 or later.
+You need [Node.js](https://nodejs.org) and Python 3.9 or later.
 
 ```sh
 npm install -g @chentong98/cogpu

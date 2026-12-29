@@ -150,7 +150,7 @@ const words = {zh: {
 }};
 const $ = id => document.getElementById(id);
 const put = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
-let now = {phase: 'checking', cards: []}, sending = false, misses = 0, notice = null, moved = 0, opened = 0, chinese, T;
+let now = {phase: 'checking', cards: []}, sending = false, misses = 0, notice = null, moved = -1000, opened = -1500, chinese, T;
 const pick = text => text ? text[chinese ? 'zh' : 'en'] : '';
 
 function speak(language) {
@@ -179,9 +179,9 @@ function draw() {
   put('error', problem); $('error').hidden = !problem;
   const reason = phase === 'waiting' && pick(now.reason);
   $('tip').hidden = !reason; put('tipText', reason ? `${reason}${chinese ? '' : ' '}${T.first}` : ''); put('tipLink', T.openColab); $('tipLink').href = 'https://colab.research.google.com/';
-  const action = phase === 'waiting' ? T.cancel : phase === 'unreachable' ? T.retry : lit || phase === 'stopping' ? T.turnOff : T.turnOn;
-  if ($('action').textContent !== action) moved = performance.now();
-  put('action', action);
+  const action = phase === 'waiting' ? 'cancel' : phase === 'unreachable' ? 'retry' : lit || phase === 'stopping' ? 'turnOff' : 'turnOn';
+  if (action !== $('power').value && $('power').ariaDisabled === 'false') moved = performance.now();
+  $('power').value = action; put('action', T[action]);
   $('power').ariaDisabled = String(sending || ['checking', 'stopping', 'lost'].includes(phase));
   $('choice').hidden = phase !== 'off';
   $('chat').disabled = sending || !['ready', 'kept'].includes(phase);
@@ -225,6 +225,7 @@ const show = error => { if (error.zh) notice = error; draw(); };
 $('power').onclick = () => {
   // The button can change its meaning under a second click, for example from Turn on to Cancel.
   if ($('power').ariaDisabled === 'true' || performance.now() - moved < 1000) return;
+  moved = performance.now();
   if (now.phase === 'off') turnOn();
   else if (now.phase === 'unreachable') send('/retry').catch(show);
   else if (now.phase === 'waiting') send('/off').catch(show);

@@ -25,7 +25,10 @@ def prepare():
     root = pathlib.Path.cwd()
     root.mkdir(mode=0o700, exist_ok=True)
     def run(*args):
-        sp.run(args, check=True, timeout=480)
+        try:
+            sp.run(args, check=True, timeout=480)
+        except (sp.CalledProcessError, sp.TimeoutExpired) as exc:
+            raise RuntimeError("推理软件没有装好，可能是网络问题。请运行 cogpu --stop，再重新运行 cogpu。") from exc
     def start(name, command, **env):
         with (root/name).open("w") as log:
             return sp.Popen(command, start_new_session=True, stdin=sp.DEVNULL,

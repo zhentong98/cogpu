@@ -19,7 +19,7 @@ import verify
 
 CHROME = next(filter(None, (shutil.which(name) for name in (
     "google-chrome", "chromium", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"))), None)
-WIDTH, HEIGHT, SCALE = 1000, 690, 1.28
+WIDTH, HEIGHT, SCALE = 1000, 712, 1.28
 FOLDER = "/Users/you/my-project"
 DOWNLOAD = [f"CC_PROGRESS=正在下载模型|{n}% {n*.455:.1f}/45.5 GB · 平均 310.0 MB/s" for n in (8, 31, 57, 82, 100)]
 TERMINAL = """<body style="margin:0;background:#0b151d;color:#e8eef2;font:22px/1.6 Menlo,'DejaVu Sans Mono',monospace;padding:44px">
@@ -90,8 +90,7 @@ class Browser:
 
     def until(self, code, seconds=60):
         if not verify.wait(lambda: self.js(code), seconds):
-            self.shot(0)
-            raise SystemExit(f"Never happened: {code}. Last frame: {self.frames[-1][0]}")
+            raise SystemExit(f"Never happened: {code}. The page has: {self.js('typeof now === "undefined" ? document.body.innerText : JSON.stringify(now)')}")
 
     def shot(self, seconds):
         path = self.folder/f"frame-{len(self.frames):04}.png"

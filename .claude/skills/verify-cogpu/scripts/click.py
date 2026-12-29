@@ -153,6 +153,9 @@ class Walk:
         self.browser.call("Page.reload")
         self.reach("typeof now !== 'undefined' && now.phase === 'off'")
         self.look("other-language", self.say("显卡已关", "The GPU is off"))
+        self.browser.call("Page.reload")
+        self.js("new Promise(done => { const wait = setInterval(() => { if (typeof now !== 'undefined' && now.phase === 'off') { clearInterval(wait); document.querySelector('#power').click(); done(); } }, 5); })")
+        self.check("a click right after opening", self.reach("now.phase === 'ready'", 60))
         self.zh = not self.zh
 
     def close(self):
