@@ -10,13 +10,18 @@
 | `lib/owner.py`、`lib/remote/launch.py` | 显卡分配、关机和远端模型加载流程 |
 | `lib/progress.py` | 进度显示和云盘保存提示 |
 | `lib/agents.py` | Claude Code、OpenCode 和 Codex 的启动参数 |
+| `lib/models.py` | 内置模型，以及 Hugging Face 模型的检查 |
+| `lib/web.py`、`lib/web.html` | 控制页的服务和页面 |
+| `lib/preferences.py`、`lib/doctor.py` | 个人设置和本机依赖检查 |
+| `lib/runtimes.py`、`lib/drive.py` | 显卡会话的查找与选择、云盘授权 |
 | `lib/chats.py` | 多个聊天窗口的登记、共享连接与退出 |
-| `lib/ssh_bridge.py` | 临时 SSH 身份、回环端口和重连 |
+| `lib/ssh_bridge.py`、`lib/ssh_recovery.py` | 临时 SSH 身份、回环端口和重连 |
 | `lib/metrics.py`、`lib/monitor.py` | 远端采样、本机监控和已有会话回退 |
 | `tests/test_monitor.py` | 采样计算、复用连接、无实例和退出保护 |
 | `install.sh` | 安装本地启动器、软链接和 PATH |
 | `tests/test_cli.py` | 假 HOME 和模拟命令，验证安装、帮助、选项、复用与关机 |
 | `tests/test_vllm.py` | 检查远端代码、思考参数、模型清单、缓存复制和损坏检测 |
+| `.claude/skills/verify-cogpu/` | 像用户一样操作安装好的命令，不申请显卡 |
 | `docs/` | 安装、用法、故障排查、架构和实测记录 |
 
 `.gitignore` 默认忽略新文件，只放行列出的源代码和文档。添加新模块时显式更新允许列表。不要用强制添加绕过密钥、模型权重、日志或临时文件检查。

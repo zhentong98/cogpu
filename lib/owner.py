@@ -418,7 +418,7 @@ def run_service(folder, gpu, wait, drive, model, context, minutes, ui):
             for attempt in range(1, 61):
                 cancelled(folder)
                 if not thread.is_alive():
-                    raise RuntimeError("SSH 连接失败，未启动 Claude。")
+                    raise RuntimeError("SSH 连接失败，没有打开聊天。")
                 try:
                     label = (tunnel/"ssh-state").read_text().strip()
                 except OSError:

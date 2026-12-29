@@ -4,7 +4,7 @@
 
 # cogpu
 
-**Use Claude Code, OpenCode or Codex on your computer. Run Qwen4 on Google Colab. No local GPU required.**
+**Use Claude Code, OpenCode or Codex on your computer. Run Qwen4 and other open models on Google Colab. No local GPU required.**
 
 [![npm](https://img.shields.io/npm/v/%40chentong98%2Fcogpu?color=cb3837)](https://www.npmjs.com/package/@chentong98/cogpu) &nbsp; [![CI](https://github.com/zhentong98/cogpu/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/zhentong98/cogpu/actions/workflows/test.yml) &nbsp; [![MIT](https://img.shields.io/badge/license-MIT-2563eb)](LICENSE) &nbsp; ![Windows](https://img.shields.io/badge/Windows-experimental-0078d4) &nbsp; ![macOS](https://img.shields.io/badge/macOS-supported-555) &nbsp; ![Linux](https://img.shields.io/badge/Linux-supported-555)
 

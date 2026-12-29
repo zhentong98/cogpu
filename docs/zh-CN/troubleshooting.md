@@ -22,11 +22,32 @@ colab usage
 | --- | --- |
 | Windows 找不到命令 | 用 `Get-Command cogpu.cmd -All` 查看路径，确认 `npm.cmd prefix -g` 显示的目录已加入 PATH，重新打开 PowerShell。 |
 | Windows 缺少依赖 | 运行 `cogpu.cmd doctor` 和 `cogpu.cmd setup`，重新打开 PowerShell 后运行 `cogpu.cmd login`。 |
-| macOS 源码安装后提示 `command not found` | 在仓库根目录运行 `./install.sh`，新开终端；用 `type -a cogpu` 检查是否存在其他同名程序。 |
+| macOS 或 Linux 源码安装后提示 `command not found` | 在仓库根目录运行 `./install.sh`，新开终端；用 `type -a cogpu` 检查是否存在其他同名程序。 |
 | 提示「Reconnect the drive」 | 连接硬盘，检查仓库路径与执行权限。若移动过目录，重跑安装器。 |
 | `--help` 居然开始申请显卡 | 旧版会透传帮助参数。准备期间按一次 Ctrl+C，确认已关机。核对当前分支、命令路径和版本。新版 `--help` 和单独的 `--gpu` 都只在本机显示说明。 |
-| 登录或状态失败 | Windows 运行 `cogpu.cmd login`，macOS 运行 `colab usage`，按提示授权。确认网络和钥匙串可用，检查 `colab version`。不要手动复制他人的凭据。 |
-| 模型不支持 | 默认 `cogpu` 使用 vLLM，AtomicChat 用 `cogpu --atomic`。重连要选原来运行的版本。 |
+| 登录或状态失败 | Windows 运行 `cogpu.cmd login`，macOS 和 Linux 运行 `colab usage`，按提示授权。确认网络和钥匙串可用，检查 `colab version`。不要手动复制他人的凭据。 |
+| 提示其他窗口正在使用另一个模型 | 用提示里的命令加入。想改用别的模型，先退出所有聊天，再[换模型](usage.md#在同一张卡上换模型)。 |
+
+## 聊天工具和控制页
+
+| 现象 | 原因 | 处理办法 |
+| --- | --- | --- |
+| 用的是别的工具，却提示缺少 `claude` | 只输入 `cogpu` 会打开 Claude Code | 改用 `cogpu opencode` 或 `cogpu codex`。 |
+| Codex 提示缺少模型资料 | Codex 不认识这个模型 | 属于正常现象，可以忽略。 |
+| OpenCode 不询问就执行命令 | 这是它的默认设置 | 用 `cogpu opencode --safe` 启动。 |
+| 网页提示要打开完整网址 | 网址里没有钥匙，或浏览器丢了 Cookie | 打开 `cogpu web` 在终端里显示的完整网址。 |
+| 网页没有反应 | 运行它的终端已经关掉 | 重新运行 `cogpu web`。显卡会保留 15 分钟。 |
+| 网页提示 OpenCode 版本太旧 | 控制页需要 OpenCode 2 或更新版本 | 运行 `opencode upgrade`，再运行 `cogpu web`。 |
+| 网页开着，显卡却关了 | 模型连续 30 分钟没有输出 | 再开机一次。 |
+
+## 选模型和换模型
+
+| 现象 | 原因 | 处理办法 |
+| --- | --- | --- |
+| `cogpu check` 拒绝某个模型 | 需要登录、不是 GGUF 格式，或上下文不到 64K | 用提示里建议的版本，或换一个公开的 GGUF 模型。 |
+| 检查时显示**偏紧**，回答很慢 | 部分计算放到了 CPU | 选小一点的版本，或改用 A100。 |
+| gpt-oss 仍然报错 | cogpu 已经自动试了五次 | 重发这条消息，或换一个模型。 |
+| 换模型时显卡被释放 | 换模型失败，或过了开头 5 秒才取消 | 重新启动 cogpu，会申请新的显卡。 |
 
 ## 一直等不到显卡
 

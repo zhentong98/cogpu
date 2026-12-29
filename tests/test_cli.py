@@ -118,6 +118,15 @@ class LauncherTests(unittest.TestCase):
         self.assertFalse((prefix/"bin/cogpu").is_symlink())
         self.assertTrue((self.home/"bin/cogpu").is_symlink())
 
+    def test_install_needs_every_file(self):
+        for file in [*(self.project/"lib").glob("*.*"), *(self.project/"lib/remote").glob("*.py")]:
+            with self.subTest(file=file.name):
+                hidden = file.rename(file.with_name(file.name+".hidden"))
+                result = subprocess.run(["./install.sh"], cwd=self.project, env=self.env, capture_output=True, text=True)
+                hidden.rename(file)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(file.stem, result.stderr)
+
     def test_install_and_unplug(self):
         self.env["SHELL"] = "/bin/zsh"
         self.install()

@@ -1,4 +1,4 @@
-"""One local GPU owner per runtime; each Claude process holds one lease."""
+"""One local GPU owner per runtime; each chat holds one lease."""
 import contextlib
 import http.client
 import json
