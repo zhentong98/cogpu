@@ -1,7 +1,7 @@
 {
   "name": "@chentong98/cogpu",
-  "version": "0.1.0",
-  "description": "Run Qwen4 on Google Colab GPUs from Claude Code, OpenCode or Codex over SSH",
+  "version": "0.2.0",
+  "description": "Run Qwen4 and other open models on Google Colab GPUs from Claude Code, OpenCode or Codex over SSH",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -49,10 +49,16 @@
     "colab",
     "gpu",
     "qwen",
+    "gemma",
+    "gpt-oss",
+    "gguf",
     "claude-code",
+    "opencode",
+    "codex",
     "vllm",
     "windows",
     "macos",
+    "linux",
     "wsl",
     "llama.cpp"
   ],

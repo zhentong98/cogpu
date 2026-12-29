@@ -4,7 +4,7 @@
 
 ## Windows
 
-Install Node.js, Python 3.13 and the OpenSSH Client optional feature. In PowerShell, run `npm.cmd install -g @chentong98/cogpu` and check `cogpu.cmd --version` (at least `0.1.0`). If Python is missing, run `winget install Python.Python.3.13` and restart PowerShell. Native `cogpu setup` asks before installing Colab CLI into `%USERPROFILE%\AppData\Local\cogpu\venv` or installing Claude Code via WinGet. Existing tools are reused. Run `cogpu doctor` and then `cogpu login` to authorize Google. You can still stop a session without Claude Code.
+Install Node.js, Python 3.13 and the OpenSSH Client optional feature. In PowerShell, run `npm.cmd install -g @chentong98/cogpu` and check `cogpu.cmd --version` (at least `0.2.0`). If Python is missing, run `winget install Python.Python.3.13` and restart PowerShell. Native `cogpu setup` asks before installing Colab CLI into `%USERPROFILE%\AppData\Local\cogpu\venv` or installing Claude Code via WinGet. Existing tools are reused. Run `cogpu doctor` and then `cogpu login` to authorize Google. You can still stop a session without Claude Code.
 
 Run these checks in PowerShell. They do not allocate a GPU.
 

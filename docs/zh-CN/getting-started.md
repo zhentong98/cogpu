@@ -4,7 +4,7 @@
 
 ## Windows
 
-安装 Node.js、Python 3.13 和 Windows OpenSSH 客户端。在 PowerShell 运行 `npm.cmd install -g @chentong98/cogpu`，再用 `cogpu.cmd --version` 确认版本至少为 `0.1.0`。缺少 Python 时运行 `winget install Python.Python.3.13`，然后重新打开 PowerShell。Windows 原生模式下，`cogpu setup` 经确认后在用户目录 `%USERPROFILE%\AppData\Local\cogpu\venv` 安装 Colab CLI，或通过 WinGet 安装 Claude Code。已有工具会保留。安装后运行 `cogpu doctor`，首次使用运行 `cogpu login` 完成 Google 授权。即使没有 Claude Code，仍可用 `cogpu --stop` 关停现有会话。
+安装 Node.js、Python 3.13 和 Windows OpenSSH 客户端。在 PowerShell 运行 `npm.cmd install -g @chentong98/cogpu`，再用 `cogpu.cmd --version` 确认版本至少为 `0.2.0`。缺少 Python 时运行 `winget install Python.Python.3.13`，然后重新打开 PowerShell。Windows 原生模式下，`cogpu setup` 经确认后在用户目录 `%USERPROFILE%\AppData\Local\cogpu\venv` 安装 Colab CLI，或通过 WinGet 安装 Claude Code。已有工具会保留。安装后运行 `cogpu doctor`，首次使用运行 `cogpu login` 完成 Google 授权。即使没有 Claude Code，仍可用 `cogpu --stop` 关停现有会话。
 
 在 PowerShell 中运行以下命令检查依赖和登录状态，不会申请显卡。
 

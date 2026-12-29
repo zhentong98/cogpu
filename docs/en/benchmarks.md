@@ -2,7 +2,7 @@
 
 # Performance notes
 
-These are individual observations from December 12 and 23, 2026. Prices and availability vary. Use `colab usage` for current account details.
+These are individual observations from December 12, 23 and 29, 2026. Prices and availability vary. Use `colab usage` for current account details.
 
 ## Time to an answer
 
@@ -11,6 +11,8 @@ These are individual observations from December 12 and 23, 2026. Prices and avai
 | A100 40 GB | Cold launch and greeting | 24m 43s to launch including about 11m waiting, then about 8s to answer |
 | A100 40 GB | Warm request with 15,292 input tokens and 12 tools | First text at 2.82s, complete at 3.79s |
 | L4 | Cold launch and greeting in Claude Code | 38m in total, including about 21m waiting for a card |
+| L4 | Change from gpt-oss 20B to Qwen4 with vLLM, a 45.5 GB download | 15m 17s until ready |
+| L4 | Change from Qwen4 to Gemma 4 26B, a 15.6 GB download | 2m 32s until ready |
 | L4 | Direct vLLM request, 151 input tokens | 5.78s |
 | L4 | Direct vLLM request, 15,152 synthetic input tokens | 26.11s |
 
