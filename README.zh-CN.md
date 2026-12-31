@@ -8,7 +8,7 @@
 
 [![npm](https://img.shields.io/npm/v/%40chentong98%2Fcogpu?color=cb3837)](https://www.npmjs.com/package/@chentong98/cogpu) &nbsp; [![CI](https://github.com/zhentong98/cogpu/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/zhentong98/cogpu/actions/workflows/test.yml) &nbsp; [![MIT](https://img.shields.io/badge/license-MIT-2563eb)](LICENSE) &nbsp; ![Windows](https://img.shields.io/badge/Windows-experimental-0078d4) &nbsp; ![macOS](https://img.shields.io/badge/macOS-supported-555) &nbsp; ![Linux](https://img.shields.io/badge/Linux-supported-555)
 
-[快速开始](#快速开始) · [费用](#费用) · [在终端里用](#在终端里用) · [文档导航](#文档导航) · [English](README.md)
+[网站](https://cogpu.ctlstudio.dev/zh/) · [快速开始](#快速开始) · [费用](#费用) · [在终端里用](#在终端里用) · [文档导航](#文档导航) · [English](README.md)
 
 <img src="https://raw.githubusercontent.com/zhentong98/cogpu/main/docs/assets/preview.zh-CN.gif" width="800" alt="控制网页演示。cogpu web 打开网页，按一下开 A100，下载模型，在 OpenCode 里聊天，再按一下关机">
 
