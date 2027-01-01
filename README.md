@@ -8,7 +8,7 @@
 
 [![npm](https://img.shields.io/npm/v/%40chentong98%2Fcogpu?color=cb3837)](https://www.npmjs.com/package/@chentong98/cogpu) &nbsp; [![CI](https://github.com/zhentong98/cogpu/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/zhentong98/cogpu/actions/workflows/test.yml) &nbsp; [![MIT](https://img.shields.io/badge/license-MIT-2563eb)](LICENSE) &nbsp; ![Windows](https://img.shields.io/badge/Windows-experimental-0078d4) &nbsp; ![macOS](https://img.shields.io/badge/macOS-supported-555) &nbsp; ![Linux](https://img.shields.io/badge/Linux-supported-555)
 
-[Quick start](#quick-start) · [What it costs](#what-it-costs) · [In the terminal](#in-the-terminal) · [Documentation](#documentation) · [简体中文](README.zh-CN.md)
+[Website](https://cogpu.ctlstudio.dev/) · [Quick start](#quick-start) · [What it costs](#what-it-costs) · [In the terminal](#in-the-terminal) · [Documentation](#documentation) · [简体中文](README.zh-CN.md)
 
 <img src="https://raw.githubusercontent.com/zhentong98/cogpu/main/docs/assets/preview.gif" width="800" alt="The control page. cogpu web opens it, one click turns on an A100, the model downloads, a chat opens in OpenCode, and one click turns the GPU off">
 

@@ -7,7 +7,7 @@
     "type": "git",
     "url": "git+https://github.com/zhentong98/cogpu.git"
   },
-  "homepage": "https://github.com/zhentong98/cogpu#readme",
+  "homepage": "https://cogpu.ctlstudio.dev/",
   "bugs": "https://github.com/zhentong98/cogpu/issues",
   "os": [
     "darwin",
